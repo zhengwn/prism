@@ -59,11 +59,11 @@ prism/
 │   │   ├── __main__.py   # CLI entry: `uv run prism-sidecar`
 │   │   ├── app.py        # FastAPI app, routes, CORS (thin — orchestration lives in pipeline/orchestrator.py)
 │   │   ├── models.py     # Pydantic v2 models with bilingual KnowledgeItem (mirror src/types/index.ts)
-│   │   ├── db.py         # aiosqlite + schema migration (v2 adds FTS5)
+│   │   ├── db.py         # aiosqlite + schema migration (schema v6: FTS5 + item_tags + items_vec)
 │   │   ├── fts5.py       # SQLite FTS5 full-text search (v0.2b)
 │   │   ├── progress.py   # in-memory distill-progress store, feeds the SSE stream (v0.2b)
 │   │   ├── settings.py   # PROVIDER_SCHEMAS + active_provider.json R/W
-│   │   ├── store/        # SQLite-backed CRUD，按实体拆分的包（sources/items/tags/vectors/webhooks/jobs/meta/health）
+│   │   ├── store/        # SQLite-backed CRUD，按实体拆分的包（sources/items/tags/vectors/webhooks/jobs/meta/health + _tx.py 写事务）
 │   │   ├── mcp_server.py # MCP server (stdio, v0.3; `prism-mcp` entry): read 4 + write 2 (subscribe/set_enabled) + webhook 3 tools; reuses init_db + store
 │   │   ├── webhooks.py   # v0.3 webhook delivery: HMAC signing + SSRF guard, fired from pipeline/sync.py after a successful sync
 │   │   ├── scheduler.py  # APScheduler integration
@@ -72,7 +72,7 @@ prism/
 │   │   ├── distillers/   # Distiller Protocol + DeepSeek + MiniMax via litellm + bilibili_prompt.py
 │   │   ├── pipeline/     # sync.py (per-source) + orchestrator.py (job concurrency/cancel) + distill.py (redistill batch)
 │   │   └── data/fixtures.py  # 8 seed sources (HN + 3 Bilibili PoC + 4 RSS)
-│   ├── tests/            # pytest 305 case（实跑核对）(rss/hn/bilibili/youtube/podcast/arxiv/x/retry/distiller/store/sync/api/fts5/settings/fetcher-registry/mcp-server/webhooks…)
+│   ├── tests/            # pytest 368 case（实跑核对）(rss/hn/bilibili/youtube/podcast/arxiv/x/retry/distiller/store/sync/api/fts5/settings/fetcher-registry/mcp-server/webhooks/store-transactions/loopback-auth…)
 │   └── README.md
 ├── skills/               # Agent Skill bundles — prism-knowledge-base/ (Claude Code SKILL.md for the prism_* MCP tools, v0.3)
 ├── docs/                 # ROADMAP.md, ARCHITECTURE.md
@@ -154,8 +154,8 @@ best-practice, so they live here rather than in agent memory.
 ## Testing instructions
 
 - **测试覆盖**（v0.2c 收尾时在本机全量实跑核对过，2026-07-10；下面的数字是真跑出来的，不是数 `def test_` 数出来的）：
-  - **Python sidecar**：`cd python && uv run pytest -v` — **332/332 绿**（v0.2c 254 + v0.3 MCP 51 + v0.5 标签 18 + 语义搜索 8 + 通知 1；rss / hn / bilibili / youtube / podcast / arxiv / x fetcher + prompt / retry+throttle / deepseek + minimax distiller / provider registry / store / sync / api / settings api / FTS5 / fetcher registry / mcp server / 用户标签 / 语义搜索 / sync jobs 等）
-  - **React 组件**：`npm test` — **53/53 绿**（button / DetailPanel / inline-markdown / InboxPage / SettingsPage / SourcesPage / CommandPalette / useSyncNotifications；DetailPanel 含用户标签、InboxPage 含标签 + 语义搜索、SettingsPage 含通知开关用例）
+  - **Python sidecar**：`cd python && uv run pytest -v` — **368/368 绿**（fetcher 80 + distiller/prompt 64 + store/标签/语义 51 + sync/重试/蒸馏 39 + MCP 26 + API/环回鉴权 26 + registry 22 + webhook 21 + settings 20 + FTS5 17 + 入口 2；rss / hn / bilibili / youtube / podcast / arxiv / x fetcher + prompt / retry+throttle / deepseek + minimax distiller / provider registry / store / sync / api / settings api / FTS5 / fetcher registry / mcp server / 用户标签 / 语义搜索 / sync jobs / store 事务 / 环回鉴权 等）
+  - **React 组件**：`npm test` — **73/73 绿**（button / DetailPanel / inline-markdown / InboxPage / SettingsPage / SourcesPage / CommandPalette / useSyncNotifications / theme-tokens / i18n-keys；DetailPanel 含用户标签、InboxPage 含标签 + 语义搜索 + 分页、SettingsPage 含通知开关用例、theme-tokens 守住「双主题 + 语义 token」不变量、i18n-keys 守住「en/zh 同键」不变量）
   - **Rust**：`cd src-tauri && cargo test` — **17/17 绿**（keystore_smoke 8 + llm_config_smoke 9）；`cargo check --all-targets` 干净
   - **前端 E2E**：`npm run test:e2e` — **7/7 绿**（Playwright + hermetic mock sidecar，浏览器层；**挂不到 Tauri 原生 webview**，壳内 `invoke`/keystore 未覆盖）
   - **端到端**：`npm run smoke` — 启动 sidecar → 同步 → 验 items。⚠️ 该脚本**不隔离 `PRISM_DATA_DIR`**，会跑迁移写你真实的 `~/.prism/data.db`；想安全验证就先 `export PRISM_DATA_DIR=$(mktemp -d) PRISM_DAILY_SYNC_DISABLED=1`

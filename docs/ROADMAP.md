@@ -2,7 +2,7 @@
 
 > 公开 v1.0 之前的规划。v0.2c（多源补齐）**已收尾并在本机全量验证过**（2026-07-10）：Bilibili、YouTube、Podcast、arXiv、**X（bridge-RSS PoC）** 五路 fetcher + 错误重试/速率限制 + 优雅关闭 + Vite setApiKey 修复 + **Apply & Restart Sidecar 按钮**；**Playwright 前端 E2E 已跑绿**（Tauri-shell 层留待 WebdriverIO + `@wdio/tauri-service`；macOS 无原版 tauri-driver）。v0.3 已开工：**只读 MCP server（stdio）已落地**（`prism-mcp`，四工具，真实 stdio 冒烟过），见 v0.3 段。
 >
-> **实测结果**（不再是静态计数）：`uv run pytest` **332/332 绿**（v0.2c 254 + v0.3 MCP 51 + v0.5 标签 18 + 语义搜索 8 + 通知 1）· `npm test` **53/53 绿**（v0.5 ⌘K 命令面板 +8 / 标签 +6 / 语义搜索 +4 / 通知 +7）· `cargo test` **17/17 绿**（keystore 8 + llm_config 9）· `cargo check --all-targets` 干净 · `npm run build` 干净 · `npm run test:e2e` **7/7 绿**（命令面板 +2）。v0.2c 跑之前修掉了三个真实缺陷；随后又用真实 MiniMax key 跑通了 **distill 端到端**（2 条真实 LLM 调用 + FTS5 索引验证），另修两个附带问题。见下面「收尾验证」小节。
+> **实测结果**（不再是静态计数）：`uv run pytest` **368/368 绿**（v0.2c 254 + v0.3 MCP 51 + v0.5 标签 18 + 语义搜索 8 + 通知 1 + v0.5.x 加固 36）· `npm test` **73/73 绿**（v0.5 ⌘K 命令面板 +8 / 标签 +6 / 语义搜索 +4 / 通知 +7 / 分页 +4 / 主题不变量 +10 / i18n 键集 +4）· `cargo test` **17/17 绿**（keystore 8 + llm_config 9）· `cargo check --all-targets` 干净 · `npm run build` 干净 · `npm run test:e2e` **7/7 绿**（命令面板 +2）。v0.2c 跑之前修掉了三个真实缺陷；随后又用真实 MiniMax key 跑通了 **distill 端到端**（2 条真实 LLM 调用 + FTS5 索引验证），另修两个附带问题。见下面「收尾验证」小节。
 
 ## 实际状态
 
@@ -54,7 +54,7 @@
 
 最小可用产品。抓真实内容 + 真实提炼 + 真正能用。
 
-- [x] SQLite 持久化（aiosqlite；sqlite-vec 留到 v0.5 全文搜索时启用）
+- [x] SQLite 持久化（aiosqlite；sqlite-vec 已在 v0.5 随语义搜索启用）
 - [x] 通用 RSS fetcher（feedparser + httpx，含 retry / HTML strip / lookback window）
 - [x] Hacker News fetcher（Algolia API，5 个关键词池去重）
 - [x] 5 个种子源：HN + Simon Willison + OpenAI + DeepMind + Hugging Face
@@ -179,7 +179,7 @@
   `externalBin: ["binaries/prism-sidecar"]`,`sidecar.rs::build_command` 加
   dev/prod 分支(`resolve_bundled_sidecar()`:`PRISM_SIDECAR_BIN` env 或 `current_exe()`
   旁边的 `prism-sidecar`,找不到回落 `uv run`——env 注入/tree-kill 全不动)。
-  `npm run package:mac`(冻结 + `tauri build`)出 `Prism.app` + `Prism_0.2.0_aarch64.dmg`
+  `npm run package:mac`(冻结 + `tauri build`)出 `Prism.app` + `Prism_0.5.0_aarch64.dmg`
   (80MB),冻结 sidecar 落在 `Contents/MacOS/prism-sidecar`
 - [ ] **universal binary**：native wheel(uvloop/httptools/pydantic-core/aiosqlite)分架构,
   PyInstaller 出不了 universal2;需 CI 分别 arm64/x86_64 冻结再 `lipo` 合并。当前只出 arm64

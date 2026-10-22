@@ -22,7 +22,7 @@ Prism 是一个 **AI 资讯聚合 + 知识提炼** 桌面应用，把分散在 R
 
 **v0.2c 已完成**（2026-07-10 本机全量验证）：Bilibili fetcher 作为 PoC 合入 main（mid/bvid 两种模式 + CC/AI 字幕合并 + 章节切分 + Bilibili 专属提炼 prompt，前端 SourcesPage/DetailPanel 已接入）。本轮新增：**YouTube fetcher**（yt-dlp，channel/video 两模式 + 字幕四级优先 + 共享 `[CC]/[AI]` 字幕格式复用视频提炼 prompt，前端播放器/badge/i18n 已接入）和**错误重试 + 速率限制**（`FetchError` 契约让整源失败真正落到 `sources.last_error`；`retry_async` + per-host `HostThrottle`；失败冷却 min(2^n,24)h + 每小时补跑 job）——设计稿见 `docs/design/`。本轮再加：**Podcast fetcher**（继承 RSSFetcher，enclosure/itunes:duration）、**arXiv fetcher**（新增 arxiv kind，categories 配置 + 3s API 限速）、**优雅关闭**（SIGTERM → in-flight job 在 per-source 检查点落盘部分进度再退，Tauri 5s 宽限）、**Vite 下 setApiKey 报错修复**。sidecar 内部也做了一轮拆分：同步 job 的并发控制/取消逻辑从 `app.py` 挪到了独立的 `pipeline/orchestrator.py`，路由文件瘦身到 500 多行。收尾一轮再加：**X fetcher（bridge-RSS PoC）**（继承 RSSFetcher，指向自托管 RSSHub/Nitter feed，handle 解析 + tweet 元数据 + X 短文本专属 prompt）、**Apply & Restart Sidecar 按钮**（`restart_sidecar` command，改 key 后不必重启整个 app）、**Playwright 前端 E2E**（hermetic mock sidecar，5 个 smoke case；Tauri-shell 层留待 WebdriverIO + `@wdio/tauri-service`，macOS 无原版 tauri-driver）。
 
-测试（**本机实跑，非静态计数**）：pytest **332/332**（v0.2c 254 + v0.3 MCP 读 13 + 写/webhook 38 + v0.5 标签 18 + 语义搜索 8 + 通知 1）· vitest **53/53**（v0.5 ⌘K 命令面板 +8 / 标签 +6 / 语义搜索 +4 / 通知 +7）· Rust **17/17**（keystore_smoke 8 + llm_config_smoke 9；notification 插件过 `cargo check`）· Playwright E2E **7/7**（命令面板 +2）· `cargo check --all-targets` + `npm run build` 干净。复核：`cd python && uv run pytest -v` / `npm test` / `cargo test` / `npm run test:e2e`。
+测试（**本机实跑，非静态计数**）：pytest **368/368**（fetcher 80 + distiller/prompt 64 + store/标签/语义 51 + sync/重试/蒸馏 39 + MCP 26 + API/环回鉴权 26 + registry 22 + webhook 21 + settings 20 + FTS5 17 + 入口 2）· vitest **73/73**（v0.5 ⌘K 命令面板 +8 / 标签 +6 / 语义搜索 +4 / 通知 +7 / 分页 +4 / 主题不变量 +10 / i18n 键集 +4）· Rust **17/17**（keystore_smoke 8 + llm_config_smoke 9；notification 插件过 `cargo check`）· Playwright E2E **7/7**（命令面板 +2）· `cargo check --all-targets` + `npm run build` 干净。复核：`cd python && uv run pytest -v` / `npm test` / `cargo test` / `npm run test:e2e`。
 
 收尾验证时修掉了三个真实缺陷（浮点 jitter 断言、`llm_config_smoke.rs` 自 v0.2b 起编译不过、vitest 误收 Playwright spec），并真跑了 sidecar 端到端（真实 RSS 30 条 / arXiv 50 条、`FetchError` → `last_error` + 24h 冷却、SIGTERM 中断 sync 3.87s 内落盘部分进度）。详见 `docs/ROADMAP.md` 的「v0.2c 收尾验证」。
 
@@ -109,7 +109,7 @@ claude mcp add prism -- uv --directory /path/to/prism/python run prism-mcp
 
 ```bash
 npm run package:mac
-# → src-tauri/target/release/bundle/dmg/Prism_0.2.0_aarch64.dmg  (~80MB)
+# → src-tauri/target/release/bundle/dmg/Prism_0.5.0_aarch64.dmg  (~80MB)
 #   src-tauri/target/release/bundle/macos/Prism.app
 ```
 
@@ -165,13 +165,13 @@ prism/
 │   │   ├── __main__.py       # CLI 入口
 │   │   ├── app.py            # FastAPI 路由（含 /api/sync/{jobId}/cancel）
 │   │   ├── models.py         # Pydantic v2（含双语 KnowledgeItem）
-│   │   ├── db.py             # aiosqlite + schema migration（含 FTS5 v2）
+│   │   ├── db.py             # aiosqlite + schema migration（schema v6：FTS5 + item_tags + items_vec）
 │   │   ├── fts5.py           # SQLite FTS5 全文搜索（v0.2b）
 │   │   ├── embeddings.py     # MiniMax embo-01 embedding 客户端（v0.5）
 │   │   ├── search.py         # 语义搜索编排：reindex + KNN + 蒸馏后自动索引（v0.5）
 │   │   ├── progress.py       # 提炼进度内存 store（v0.2b）
 │   │   ├── settings.py       # active provider R/W
-│   │   ├── store.py          # SQLite-backed CRUD（含 v0.3 webhooks / v0.5 item_tags + items_vec）
+│   │   ├── store/            # SQLite-backed CRUD 包（sources/items/tags/vectors/webhooks/jobs/meta/health + _tx 事务）
 │   │   ├── mcp_server.py     # MCP server（stdio，v0.3；prism-mcp 入口；读 4 + 写 2 + webhook 3 工具）
 │   │   ├── webhooks.py       # webhook 投递 + HMAC 签名 + SSRF 守卫（v0.3）
 │   │   ├── scheduler.py      # APScheduler 集成（每天 9am Asia/Shanghai）
@@ -180,7 +180,7 @@ prism/
 │   │   ├── distillers/       # LLM 提炼（base + deepseek + minimax + bilibili_prompt + registry）
 │   │   ├── pipeline/         # sync.py（单源）+ orchestrator.py（job 编排/取消）+ distill.py（重蒸馏批处理）
 │   │   └── data/fixtures.py  # 8 个种子源（HN + 3 个 Bilibili PoC + 4 个 RSS）
-│   └── tests/                # pytest 332 个 case（实跑核对；含 bilibili/youtube/arxiv/x fetcher、retry、fetcher registry、mcp server、用户标签、语义搜索、sync jobs）
+│   └── tests/                # pytest 368 个 case（实跑核对；含 bilibili/youtube/arxiv/x fetcher、retry、fetcher registry、mcp server、用户标签、语义搜索、sync jobs、store 事务、环回鉴权）
 ├── docs/                     # 设计文档
 │   ├── ROADMAP.md
 │   └── ARCHITECTURE.md
