@@ -46,6 +46,17 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Semantic status tokens. The bare "H S% L%" triplets in
+        // globals.css let Tailwind inject an alpha (`bg-success/10` →
+        // `hsl(var(--success) / 0.1)`), so components never need a
+        // `dark:` variant to re-tint a badge.
+        success: "hsl(var(--success))",
+        info: "hsl(var(--info))",
+        warning: "hsl(var(--warning))",
+        // Platform brand identity tints (Bilibili / YouTube). Not
+        // status — a YouTube badge must not read as an error.
+        bilibili: "hsl(var(--bilibili))",
+        youtube: "hsl(var(--youtube))",
       },
       borderRadius: {
         lg: "var(--radius)",

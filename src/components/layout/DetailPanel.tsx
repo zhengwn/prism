@@ -172,7 +172,7 @@ export function DetailPanel() {
                 <Star
                   className={cn(
                     "h-4 w-4",
-                    item.status === "starred" && "fill-amber-400 text-amber-400",
+                    item.status === "starred" && "fill-warning text-warning",
                   )}
                 />
               </Button>
@@ -466,7 +466,7 @@ export function DetailPanel() {
               href={item.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-pink-500/40 bg-pink-500/10 px-3 text-xs font-medium text-pink-700 hover:bg-pink-500/20 dark:text-pink-300"
+              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-bilibili/40 bg-bilibili/10 px-3 text-xs font-medium text-bilibili hover:bg-bilibili/20"
               data-testid="detail-open-bilibili"
             >
               <PlayCircle className="h-3.5 w-3.5" />
@@ -478,7 +478,7 @@ export function DetailPanel() {
               href={item.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/10 px-3 text-xs font-medium text-red-700 hover:bg-red-500/20 dark:text-red-300"
+              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-youtube/40 bg-youtube/10 px-3 text-xs font-medium text-youtube hover:bg-youtube/20"
               data-testid="detail-open-youtube"
             >
               <PlayCircle className="h-3.5 w-3.5" />
@@ -596,7 +596,7 @@ function YouTubePlayer({ videoId, title }: { videoId?: string; title: string }) 
   if (!videoId) {
     return (
       <section
-        className="rounded-md border border-dashed border-red-500/30 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300"
+        className="rounded-md border border-dashed border-youtube/30 bg-youtube/5 p-3 text-xs text-youtube"
         data-testid="detail-youtube-missing"
       >
         {t("inbox.youtubeSourceMissing")}
@@ -609,7 +609,7 @@ function YouTubePlayer({ videoId, title }: { videoId?: string; title: string }) 
       <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {t("inbox.youtubePlayer")}
       </h3>
-      <div className="relative aspect-video w-full overflow-hidden rounded-md border border-red-500/30 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-md border border-youtube/40 bg-black">
         <iframe
           src={src}
           title={`YouTube player — ${title}`}
@@ -629,7 +629,7 @@ function BilibiliPlayer({ bvid, title }: { bvid?: string; title: string }) {
   if (!bvid) {
     return (
       <section
-        className="rounded-md border border-dashed border-pink-500/30 bg-pink-500/5 p-3 text-xs text-pink-700 dark:text-pink-300"
+        className="rounded-md border border-dashed border-bilibili/30 bg-bilibili/5 p-3 text-xs text-bilibili"
         data-testid="detail-bilibili-missing"
       >
         {t("inbox.bilibiliSourceMissing")}
@@ -645,7 +645,7 @@ function BilibiliPlayer({ bvid, title }: { bvid?: string; title: string }) {
       <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {t("inbox.bilibiliPlayer")}
       </h3>
-      <div className="relative aspect-video w-full overflow-hidden rounded-md border border-pink-500/30 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-md border border-bilibili/40 bg-black">
         <iframe
           src={src}
           title={`Bilibili player — ${title}`}

@@ -126,14 +126,21 @@ async def semantic_search(
     limit: int = 30,
     source_id: str | None = None,
     status: str | None = None,
+    tag: str | None = None,
+    offset: int = 0,
 ) -> list[KnowledgeItem]:
     """Embed the query and return the nearest indexed items. Empty list when
-    unavailable (caller should fall back to FTS)."""
+    unavailable (caller should fall back to FTS).
+
+    `tag` mirrors `list_items`' tag filter so the inbox's tag filter
+    behaves identically in keyword (FTS) and semantic mode. `offset`
+    pages through the result set, matching `list_items`.
+    """
     if not available() or not query.strip():
         return []
     query_vec = await _emb.embed_query(query.strip())
     return await _store.semantic_search(
-        query_vec, limit=limit, source_id=source_id, status=status
+        query_vec, limit=limit, source_id=source_id, status=status, tag=tag, offset=offset
     )
 
 

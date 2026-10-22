@@ -99,7 +99,7 @@ export function Sidebar() {
       {/* Footer / status */}
       <div className="border-t p-3 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-1.5">
-          <CircleDot className="h-3 w-3 text-emerald-500" />
+          <CircleDot className="h-3 w-3 text-success" />
           <span>{t("sidebar.sidecarConnected")}</span>
         </div>
         {/* Hard-coded version string — this drifted to "v0.1.0" for a

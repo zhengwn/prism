@@ -102,7 +102,11 @@
     "distillProgressDoneNoFail": "蒸馏完成 —— 成功 {{distilled}} 条",
     "distillProgressError": "蒸馏中止：{{error}}",
     "distillProgressWhereToFind": "提炼后的条目会出现在这里，标题、摘要、要点、标签都是中文版。看到「待提炼」徽章消失就是完成了一条。",
-    "syncStillRunning": "同步耗时超出预期——仍在后台继续运行"
+    "syncStillRunning": "同步耗时超出预期——仍在后台继续运行",
+    "loadMore": "加载更多",
+    "loadingMore": "加载中…",
+    "count_more_one": "{{count}}+ 条",
+    "count_more_other": "{{count}}+ 条"
   },
   "statusFilter": {
     "all": "全部",

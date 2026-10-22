@@ -8,6 +8,7 @@ from typing import Any, Optional
 from prism_sidecar.db import get_db
 from prism_sidecar.models import Source, SourceKind
 from prism_sidecar.store._shared import _new_id, _parse_iso
+from prism_sidecar.store._tx import write_transaction
 
 
 def _row_to_source(row: tuple) -> Source:
@@ -79,7 +80,6 @@ async def create_source(
     enabled: bool = True,
     config_json: Optional[dict[str, Any]] = None,
 ) -> Source:
-    db = get_db()
     new = Source(
         id=_new_id("src"),
         name=name,
@@ -89,21 +89,21 @@ async def create_source(
         config_json=config_json or {},
         item_count=0,
     )
-    await db.execute(
-        """
-        INSERT INTO sources (id, name, kind, url, enabled, config_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-        """,
-        (
-            new.id,
-            new.name,
-            new.kind.value,
-            new.url,
-            1 if new.enabled else 0,
-            json.dumps(new.config_json),
-        ),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            INSERT INTO sources (id, name, kind, url, enabled, config_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+            """,
+            (
+                new.id,
+                new.name,
+                new.kind.value,
+                new.url,
+                1 if new.enabled else 0,
+                json.dumps(new.config_json),
+            ),
+        )
     # Re-read so the response carries the DB truth — most notably the
     # `created_at` the INSERT just generated (the in-memory `new` model
     # had None, so POST /api/sources returned createdAt=null).
@@ -120,7 +120,6 @@ async def patch_source(
     config_json: Optional[dict[str, Any]] = None,
 ) -> Optional[Source]:
     """Update one or more fields of a source. Returns the updated Source."""
-    db = get_db()
     sets: list[str] = []
     args: list[Any] = []
     if name is not None:
@@ -138,37 +137,34 @@ async def patch_source(
     if not sets:
         return await get_source(source_id)
     args.append(source_id)
-    await db.execute(
-        f"UPDATE sources SET {', '.join(sets)} WHERE id = ?",
-        tuple(args),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            f"UPDATE sources SET {', '.join(sets)} WHERE id = ?",
+            tuple(args),
+        )
     return await get_source(source_id)
 
 
 async def delete_source(source_id: str) -> bool:
-    db = get_db()
-    cur = await db.execute("DELETE FROM sources WHERE id = ?", (source_id,))
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute("DELETE FROM sources WHERE id = ?", (source_id,))
     return cur.rowcount > 0
 
 
 async def mark_source_synced(source_id: str, synced_at_iso: str, last_error: Optional[str]) -> None:
-    db = get_db()
-    await db.execute(
-        "UPDATE sources SET last_synced_at = ?, last_error = ? WHERE id = ?",
-        (synced_at_iso, last_error, source_id),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            "UPDATE sources SET last_synced_at = ?, last_error = ? WHERE id = ?",
+            (synced_at_iso, last_error, source_id),
+        )
 
 
 async def mark_source_error(source_id: str, error: str) -> None:
-    db = get_db()
-    await db.execute(
-        "UPDATE sources SET last_error = ? WHERE id = ?",
-        (error[:500], source_id),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            "UPDATE sources SET last_error = ? WHERE id = ?",
+            (error[:500], source_id),
+        )
 
 
 # ----- First-run bootstrap ------------------------------------------------
@@ -178,25 +174,24 @@ async def ensure_default_sources(seeds: list[dict[str, Any]]) -> None:
 
     Idempotent — does nothing if any source already exists.
     """
-    db = get_db()
-    cur = await db.execute("SELECT COUNT(*) FROM sources")
-    count = (await cur.fetchone())[0]
-    if count > 0:
-        return
-    for seed in seeds:
-        await db.execute(
-            """
-            INSERT INTO sources (id, name, kind, url, enabled, config_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
-            """,
-            (
-                seed["id"],
-                seed["name"],
-                seed["kind"],
-                seed["url"],
-                1 if seed.get("enabled", True) else 0,
-                json.dumps(seed.get("config_json", {})),
-                seed.get("created_at", ""),
-            ),
-        )
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute("SELECT COUNT(*) FROM sources")
+        count = (await cur.fetchone())[0]
+        if count > 0:
+            return
+        for seed in seeds:
+            await tx.execute(
+                """
+                INSERT INTO sources (id, name, kind, url, enabled, config_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+                """,
+                (
+                    seed["id"],
+                    seed["name"],
+                    seed["kind"],
+                    seed["url"],
+                    1 if seed.get("enabled", True) else 0,
+                    json.dumps(seed.get("config_json", {})),
+                    seed.get("created_at", ""),
+                ),
+            )

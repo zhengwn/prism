@@ -8,6 +8,7 @@ from typing import Any, Optional
 from prism_sidecar.db import get_db, vec_available
 from prism_sidecar.models import KnowledgeItem
 from prism_sidecar.store._shared import _USER_TAGS_SELECT, _row_to_item
+from prism_sidecar.store._tx import write_transaction
 
 
 def _serialize_vec(vec: list[float]) -> bytes:
@@ -20,14 +21,13 @@ async def upsert_item_vector(item_id: str, vec: list[float]) -> None:
     table isn't available (sqlite-vec didn't load)."""
     if not vec_available():
         return
-    db = get_db()
     blob = _serialize_vec(vec)
     # vec0 has no UPSERT; delete-then-insert keeps re-embeds idempotent.
-    await db.execute("DELETE FROM items_vec WHERE item_id = ?", (item_id,))
-    await db.execute(
-        "INSERT INTO items_vec(item_id, embedding) VALUES (?, ?)", (item_id, blob)
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute("DELETE FROM items_vec WHERE item_id = ?", (item_id,))
+        await tx.execute(
+            "INSERT INTO items_vec(item_id, embedding) VALUES (?, ?)", (item_id, blob)
+        )
 
 
 async def count_vectors() -> int:
@@ -83,17 +83,35 @@ async def semantic_search(
     limit: int = 30,
     source_id: Optional[str] = None,
     status: Optional[str] = None,
+    tag: Optional[str] = None,
+    offset: int = 0,
 ) -> list[KnowledgeItem]:
     """K-nearest items to `query_vec`, newest-filters applied, closest first.
 
     Over-fetches from the vec0 KNN (which can't apply the source/status
     filters itself), then joins to items, filters, and re-limits — so a
     tight source/status filter still returns up to `limit` real hits.
+
+    The `tag` filter mirrors `list_items`: a correlated EXISTS against
+    `item_tags`. It has to be applied HERE (not just in the route layer)
+    because the vec0 KNN subquery can't express it — the tag lives in a
+    side table that only the outer JOIN can see. Without this, the
+    semantic path silently ignored the inbox's tag filter while the
+    FTS path honoured it, so the same UI filter meant two different
+    things depending on the search mode.
+
+    `offset` pages through the result set. The KNN over-fetch is scaled
+    by `offset + limit` so a later page still has enough candidates to
+    page through — with a narrow source/status/tag filter the filtered
+    result can be shorter than the requested page, which is inherent to
+    the "over-fetch, then filter" approach.
     """
     if not vec_available():
         return []
     db = get_db()
-    knn_k = max(int(limit) * 4, int(limit) + 20)
+    offset = max(int(offset), 0)
+    window = int(limit) + offset
+    knn_k = max(window * 4, window + 20)
     where = ["1 = 1"]
     args: list[Any] = [_serialize_vec(query_vec), knn_k]
     if source_id:
@@ -102,6 +120,9 @@ async def semantic_search(
     if status and status != "all":
         where.append("i.status = ?")
         args.append(status)
+    if tag:
+        where.append("EXISTS (SELECT 1 FROM item_tags WHERE item_id = i.id AND tag = ?)")
+        args.append(tag)
     sql = f"""
         WITH knn AS (
             SELECT item_id, distance FROM items_vec
@@ -118,9 +139,10 @@ async def semantic_search(
         JOIN sources s ON s.id = i.source_id
         WHERE {' AND '.join(where)}
         ORDER BY knn.distance
-        LIMIT ?
+        LIMIT ? OFFSET ?
     """
     args.append(int(limit))
+    args.append(offset)
     cur = await db.execute(sql, tuple(args))
     rows = await cur.fetchall()
     items: list[KnowledgeItem] = []

@@ -11,6 +11,7 @@ from prism_sidecar.distillers.base import DistilledItem
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ItemStatus, KnowledgeItem, Source
 from prism_sidecar.store._shared import _USER_TAGS_SELECT, _new_id, _row_to_item
+from prism_sidecar.store._tx import write_transaction
 
 
 async def _fts_upsert(db, item_id: str) -> None:
@@ -204,45 +205,51 @@ async def insert_item_from_raw(source: Source, raw: RawItem) -> str:
     redistill can re-prompt from the full source text instead of the
     280-char summary placeholder — see `get_item_content`.
     """
-    db = get_db()
     item_id = _new_id("itm")
     now = datetime.now(timezone.utc)
-    await db.execute(
-        """
-        INSERT INTO items (
-            id, source_id, url, title_en, title_zh, summary_en, summary_zh,
-            key_points_zh, tags_zh, author, published_at, fetched_at,
-            distilled_at, status, content_type, duration_sec, metadata_json,
-            content
-        ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?,
-                  NULL, 'unread', ?, ?, ?, ?)
-        """,
-        (
-            item_id,
-            source.id,
-            raw.url,
-            raw.title,
-            raw.author,
-            raw.published_at.astimezone(timezone.utc).isoformat() if raw.published_at.tzinfo else raw.published_at.replace(tzinfo=timezone.utc).isoformat(),
-            now.isoformat(),
-            raw.content_type.value,
-            raw.duration_sec,
-            json.dumps(raw.metadata or {}),
-            (raw.content or "")[:_MAX_RAW_CONTENT_LEN] or None,
-        ),
-    )
-    # Keep an English summary placeholder if content exists, so the UI has
-    # something to render before distillation.
-    if raw.content:
-        en_summary = raw.content[:280].replace("\n", " ")
-        await db.execute(
-            "UPDATE items SET summary_en = ? WHERE id = ?",
-            (en_summary, item_id),
+    # One transaction for the whole sequence: the item row, the summary
+    # placeholder and the FTS5 index row either all land or none do.
+    # A failure halfway (a UNIQUE(url) conflict, a missing FTS table
+    # on a partially-migrated DB) used to leave the item row pending in
+    # the connection's ambient transaction, where the next unrelated
+    # `commit()` in the process would publish it — an item that exists
+    # but can never be found by search.
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            INSERT INTO items (
+                id, source_id, url, title_en, title_zh, summary_en, summary_zh,
+                key_points_zh, tags_zh, author, published_at, fetched_at,
+                distilled_at, status, content_type, duration_sec, metadata_json,
+                content
+            ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?,
+                      NULL, 'unread', ?, ?, ?, ?)
+            """,
+            (
+                item_id,
+                source.id,
+                raw.url,
+                raw.title,
+                raw.author,
+                raw.published_at.astimezone(timezone.utc).isoformat() if raw.published_at.tzinfo else raw.published_at.replace(tzinfo=timezone.utc).isoformat(),
+                now.isoformat(),
+                raw.content_type.value,
+                raw.duration_sec,
+                json.dumps(raw.metadata or {}),
+                (raw.content or "")[:_MAX_RAW_CONTENT_LEN] or None,
+            ),
         )
-    # Schema v3: write the (CJK-segmented) FTS index row. Done after
-    # the summary placeholder so the index sees the final values.
-    await _fts_upsert(db, item_id)
-    await db.commit()
+        # Keep an English summary placeholder if content exists, so the UI has
+        # something to render before distillation.
+        if raw.content:
+            en_summary = raw.content[:280].replace("\n", " ")
+            await tx.execute(
+                "UPDATE items SET summary_en = ? WHERE id = ?",
+                (en_summary, item_id),
+            )
+        # Schema v3: write the (CJK-segmented) FTS index row. Done after
+        # the summary placeholder so the index sees the final values.
+        await _fts_upsert(tx, item_id)
     return item_id
 
 
@@ -260,27 +267,30 @@ async def get_item_content(item_id: str) -> Optional[str]:
 
 
 async def update_item_distilled(item_id: str, distilled: DistilledItem) -> None:
-    db = get_db()
     now = datetime.now(timezone.utc).isoformat()
-    await db.execute(
-        """
-        UPDATE items
-        SET title_zh = ?, summary_zh = ?, key_points_zh = ?, tags_zh = ?,
-            distilled_at = ?
-        WHERE id = ?
-        """,
-        (
-            distilled.title_zh,
-            distilled.summary_zh,
-            json.dumps(distilled.key_points_zh, ensure_ascii=False),
-            json.dumps(distilled.tags_zh, ensure_ascii=False),
-            now,
-            item_id,
-        ),
-    )
-    # Schema v3: refresh the FTS index row with the new zh fields.
-    await _fts_upsert(db, item_id)
-    await db.commit()
+    # The row update and the FTS index refresh are one transaction — a
+    # failure in the middle used to leave the item's zh fields updated
+    # but its FTS row stale (or vice versa), so search results and the
+    # detail panel disagreed.
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            UPDATE items
+            SET title_zh = ?, summary_zh = ?, key_points_zh = ?, tags_zh = ?,
+                distilled_at = ?
+            WHERE id = ?
+            """,
+            (
+                distilled.title_zh,
+                distilled.summary_zh,
+                json.dumps(distilled.key_points_zh, ensure_ascii=False),
+                json.dumps(distilled.tags_zh, ensure_ascii=False),
+                now,
+                item_id,
+            ),
+        )
+        # Schema v3: refresh the FTS index row with the new zh fields.
+        await _fts_upsert(tx, item_id)
 
 
 async def update_item_status(item_id: str, status: ItemStatus) -> Optional[KnowledgeItem]:
@@ -288,12 +298,12 @@ async def update_item_status(item_id: str, status: ItemStatus) -> Optional[Knowl
 
     `status` is not FTS-indexed, so no index maintenance is needed here.
     """
-    db = get_db()
-    cur = await db.execute(
-        "UPDATE items SET status = ? WHERE id = ?",
-        (status.value, item_id),
-    )
-    await db.commit()
-    if cur.rowcount == 0:
+    async with write_transaction() as tx:
+        cur = await tx.execute(
+            "UPDATE items SET status = ? WHERE id = ?",
+            (status.value, item_id),
+        )
+        rowcount = cur.rowcount
+    if rowcount == 0:
         return None
     return await get_item(item_id)

@@ -139,7 +139,7 @@ export function RedistillBlock() {
           className={cn(
             "inline-flex items-start gap-1.5 rounded-md border px-2 py-1 text-xs",
             feedback.kind === "success"
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+              ? "border-success/40 bg-success/10 text-success"
               : "border-destructive/40 bg-destructive/10 text-destructive",
           )}
           role="status"

@@ -110,6 +110,52 @@ async def test_semantic_search_source_filter(indexed):
 
 
 @pytest.mark.asyncio
+async def test_semantic_search_tag_filter(indexed):
+    """The semantic path must honour the tag filter, exactly like the FTS
+    path does. It used to be missing: `list_items` filtered by tag but
+    `semantic_search` ignored it, so the same inbox filter meant two
+    different things depending on the search mode."""
+    _, ids = indexed
+    await search.reindex_missing()
+    # Tag only the beta item.
+    await store.add_item_tag(ids["beta"], "keepme")
+
+    # Without the filter: all three items are candidates.
+    hits = await search.semantic_search("alpha", limit=10)
+    assert len(hits) == 3
+
+    # With the filter: only the tagged one survives.
+    hits = await search.semantic_search("alpha", limit=10, tag="keepme")
+    assert [h.id for h in hits] == [ids["beta"]]
+
+    # A tag nobody has: empty result, not "everything".
+    hits = await search.semantic_search("alpha", limit=10, tag="nosuchtag")
+    assert hits == []
+
+
+@pytest.mark.asyncio
+async def test_semantic_search_tag_filter_combines_with_source_and_status(indexed):
+    """The three filters compose — a match must satisfy ALL of them."""
+    src, ids = indexed
+    await search.reindex_missing()
+    await store.add_item_tag(ids["alpha"], "t1")
+    await store.add_item_tag(ids["gamma"], "t1")
+
+    # tag + status: alpha is 'unread' by default, gamma too — narrow by
+    # source to prove the AND composition.
+    hits = await search.semantic_search(
+        "alpha", limit=10, source_id=src.id, status="unread", tag="t1"
+    )
+    assert {h.id for h in hits} == {ids["alpha"], ids["gamma"]}
+
+    # Adding a status that matches nothing empties the set.
+    hits = await search.semantic_search(
+        "alpha", limit=10, source_id=src.id, status="archived", tag="t1"
+    )
+    assert hits == []
+
+
+@pytest.mark.asyncio
 async def test_embed_item_keeps_index_fresh(indexed):
     src, _ = indexed
     assert await store.count_vectors() == 0  # nothing indexed yet
@@ -185,3 +231,79 @@ async def test_api_semantic_empty_when_unavailable(client, monkeypatch):
     r = await client.get("/api/search/semantic", params={"q": "alpha"})
     assert r.status_code == 200
     assert r.json() == []
+
+
+@pytest.mark.asyncio
+async def test_api_semantic_applies_tag_filter(client):
+    """The HTTP layer must pass `tag` through to the store — the route
+    used to accept no `tag` param at all, so the query string was
+    silently ignored."""
+    ids = await _seed(client)
+    await client.post("/api/search/reindex")
+
+    # Tag one item.
+    r = await client.post(f"/api/items/{ids['alpha']}/tags", json={"tag": "keepme"})
+    assert r.status_code == 200
+
+    # No tag filter → all three.
+    r = await client.get("/api/search/semantic", params={"q": "alpha", "limit": 10})
+    assert r.status_code == 200
+    assert len(r.json()) == 3
+
+    # With the tag filter → only the tagged item.
+    r = await client.get(
+        "/api/search/semantic", params={"q": "alpha", "limit": 10, "tag": "keepme"}
+    )
+    assert r.status_code == 200
+    assert [i["id"] for i in r.json()] == [ids["alpha"]]
+
+    # An unknown tag → empty, not "everything".
+    r = await client.get(
+        "/api/search/semantic", params={"q": "alpha", "limit": 10, "tag": "nope"}
+    )
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+# ----- Pagination ------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_semantic_search_offset_pages_through_the_result_set(indexed):
+    """The semantic path must page like `list_items` does.
+
+    The inbox used to fetch one hard 200-item page; with the semantic
+    mode the KNN result set was capped the same way and nothing could
+    reach the tail.
+    """
+    _, ids = indexed
+    await search.reindex_missing()
+
+    first = await search.semantic_search("alpha", limit=2)
+    assert len(first) == 2
+    second = await search.semantic_search("alpha", limit=2, offset=2)
+    assert len(second) == 1  # only three items are indexed
+
+    # The pages must not overlap.
+    first_ids = {h.id for h in first}
+    second_ids = {h.id for h in second}
+    assert not (first_ids & second_ids)
+    assert first_ids | second_ids == set(ids.values())
+
+
+@pytest.mark.asyncio
+async def test_api_semantic_accepts_offset(indexed, client):
+    """GET /api/search/semantic must accept `offset` like GET /api/items
+    does, so both search modes page the same way."""
+    await search.reindex_missing()
+    resp = await client.get("/api/search/semantic", params={"q": "alpha", "limit": 2})
+    assert resp.status_code == 200
+    page1 = resp.json()
+    assert len(page1) == 2
+
+    resp2 = await client.get(
+        "/api/search/semantic", params={"q": "alpha", "limit": 2, "offset": 2}
+    )
+    assert resp2.status_code == 200
+    page2 = resp2.json()
+    assert len(page2) == 1
+    assert not ({i["id"] for i in page1} & {i["id"] for i in page2})

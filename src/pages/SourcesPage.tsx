@@ -271,7 +271,7 @@ function SourceCard({
           {source.kind === "bilibili" && (
             <Badge
               variant="outline"
-              className="ml-1 gap-0.5 border-pink-500/40 bg-pink-500/10 text-[10px] text-pink-700 dark:text-pink-300"
+              className="ml-1 gap-0.5 border-bilibili/40 bg-bilibili/10 text-[10px] text-bilibili"
               data-testid="source-bilibili-badge"
             >
               {t("sources.addDialog.badgeBilibili")}
@@ -284,7 +284,7 @@ function SourceCard({
           {source.kind === "youtube" && (
             <Badge
               variant="outline"
-              className="ml-1 gap-0.5 border-red-500/40 bg-red-500/10 text-[10px] text-red-700 dark:text-red-300"
+              className="ml-1 gap-0.5 border-youtube/40 bg-youtube/10 text-[10px] text-youtube"
               data-testid="source-youtube-badge"
             >
               {t("sources.addDialog.badgeYoutube")}
@@ -297,7 +297,7 @@ function SourceCard({
           {source.kind === "x" && (
             <Badge
               variant="outline"
-              className="ml-1 gap-0.5 border-neutral-500/40 bg-neutral-500/10 text-[10px] text-neutral-700 dark:text-neutral-300"
+              className="ml-1 gap-0.5 border-muted-foreground/40 bg-muted-foreground/10 text-[10px] text-muted-foreground"
               data-testid="source-x-badge"
             >
               {t("sources.addDialog.badgeX")}

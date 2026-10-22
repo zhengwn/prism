@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from prism_sidecar.db import get_db
+from prism_sidecar.store._tx import write_transaction
 
 
 async def get_meta(key: str) -> Optional[str]:
@@ -15,13 +16,12 @@ async def get_meta(key: str) -> Optional[str]:
 
 
 async def set_meta(key: str, value: str) -> None:
-    db = get_db()
-    await db.execute(
-        "INSERT INTO _meta(key, value) VALUES(?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, value),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            "INSERT INTO _meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
 
 
 async def has_meta(key: str) -> bool:

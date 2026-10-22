@@ -27,7 +27,7 @@ lines for the run_*_background pair are gone.)
 
 Concurrency model (v0.5.x — fetch overlaps, writes stay serial)
 ----------------------------------------------------------------
-`sync_lock` + `inflight_jobs` still guarantee at most one sync JOB
+`get_sync_lock()` + `inflight_jobs` still guarantee at most one sync JOB
 (manual or scheduled) at a time — two jobs would fight over the
 progress_store framing and the distiller quota. WITHIN a job, the
 per-source work is now pipelined:
@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -80,7 +81,36 @@ log = logging.getLogger(__name__)
 # "is anything running right now". The store-level `is_any_job_running` is
 # a belt-and-suspenders check that also catches jobs created from the
 # scheduler (or another process).
-sync_lock: asyncio.Lock = asyncio.Lock()
+#
+# The lock is PER-EVENT-LOOP, not a single module-level `asyncio.Lock`.
+# CPython's asyncio primitives bind themselves to the first loop that
+# *contends* for them (`_LoopBoundMixin._get_loop`) and then raise
+#   RuntimeError: ... is bound to a different event loop
+# on every later loop. The sidecar runs one loop for the whole process, so
+# that never showed up in production — but it made the test suite
+# order-dependent (a lock contended by one test's loop blew up in the
+# next test's loop) and it would bite anything driving the orchestrator
+# from a second loop. Same per-loop pattern as `_http.py`'s shared
+# httpx client.
+_sync_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def get_sync_lock() -> asyncio.Lock:
+    """The sync-claim lock for the running event loop.
+
+    Always call this instead of holding a module-level `asyncio.Lock` —
+    the accessor is what keeps the lock bound to the loop that uses it.
+    """
+    loop = asyncio.get_running_loop()
+    lock = _sync_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _sync_locks[loop] = lock
+    return lock
+
+
 inflight_jobs: set[str] = set()
 # Job IDs the user has explicitly cancelled via
 # POST /api/sync/{job_id}/cancel. The pipeline checks this set
@@ -129,6 +159,34 @@ def consume_job_cancelled(job_id: str) -> bool:
 
 def _has_inflight_job() -> bool:
     return len(inflight_jobs) > 0
+
+
+async def claim_redistill_slot() -> None:
+    """Atomically claim the redistill slot, or raise HTTPException(409).
+
+    The redistill batch and a sync job are mutually exclusive: they drive
+    the SAME `progress_store` (so one run's `end_run` would set
+    `isRunning=false` while the other is still working, closing the SSE
+    stream early) and the same provider quota.
+
+    The claim has to happen under the sync lock — the same one
+    `start_sync` holds for its own check-and-claim sequence. The old
+    code claimed the slot in the route handler WITHOUT the lock, so a
+    sync that was parked inside its critical section (awaiting
+    `store.create_job`) could be overtaken: the redistill saw an empty
+    `inflight_jobs`, passed its check, and both ran at once.
+
+    Raises HTTPException(409) if a sync or redistill is already running.
+    On success the caller owns the slot and MUST release it
+    (`redistill_running = False`) in every exit path.
+    """
+    global redistill_running
+    async with get_sync_lock():
+        if redistill_running:
+            raise HTTPException(409, "a redistill batch is already running")
+        if _has_inflight_job() or await store.is_any_job_running():
+            raise HTTPException(409, "another sync is already running")
+        redistill_running = True
 
 
 # ---- Pipeline helpers ---------------------------------------------------
@@ -322,6 +380,39 @@ async def _run_pipeline_for_sources(
             sources_done=sources_done,
             error=first_error,
         )
+    except asyncio.CancelledError:
+        # Hard-cancelled: the shutdown drain hit its grace deadline
+        # (`drain_inflight` → `task.cancel()`) or the task was cancelled
+        # outright.
+        #
+        # `CancelledError` derives from `BaseException`, NOT `Exception`
+        # — so the per-source `except Exception` above does not catch
+        # it and the normal `finish_job` call is skipped entirely. The
+        # job row stayed at status='running', which made
+        # `store.is_any_job_running()` return True and every later
+        # `POST /api/sync` answer 409 ("another sync is already
+        # running") until the next boot's orphan sweep cleaned it up.
+        #
+        # Land the row as 'cancelled' with whatever progress we have,
+        # then let the cancellation propagate.
+        try:
+            await store.finish_job(
+                job_id,
+                status=SyncJobStatus.cancelled,
+                items_new=items_new,
+                items_distilled=items_distilled,
+                sources_total=sources_total,
+                sources_done=sources_done,
+                error="cancelled",
+            )
+        except asyncio.CancelledError:
+            # Cancelled a second time while writing the row — the
+            # startup orphan sweep (`fail_orphan_running_jobs`) is the
+            # backstop for this.
+            raise
+        except Exception:  # pragma: no cover - DB write during shutdown
+            log.exception("[sync] job=%s could not be marked cancelled", job_id)
+        raise
     finally:
         # Never leak fetch tasks: on cancel, error, or normal return,
         # kill whatever is still in flight and wait for it to settle.
@@ -368,7 +459,7 @@ async def start_sync(source_id: Optional[str] = None) -> SyncResult:
     # Lock just for the "create job + mark inflight" critical section.
     # We release the lock before spawning the background task so
     # other /api/sync requests can be served their 409 promptly.
-    async with sync_lock:
+    async with get_sync_lock():
         if redistill_running:
             raise HTTPException(409, "a redistill batch is already running")
         if _has_inflight_job() or await store.is_any_job_running():
@@ -473,7 +564,7 @@ async def run_all_sync_background() -> None:
         log.info("[scheduler] sync/redistill already running; skipping scheduled run")
         return
     try:
-        async with sync_lock:
+        async with get_sync_lock():
             if redistill_running or _has_inflight_job() or await store.is_any_job_running():
                 return
             sources = await store.list_sources()
@@ -520,7 +611,7 @@ async def run_failed_retry_background() -> None:
         log.debug("[scheduler] retry tick: busy, skipping")
         return
     try:
-        async with sync_lock:
+        async with get_sync_lock():
             if redistill_running or _has_inflight_job() or await store.is_any_job_running():
                 return
             sources = await store.list_sources()
@@ -560,6 +651,15 @@ async def drain_inflight(grace_sec: float = 4.0) -> None:
     gives the process a few seconds before SIGKILL, and a distill run
     can take minutes. Stopping at the source boundary + persisting
     partial progress IS the graceful outcome.
+
+    Both exit paths leave the job row at status='cancelled' with its
+    partial progress written: the graceful one (the job notices the
+    cancel flag at its next per-source checkpoint) and the hard one
+    (the task is `cancel()`ed past the grace deadline — handled by the
+    `except asyncio.CancelledError` in `_run_pipeline_for_sources`).
+    Neither leaves an orphaned 'running' row for `fail_orphan_running_jobs`
+    to mop up, which matters because a stale 'running' row makes
+    `is_any_job_running()` true and 409s every later sync request.
     """
     # Flag every known job — both task-tracked (manual/API) and
     # scheduler-started (which only registers in inflight_jobs).
@@ -604,7 +704,7 @@ async def drain_inflight(grace_sec: float = 4.0) -> None:
 
 
 __all__ = [
-    "sync_lock",
+    "get_sync_lock",
     "inflight_jobs",
     "cancelled_jobs",
     "inflight_tasks",
@@ -612,6 +712,7 @@ __all__ = [
     "redistill_running",
     "is_job_cancelled",
     "consume_job_cancelled",
+    "claim_redistill_slot",
     "start_sync",
     "run_all_sync_background",
     "run_failed_retry_background",

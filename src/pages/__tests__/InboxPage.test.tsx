@@ -279,6 +279,43 @@ describe("InboxPage — semantic search", () => {
     );
   });
 
+  it("passes the active tag filter through to semanticSearch", async () => {
+    // Regression: the semantic path used to omit the tag filter, so the
+    // result set silently widened while the tag chip still looked
+    // selected. The FTS path always sent it.
+    vi.mocked(api.api.searchStatus).mockResolvedValue({
+      available: true, embeddingsConfigured: true, vecAvailable: true, indexed: 5, pending: 0,
+    });
+    usePrismStore.setState({
+      searchMode: "semantic",
+      searchQuery: "neural nets",
+      tagFilter: "读过",
+    });
+    renderWithQuery(<InboxPage />);
+
+    await waitFor(() =>
+      expect(api.api.semanticSearch).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "neural nets", tag: "读过" }),
+      ),
+    );
+  });
+
+  it("sends no tag filter to semanticSearch when no tag is selected", async () => {
+    vi.mocked(api.api.searchStatus).mockResolvedValue({
+      available: true, embeddingsConfigured: true, vecAvailable: true, indexed: 5, pending: 0,
+    });
+    usePrismStore.setState({ searchMode: "semantic", searchQuery: "neural nets", tagFilter: null });
+    renderWithQuery(<InboxPage />);
+
+    await waitFor(() =>
+      expect(api.api.semanticSearch).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "neural nets" }),
+      ),
+    );
+    const call = vi.mocked(api.api.semanticSearch).mock.calls[0][0];
+    expect(call.tag).toBeUndefined();
+  });
+
   it("uses FTS (listItems) when semantic is available but mode is keyword", async () => {
     vi.mocked(api.api.searchStatus).mockResolvedValue({
       available: true, embeddingsConfigured: true, vecAvailable: true, indexed: 5, pending: 0,
@@ -290,5 +327,92 @@ describe("InboxPage — semantic search", () => {
       expect(api.api.listItems).toHaveBeenCalledWith(expect.objectContaining({ q: "neural nets" })),
     );
     expect(api.api.semanticSearch).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pagination (v0.5.x) — the inbox used to ask for one hard 200-item page
+// with no way to reach anything older.
+// ---------------------------------------------------------------------------
+
+/** Build `n` items whose title is unique and language-independent. */
+function pagedItems(n: number, offset = 0): KnowledgeItem[] {
+  return Array.from({ length: n }, (_, i) => ({
+    ...FAKE_ITEMS[0],
+    id: `it-${offset + i + 1}`,
+    title: `Item ${offset + i + 1}`,
+    titleEn: `Item ${offset + i + 1}`,
+    titleZh: `Item ${offset + i + 1}`,
+  }));
+}
+
+describe("InboxPage — pagination", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.api.listSources).mockResolvedValue(FAKE_SOURCES);
+    vi.mocked(api.api.listTags).mockResolvedValue([]);
+    vi.mocked(api.api.searchStatus).mockResolvedValue({
+      available: false, embeddingsConfigured: false, vecAvailable: true, indexed: 0, pending: 0,
+    });
+    usePrismStore.setState({
+      selectedSourceId: null, tagFilter: null, statusFilter: "all",
+      searchMode: "keyword", searchQuery: "",
+    });
+  });
+
+  it("asks for one page at a time instead of a single hard 200-item cap", async () => {
+    vi.mocked(api.api.listItems).mockResolvedValue(pagedItems(3));
+    renderWithQuery(<InboxPage />);
+
+    await waitFor(() =>
+      expect(api.api.listItems).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 50, offset: 0 }),
+      ),
+    );
+  });
+
+  it("shows a load-more button only when the page came back full", async () => {
+    // A short page means the sidecar ran out of rows.
+    vi.mocked(api.api.listItems).mockResolvedValue(pagedItems(3));
+    renderWithQuery(<InboxPage />);
+
+    await screen.findByText("Item 1");
+    expect(screen.queryByTestId("load-more")).not.toBeInTheDocument();
+  });
+
+  it("appends the next page on click and keeps the pages already loaded", async () => {
+    vi.mocked(api.api.listItems).mockImplementation(async (params?: { offset?: number }) => {
+      const offset = params?.offset ?? 0;
+      return offset === 0 ? pagedItems(50, 0) : pagedItems(2, 50);
+    });
+
+    renderWithQuery(<InboxPage />);
+
+    const loadMore = await screen.findByTestId("load-more");
+    await screen.findByText("Item 1");
+
+    fireEvent.click(loadMore);
+
+    // The second page is appended…
+    await waitFor(() => expect(screen.getByText("Item 51")).toBeInTheDocument());
+    // …and the first page is still on screen.
+    expect(screen.getByText("Item 1")).toBeInTheDocument();
+    // The second page was short, so there is nothing more to load.
+    await waitFor(() =>
+      expect(screen.queryByTestId("load-more")).not.toBeInTheDocument(),
+    );
+
+    // The second request asked for the right offset.
+    expect(api.api.listItems).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 50, offset: 50 }),
+    );
+  });
+
+  it("does not show a load-more button when the first page is empty", async () => {
+    vi.mocked(api.api.listItems).mockResolvedValue([]);
+    renderWithQuery(<InboxPage />);
+
+    await waitFor(() => expect(api.api.listItems).toHaveBeenCalled());
+    expect(screen.queryByTestId("load-more")).not.toBeInTheDocument();
   });
 });

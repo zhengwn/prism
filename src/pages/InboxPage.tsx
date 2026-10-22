@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { usePrismStore } from "@/store";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,6 +14,14 @@ import { useLanguage } from "@/hooks/useLanguage";
 import { useDistillProgress } from "@/hooks/useDistillProgress";
 
 type SyncUiState = "idle" | "running" | "success" | "error";
+
+/**
+ * Items fetched per page. The backend caps a single request at 200
+ * (FastAPI `le=200` on the `limit` query param); 50 keeps the first
+ * paint snappy while still reaching the end of a typical archive in a
+ * couple of clicks.
+ */
+const PAGE_SIZE = 50;
 
 /**
  * Pick the display title for an item. Bilingual preference follows the
@@ -87,24 +95,49 @@ export function InboxPage() {
   // saw the first page). Keeping them in the query key means switching a
   // filter refetches the *filtered* set from the sidecar instead of
   // re-slicing whatever happened to already be in memory.
-  const { data: items, isLoading } = useQuery({
+  //
+  // Paginated via useInfiniteQuery. The list used to be a single
+  // `limit=200` request, so an archive with more than 200 items was
+  // silently truncated — the older items were unreachable from the UI
+  // no matter what you filtered or searched for. The backend already
+  // supported `offset`; nothing ever sent it.
+  const {
+    data: itemPages,
+    isLoading,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery({
     queryKey: [
       "items",
       { q: debouncedQuery, sourceId: selectedSourceId, status: statusFilter, tag: tagFilter, semantic: useSemantic },
     ],
-    queryFn: () =>
+    queryFn: ({ pageParam }) =>
       useSemantic
         ? api.semanticSearch({
             q: debouncedQuery,
+            limit: PAGE_SIZE,
+            offset: pageParam,
             sourceId: selectedSourceId ?? undefined,
             status: statusFilter,
+            // The tag filter must be sent on the semantic path too —
+            // the backend applies it in both modes, and omitting it
+            // silently widened the result set while the tag chip
+            // still looked selected.
+            tag: tagFilter ?? undefined,
           })
         : api.listItems({
             q: debouncedQuery || undefined,
+            limit: PAGE_SIZE,
+            offset: pageParam,
             sourceId: selectedSourceId ?? undefined,
             status: statusFilter,
             tag: tagFilter ?? undefined,
           }),
+    initialPageParam: 0,
+    // A short page means the backend ran out of rows — no next page.
+    getNextPageParam: (lastPage, _allPages, lastPageParam) =>
+      lastPage.length === PAGE_SIZE ? lastPageParam + lastPage.length : undefined,
   });
 
   const { data: sources } = useQuery({
@@ -263,8 +296,9 @@ export function InboxPage() {
   };
 
   // Source / status / text search are all applied server-side now (see
-  // the useQuery above) — `items` already reflects the current filters.
-  const filteredItems: KnowledgeItem[] = items ?? [];
+  // the useInfiniteQuery above) — `items` already reflects the current
+  // filters. Every fetched page is concatenated into one flat list.
+  const filteredItems: KnowledgeItem[] = itemPages?.pages.flat() ?? [];
 
   return (
     <div className="flex h-full">
@@ -398,7 +432,12 @@ export function InboxPage() {
           <div>
             <h2 className="text-sm font-semibold">{t("inbox.title")}</h2>
             <p className="text-xs text-muted-foreground">
-              {t("inbox.count", { count: filteredItems.length })}
+              {/* While more pages are still available the loaded count is a
+                  lower bound, not the total — say so with a "+" instead of
+                  claiming a precise number. */}
+              {hasNextPage
+                ? t("inbox.count_more", { count: filteredItems.length })
+                : t("inbox.count", { count: filteredItems.length })}
               {selectedSourceId ? t("inbox.inSelectedSource") : ""}
             </p>
           </div>
@@ -412,9 +451,9 @@ export function InboxPage() {
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px]",
                   toast.kind === "success"
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                    ? "border-success/40 bg-success/10 text-success"
                     : toast.kind === "info"
-                      ? "border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-300"
+                      ? "border-info/40 bg-info/10 text-info"
                       : "border-destructive/40 bg-destructive/10 text-destructive",
                 )}
                 role="status"
@@ -456,6 +495,21 @@ export function InboxPage() {
                   preferEn={preferEn}
                 />
               ))}
+              {/* "Load more" — the list used to stop at a hard 200-item
+                  ceiling with no way to reach anything older. */}
+              {hasNextPage && (
+                <div className="flex justify-center pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void fetchNextPage()}
+                    disabled={isFetchingNextPage}
+                    data-testid="load-more"
+                  >
+                    {isFetchingNextPage ? t("inbox.loadingMore") : t("inbox.loadMore")}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </ScrollArea>
@@ -539,8 +593,8 @@ function ItemRow({
               </Badge>
               <span>·</span>
               <span>{formatRelativeTime(item.publishedAt, t)}</span>
-              {item.status === "starred" && <Star className="h-3 w-3 fill-amber-400 text-amber-400" />}
-              {item.status === "read" && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
+              {item.status === "starred" && <Star className="h-3 w-3 fill-warning text-warning" />}
+              {item.status === "read" && <CheckCircle2 className="h-3 w-3 text-success" />}
               {!item.distilledAt && (
                 <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
                   {t("inbox.pendingDistill")}
@@ -699,7 +753,7 @@ function DistillProgressBar({ progress }: { progress: DistillProgress }) {
         className={cn(
           "border-b px-4 py-2 text-xs",
           summary.kind === "ok"
-            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            ? "bg-success/10 text-success"
             : "bg-destructive/10 text-destructive",
         )}
       >

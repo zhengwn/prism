@@ -188,6 +188,34 @@ app.add_middleware(
 )
 
 
+def _token_matches(supplied: str, expected: str) -> bool:
+    """Constant-time comparison of a supplied token against the expected one.
+
+    `hmac.compare_digest` raises `TypeError` when either argument is a
+    `str` containing non-ASCII characters (a CPython restriction:
+    "comparing strings with non-ASCII characters is not supported").
+    The middleware used to call it directly, so an unauthenticated
+    request carrying a non-ASCII token (`X-Prism-Token: ü`, or
+    `?token=%C3%BC`) raised an unhandled TypeError and came back as a
+    **500 with a stack trace in the log** — the auth path could be
+    crashed at will by anyone who could reach the loopback port.
+
+    Encoding to bytes first makes the comparison total: any str is
+    encodable (modulo lone surrogates, which we treat as a mismatch),
+    so a garbage token is a plain 401 like any other bad token.
+
+    The comparison stays constant-time — `compare_digest` on bytes does
+    not leak the expected value through timing, and both sides are
+    fixed-length base64url tokens in the normal case.
+    """
+    try:
+        return hmac.compare_digest(
+            supplied.encode("utf-8"), expected.encode("utf-8")
+        )
+    except (UnicodeError, AttributeError, TypeError):
+        return False
+
+
 @app.middleware("http")
 async def _require_api_token(request: Request, call_next):
     """Loopback auth (v0.5.x).
@@ -214,7 +242,7 @@ async def _require_api_token(request: Request, call_next):
     if not token or request.method == "OPTIONS" or request.url.path == "/health":
         return await call_next(request)
     supplied = request.headers.get("x-prism-token") or request.query_params.get("token")
-    if not supplied or not hmac.compare_digest(supplied, token):
+    if not supplied or not _token_matches(supplied, token):
         return JSONResponse(
             {"detail": "missing or invalid API token"}, status_code=401
         )
@@ -390,10 +418,24 @@ async def search_semantic(
     limit: int = Query(30, ge=1, le=200),
     source_id: str | None = None,
     status: str | None = None,
+    tag: str | None = None,
+    offset: int = Query(0, ge=0),
 ) -> list[KnowledgeItem]:
     """Nearest items to the query by embedding similarity. Empty when
-    semantic search is unavailable — the client falls back to FTS."""
-    return await search.semantic_search(q, limit=limit, source_id=source_id, status=status)
+    semantic search is unavailable — the client falls back to FTS.
+
+    `tag` is accepted here so the semantic path applies the SAME filter
+    set as `GET /api/items` (source + status + tag). It used to be
+    missing: the inbox sent its tag filter to the FTS endpoint but the
+    semantic endpoint dropped it, so switching to semantic mode silently
+    widened the result set while the tag chip still looked selected.
+
+    `offset` mirrors `GET /api/items` so both search modes page the same
+    way.
+    """
+    return await search.semantic_search(
+        q, limit=limit, source_id=source_id, status=status, tag=tag, offset=offset
+    )
 
 
 # ---- Sync ----------------------------------------------------------------
@@ -691,11 +733,14 @@ async def trigger_redistill(batch_limit: int = Query(1000, ge=1, le=5000)) -> Re
     # drive the same progress_store and the same distiller quota, and
     # a concurrent begin_run/end_run pair would clobber the other
     # run's progress state (and prematurely close its SSE framing).
-    if orchestrator.inflight_jobs or orchestrator.redistill_running:
-        raise HTTPException(409, "a sync or redistill is already running")
-    # Claim the slot IMMEDIATELY — same synchronous block as the check,
-    # no await in between, so two concurrent requests can't both pass.
-    orchestrator.redistill_running = True
+    #
+    # The check-and-claim happens INSIDE `sync_lock` (see
+    # `orchestrator.claim_redistill_slot`) — claiming it here in the
+    # route handler without the lock left a race window: a sync parked
+    # inside its own critical section (awaiting `store.create_job`)
+    # could be overtaken by a redistill that saw an empty
+    # `inflight_jobs`, and then both would run at once.
+    await orchestrator.claim_redistill_slot()
     try:
         # We know the `pending` count up-front for redistill: it's the
         # number of items in the queue right now. Use that to drive a

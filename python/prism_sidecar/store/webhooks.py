@@ -12,6 +12,7 @@ from typing import Optional
 from prism_sidecar.db import get_db
 from prism_sidecar.models import Webhook
 from prism_sidecar.store._shared import _new_id, _parse_iso
+from prism_sidecar.store._tx import write_transaction
 
 _WEBHOOK_COLS = (
     "id, url, secret, source_id, tag, enabled, fail_streak, "
@@ -43,14 +44,13 @@ async def create_webhook(
     source_id: Optional[str] = None,
     tag: Optional[str] = None,
 ) -> Webhook:
-    db = get_db()
     wid = _new_id("wh")
-    await db.execute(
-        "INSERT INTO webhooks (id, url, secret, source_id, tag, created_at) "
-        "VALUES (?, ?, ?, ?, ?, datetime('now'))",
-        (wid, url, secret, source_id, tag),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            "INSERT INTO webhooks (id, url, secret, source_id, tag, created_at) "
+            "VALUES (?, ?, ?, ?, ?, datetime('now'))",
+            (wid, url, secret, source_id, tag),
+        )
     got = await get_webhook(wid)
     assert got is not None
     return got
@@ -82,12 +82,11 @@ async def list_enabled_webhooks() -> list[Webhook]:
 
 
 async def set_webhook_enabled(webhook_id: str, enabled: bool) -> Optional[Webhook]:
-    db = get_db()
-    cur = await db.execute(
-        "UPDATE webhooks SET enabled = ? WHERE id = ?",
-        (1 if enabled else 0, webhook_id),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute(
+            "UPDATE webhooks SET enabled = ? WHERE id = ?",
+            (1 if enabled else 0, webhook_id),
+        )
     if cur.rowcount == 0:
         return None
     return await get_webhook(webhook_id)
@@ -102,20 +101,19 @@ async def record_webhook_delivery(
 ) -> None:
     """Record a delivery attempt. On success reset the streak; on failure
     bump it and auto-disable once it reaches ``max_fails``."""
-    db = get_db()
     now_iso = datetime.now(timezone.utc).isoformat()
-    if ok:
-        await db.execute(
-            "UPDATE webhooks SET fail_streak = 0, last_status = ?, "
-            "last_delivered_at = ? WHERE id = ?",
-            (status, now_iso, webhook_id),
-        )
-    else:
-        await db.execute(
-            "UPDATE webhooks SET fail_streak = fail_streak + 1, last_status = ?, "
-            "last_delivered_at = ?, "
-            "enabled = CASE WHEN fail_streak + 1 >= ? THEN 0 ELSE enabled END "
-            "WHERE id = ?",
-            (status, now_iso, max_fails, webhook_id),
-        )
-    await db.commit()
+    async with write_transaction() as tx:
+        if ok:
+            await tx.execute(
+                "UPDATE webhooks SET fail_streak = 0, last_status = ?, "
+                "last_delivered_at = ? WHERE id = ?",
+                (status, now_iso, webhook_id),
+            )
+        else:
+            await tx.execute(
+                "UPDATE webhooks SET fail_streak = fail_streak + 1, last_status = ?, "
+                "last_delivered_at = ?, "
+                "enabled = CASE WHEN fail_streak + 1 >= ? THEN 0 ELSE enabled END "
+                "WHERE id = ?",
+                (status, now_iso, max_fails, webhook_id),
+            )

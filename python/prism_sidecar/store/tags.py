@@ -6,6 +6,7 @@ from typing import Optional
 
 from prism_sidecar.db import get_db
 from prism_sidecar.models import KnowledgeItem, TagCount
+from prism_sidecar.store._tx import write_transaction
 from prism_sidecar.store.items import get_item
 
 _MAX_TAG_LEN = 50
@@ -36,15 +37,14 @@ async def add_item_tag(item_id: str, tag: str) -> Optional[KnowledgeItem]:
     text), so no index maintenance here.
     """
     clean = normalize_tag(tag)
-    db = get_db()
-    cur = await db.execute("SELECT 1 FROM items WHERE id = ?", (item_id,))
-    if await cur.fetchone() is None:
-        return None
-    await db.execute(
-        "INSERT OR IGNORE INTO item_tags(item_id, tag) VALUES (?, ?)",
-        (item_id, clean),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute("SELECT 1 FROM items WHERE id = ?", (item_id,))
+        if await cur.fetchone() is None:
+            return None
+        await tx.execute(
+            "INSERT OR IGNORE INTO item_tags(item_id, tag) VALUES (?, ?)",
+            (item_id, clean),
+        )
     return await get_item(item_id)
 
 
@@ -52,15 +52,14 @@ async def remove_item_tag(item_id: str, tag: str) -> Optional[KnowledgeItem]:
     """Remove a user tag from an item. Idempotent (removing an absent tag is
     a no-op). Returns the updated item, or None if the item doesn't exist.
     """
-    db = get_db()
-    cur = await db.execute("SELECT 1 FROM items WHERE id = ?", (item_id,))
-    if await cur.fetchone() is None:
-        return None
-    await db.execute(
-        "DELETE FROM item_tags WHERE item_id = ? AND tag = ?",
-        (item_id, tag),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute("SELECT 1 FROM items WHERE id = ?", (item_id,))
+        if await cur.fetchone() is None:
+            return None
+        await tx.execute(
+            "DELETE FROM item_tags WHERE item_id = ? AND tag = ?",
+            (item_id, tag),
+        )
     return await get_item(item_id)
 
 

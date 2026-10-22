@@ -9,6 +9,7 @@ from typing import Optional
 from prism_sidecar.db import get_db
 from prism_sidecar.models import SyncJobStatus, SyncLogEntry, SyncResult
 from prism_sidecar.store._shared import _new_id, _parse_iso
+from prism_sidecar.store._tx import write_transaction
 
 log = logging.getLogger(__name__)
 
@@ -22,16 +23,15 @@ async def create_job(source_id: Optional[str], *, sources_total: int = 0) -> str
     column used to be written only by `finish_job`, which made the
     running-state response lie until the job ended.
     """
-    db = get_db()
     job_id = _new_id("job")
-    await db.execute(
-        """
-        INSERT INTO sync_jobs (job_id, source_id, status, started_at, sources_total)
-        VALUES (?, ?, 'running', ?, ?)
-        """,
-        (job_id, source_id, datetime.now(timezone.utc).isoformat(), sources_total),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            INSERT INTO sync_jobs (job_id, source_id, status, started_at, sources_total)
+            VALUES (?, ?, 'running', ?, ?)
+            """,
+            (job_id, source_id, datetime.now(timezone.utc).isoformat(), sources_total),
+        )
     return job_id
 
 
@@ -45,26 +45,25 @@ async def finish_job(
     sources_done: int = 0,
     error: Optional[str] = None,
 ) -> None:
-    db = get_db()
-    await db.execute(
-        """
-        UPDATE sync_jobs
-        SET status = ?, finished_at = ?, items_new = ?, items_distilled = ?,
-            sources_total = ?, sources_done = ?, error = ?
-        WHERE job_id = ?
-        """,
-        (
-            status.value,
-            datetime.now(timezone.utc).isoformat(),
-            items_new,
-            items_distilled,
-            sources_total,
-            sources_done,
-            error,
-            job_id,
-        ),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            UPDATE sync_jobs
+            SET status = ?, finished_at = ?, items_new = ?, items_distilled = ?,
+                sources_total = ?, sources_done = ?, error = ?
+            WHERE job_id = ?
+            """,
+            (
+                status.value,
+                datetime.now(timezone.utc).isoformat(),
+                items_new,
+                items_distilled,
+                sources_total,
+                sources_done,
+                error,
+                job_id,
+            ),
+        )
 
 
 async def update_job_progress(
@@ -75,16 +74,15 @@ async def update_job_progress(
     sources_done: int,
 ) -> None:
     """Update a job's running counters."""
-    db = get_db()
-    await db.execute(
-        """
-        UPDATE sync_jobs
-        SET items_new = ?, items_distilled = ?, sources_done = ?
-        WHERE job_id = ?
-        """,
-        (items_new, items_distilled, sources_done, job_id),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            UPDATE sync_jobs
+            SET items_new = ?, items_distilled = ?, sources_done = ?
+            WHERE job_id = ?
+            """,
+            (items_new, items_distilled, sources_done, job_id),
+        )
 
 
 async def get_job(job_id: str) -> Optional[SyncResult]:
@@ -176,17 +174,16 @@ async def fail_orphan_running_jobs() -> int:
     such job can actually be running at startup (jobs live only in
     this process), so flipping them to 'error' is always safe.
     """
-    db = get_db()
-    cur = await db.execute(
-        """
-        UPDATE sync_jobs
-        SET status = 'error', finished_at = ?,
-            error = 'orphaned: sidecar exited mid-run'
-        WHERE status = 'running'
-        """,
-        (datetime.now(timezone.utc).isoformat(),),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        cur = await tx.execute(
+            """
+            UPDATE sync_jobs
+            SET status = 'error', finished_at = ?,
+                error = 'orphaned: sidecar exited mid-run'
+            WHERE status = 'running'
+            """,
+            (datetime.now(timezone.utc).isoformat(),),
+        )
     if cur.rowcount:
         log.warning(
             "[store] marked %d orphaned running sync job(s) as error", cur.rowcount
@@ -204,16 +201,15 @@ async def write_sync_log(
     items_distilled: int,
     error: Optional[str],
 ) -> None:
-    db = get_db()
-    await db.execute(
-        """
-        INSERT INTO sync_log
-            (source_id, job_id, started_at, finished_at, items_new, items_distilled, error)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (source_id, job_id, started_at, finished_at, items_new, items_distilled, error),
-    )
-    await db.commit()
+    async with write_transaction() as tx:
+        await tx.execute(
+            """
+            INSERT INTO sync_log
+                (source_id, job_id, started_at, finished_at, items_new, items_distilled, error)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (source_id, job_id, started_at, finished_at, items_new, items_distilled, error),
+        )
 
 
 async def list_sync_history(limit: int = 10) -> list[SyncLogEntry]:

@@ -193,18 +193,26 @@ export const api = {
    * GET /api/search/semantic — nearest items to `q` by embedding. Returns
    * an empty list when semantic search is unavailable (the caller should
    * fall back to the FTS `listItems`).
+   *
+   * The filter set (source / status / tag) MUST match `listItems` — the
+   * backend applies all three in both paths, so a filter left out here
+   * silently widens the result set instead of narrowing it.
    */
   semanticSearch: (params: {
     q: string;
     limit?: number;
+    offset?: number;
     sourceId?: string;
     status?: string;
+    tag?: string;
   }) => {
     const search = new URLSearchParams();
     search.set("q", params.q);
     search.set("limit", String(params.limit ?? 200));
+    if (params.offset) search.set("offset", String(params.offset));
     if (params.sourceId) search.set("source_id", params.sourceId);
     if (params.status && params.status !== "all") search.set("status", params.status);
+    if (params.tag) search.set("tag", params.tag);
     return request<KnowledgeItem[]>(`/api/search/semantic?${search.toString()}`);
   },
 

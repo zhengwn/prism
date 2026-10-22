@@ -102,7 +102,11 @@
     "distillProgressDoneNoFail": "Distillation complete — {{distilled}} distilled",
     "distillProgressError": "Distillation stopped: {{error}}",
     "distillProgressWhereToFind": "Distilled items land here with a Chinese title, summary, key points, and tags. Look for the “Pending distillation” badge disappearing as items complete.",
-    "syncStillRunning": "Sync is taking longer than expected — it keeps running in the background"
+    "syncStillRunning": "Sync is taking longer than expected — it keeps running in the background",
+    "loadMore": "Load more",
+    "loadingMore": "Loading…",
+    "count_more_one": "{{count}}+ item",
+    "count_more_other": "{{count}}+ items"
   },
   "statusFilter": {
     "all": "All",

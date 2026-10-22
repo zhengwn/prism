@@ -24,6 +24,26 @@
     --input: 214.3 31.8% 91.4%;
     --ring: 222.2 84% 4.9%;
     --radius: 0.5rem;
+
+    /* ---- Semantic status tokens ---------------------------------------
+       These exist so no component has to reach for a palette colour or a
+       `dark:` variant. Each is a bare "H S% L%" triplet, so Tailwind can
+       inject an alpha into it (`bg-success/10`, `border-success/40`) —
+       the tint then adapts to whichever surface it sits on.
+
+       The TEXT colour is what differs between the themes: a saturated
+       mid-tone reads well on white but not on near-black, so the light
+       theme uses the -600/-700 shade and the dark theme the -300 one. */
+    --success: 161.4 94% 30%; /* emerald-600 */
+    --info: 221.2 83% 53%; /* blue-600 */
+    --warning: 32.1 95% 44%; /* amber-600 */
+
+    /* ---- Platform brand tints -----------------------------------------
+       Bilibili / YouTube / X badges are brand identity, not status, so
+       they get their own tokens rather than being squeezed into
+       success / destructive. */
+    --bilibili: 335.1 78% 42%; /* pink-700 */
+    --youtube: 0 74% 42%; /* red-700 */
   }
 
   .dark {
@@ -52,6 +72,19 @@
     --border: 220 20% 22%;
     --input: 220 20% 22%;
     --ring: 0 0% 98%;
+
+    /* ---- Semantic status tokens (dark) --------------------------------
+       Same tokens as the light theme, re-tuned: the text colour moves to
+       the -300 shade so it stays legible on the dark surfaces, and the
+       alpha tints (`bg-success/10`) darken with the surface instead of
+       washing it out. */
+    --success: 156.2 72% 67%; /* emerald-300 */
+    --info: 211.7 96% 78%; /* blue-300 */
+    --warning: 45.9 97% 65%; /* amber-300 */
+
+    /* ---- Platform brand tints (dark) ----------------------------------- */
+    --bilibili: 327.4 87% 82%; /* pink-300 */
+    --youtube: 0 94% 82%; /* red-300 */
   }
 }
 
