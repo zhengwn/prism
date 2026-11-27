@@ -57,13 +57,14 @@ function ThemeToggle({
   theme: Theme;
   onCycle: () => void;
 }) {
+  const { t } = useLanguage();
   const Icon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
   const label =
     theme === "light"
-      ? "Light — click for dark"
+      ? t("theme.cycleLight")
       : theme === "dark"
-      ? "Dark — click for system"
-      : "System — click for light";
+      ? t("theme.cycleDark")
+      : t("theme.cycleSystem");
   return (
     <Button
       variant="ghost"

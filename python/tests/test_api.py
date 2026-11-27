@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from asgi_lifespan import LifespanManager
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 
+from prism_sidecar import settings
 from prism_sidecar.app import app
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ContentType, Source, SourceKind
@@ -135,6 +141,21 @@ async def test_create_and_delete_source(client):
 
 
 @pytest.mark.asyncio
+async def test_deleted_seed_sources_stay_deleted_after_restart():
+    async with LifespanManager(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            sources = (await client.get("/api/sources")).json()
+            assert sources
+            for source in sources:
+                response = await client.delete(f"/api/sources/{source['id']}")
+                assert response.status_code == 200
+
+    async with LifespanManager(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            assert (await client.get("/api/sources")).json() == []
+
+
+@pytest.mark.asyncio
 async def test_patch_source(client):
     r = await client.patch(
         "/api/sources/src_simon",
@@ -145,6 +166,20 @@ async def test_patch_source(client):
     assert body["name"] == "Renamed"
     assert body["enabled"] is False
     assert body["configJson"] == {"foo": 1}
+
+
+@pytest.mark.asyncio
+async def test_redistill_response_identifies_its_progress_run(client, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    response = await client.post("/api/distill/redistill")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["startedPending"] == 0
+    assert data["sampleFailures"] == []
+    assert data["keyInvalid"] is False
+    assert data["background"] is True
+    progress = await client.get("/api/distill/status")
+    assert progress.json()["startedAt"] == data["startedAt"]
 
 
 @pytest.mark.asyncio
@@ -180,6 +215,49 @@ async def test_items_have_bilingual_fields(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_sidecar_start_uses_deepseek_model_from_tauri_marker(
+    monkeypatch: pytest.MonkeyPatch, isolated_data_dir: Path,
+) -> None:
+    import respx
+
+    model = "deepseek/deepseek-test-override"
+    marker = isolated_data_dir / "active_provider.json"
+    marker.write_text(json.dumps({"provider": "deepseek", "model": model}), encoding="utf-8")
+    monkeypatch.setattr(settings, "ACTIVE_PROVIDER_PATH", marker)
+    monkeypatch.setattr("prism_sidecar.app.DAILY_SYNC_ENABLED", False)
+    monkeypatch.setenv("PRISM_ACTIVE_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-only")
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+
+    summary = json.dumps({"title_zh": "测试条目", "summary_zh": "测试摘要"})
+    completion = AsyncMock(return_value={"choices": [{"message": {"content": summary}}]})
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=completion))
+
+    feed_url = "https://feed.example.test/rss.xml"
+    feed = """<rss version="2.0"><channel><title>Test feed</title>
+      <item><title>Test article</title><link>https://feed.example.test/article</link>
+      <description>Source text for distillation.</description></item>
+    </channel></rss>"""
+    async with LifespanManager(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            settings_response = await client.get("/api/settings/llm")
+            assert settings_response.status_code == 200
+            assert settings_response.json()["model"] == model
+
+            source = await client.post("/api/sources", json={"name": "Test feed", "kind": "rss", "url": feed_url})
+            assert source.status_code == 200
+            with respx.mock() as network:
+                network.get(feed_url).mock(return_value=Response(200, text=feed))
+                result = await _post_sync_and_wait(client, f"/api/sync/{source.json()['id']}")
+
+    assert result["status"] == "done"
+    assert result["itemsDistilled"] == 1
+    completion.assert_awaited_once()
+    assert completion.await_args is not None
+    assert completion.await_args.kwargs["model"] == model
+
+
+@pytest.mark.asyncio
 async def test_items_limit_offset_and_search(client, monkeypatch):
     from prism_sidecar.fetchers import registry
     items_seed = [
@@ -194,6 +272,42 @@ async def test_items_limit_offset_and_search(client, monkeypatch):
     body = r.json()
     assert len(body) == 2
     assert all("needle" in it["titleEn"] for it in body)
+
+
+@pytest.mark.asyncio
+async def test_items_can_browse_and_search_beyond_the_first_200(client):
+    from prism_sidecar import store
+
+    source = await store.get_source("src_simon")
+    assert source is not None
+    archive_date = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    archive_ids = []
+    for index in range(2):
+        raw = RawItem(
+            url=f"https://example.com/archive/{index}", title="旧知识 archival",
+            content="Historical entry", published_at=archive_date,
+        )
+        archive_ids.append(await store.insert_item_from_raw(source, raw))
+
+    for index in range(200):
+        await store.insert_item_from_raw(source, RawItem(
+            url=f"https://example.com/recent/{index}", title="Recent news",
+            content="Recent entry", published_at=archive_date + timedelta(days=1),
+        ))
+
+    first_page = await client.get("/api/items", params={"limit": 200})
+    assert first_page.status_code == 200
+    assert len(first_page.json()) == 200
+    assert not set(archive_ids).intersection(item["id"] for item in first_page.json())
+
+    archive_page = await client.get("/api/items", params={"limit": 200, "offset": 200})
+    assert archive_page.status_code == 200
+    assert [item["id"] for item in archive_page.json()] == sorted(archive_ids)
+
+    for offset, item_id in enumerate(sorted(archive_ids)):
+        result = await client.get("/api/items", params={"q": "旧知识", "limit": 1, "offset": offset})
+        assert result.status_code == 200
+        assert [item["id"] for item in result.json()] == [item_id]
 
 
 @pytest.mark.asyncio

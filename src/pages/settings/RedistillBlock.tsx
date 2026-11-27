@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export function RedistillBlock() {
   const { t } = useLanguage();
   const qc = useQueryClient();
-  const { data: pending, refetch: refetchPending } = useQuery({
+  const { data: pending } = useQuery({
     queryKey: ["distillPending"],
     queryFn: () => api.getPendingDistillCount(),
     refetchInterval: 15_000,
@@ -26,20 +26,12 @@ export function RedistillBlock() {
   // the final outcome come from the shared distill progress stream
   // (the same source the inbox progress bar renders).
   const progress = useDistillProgress();
-  // Whether THIS block kicked off a run and is waiting for its end.
-  // The progress store is shared with sync runs, so without the gate a
-  // finishing sync would render a bogus "redistill result" here.
-  const awaitingRun = useRef(false);
-  // The end-of-run detector must have SEEN the run in a running state
-  // first — right after the POST resolves, the latest snapshot may
-  // still be a stale finished-run frame from earlier.
-  const sawRunning = useRef(false);
+  const [runStartedAt, setRunStartedAt] = useState<string | null>(null);
 
   const redistillMut = useMutation({
     mutationFn: () => api.redistill(),
     onSuccess: (r) => {
-      awaitingRun.current = true;
-      sawRunning.current = false;
+      setRunStartedAt(r.startedAt);
       setFeedback({
         kind: "success",
         text: t("settings.redistill.started", { started: r.startedPending }),
@@ -47,7 +39,7 @@ export function RedistillBlock() {
     },
     onError: (e) => {
       console.error("[prism] redistill failed:", e);
-      setFeedback({ kind: "error", text: t("inbox.syncError") });
+      setFeedback({ kind: "error", text: t("settings.redistill.error") });
     },
   });
 
@@ -55,19 +47,16 @@ export function RedistillBlock() {
   // surface the real counters (and the key-invalid outcome, which now
   // arrives mid-run via the progress store's lastError).
   useEffect(() => {
-    if (!awaitingRun.current) return;
-    if (progress.isRunning) {
-      sawRunning.current = true;
-      return;
-    }
-    if (!sawRunning.current) return;
-    awaitingRun.current = false;
-    sawRunning.current = false;
+    if (!runStartedAt || progress.startedAt !== runStartedAt || !progress.finishedAt) return;
+    setRunStartedAt(null);
     qc.invalidateQueries({ queryKey: ["items"] });
+    qc.invalidateQueries({ queryKey: ["item"] });
+    qc.invalidateQueries({ queryKey: ["search-status"] });
     qc.invalidateQueries({ queryKey: ["distillPending"] });
-    void refetchPending();
     if (progress.lastError?.startsWith("key_invalid")) {
       setFeedback({ kind: "keyInvalid", text: progress.lastError });
+    } else if (progress.lastError) {
+      setFeedback({ kind: "error", text: t("settings.redistill.error") });
     } else {
       setFeedback({
         kind: progress.failed > 0 ? "error" : "success",
@@ -79,13 +68,14 @@ export function RedistillBlock() {
       });
     }
   }, [
-    progress.isRunning,
+    runStartedAt,
+    progress.startedAt,
+    progress.finishedAt,
     progress.lastError,
     progress.distilled,
     progress.failed,
     progress.pending,
     qc,
-    refetchPending,
     t,
   ]);
 

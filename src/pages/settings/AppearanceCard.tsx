@@ -33,7 +33,6 @@ export function AppearanceCard() {
           <ThemeOption
             value="light"
             current={theme}
-            resolved={resolvedTheme}
             onSelect={setTheme}
             icon={<Sun className="h-4 w-4" />}
             label={t("theme.optionLight")}
@@ -42,7 +41,6 @@ export function AppearanceCard() {
           <ThemeOption
             value="dark"
             current={theme}
-            resolved={resolvedTheme}
             onSelect={setTheme}
             icon={<Moon className="h-4 w-4" />}
             label={t("theme.optionDark")}
@@ -51,7 +49,6 @@ export function AppearanceCard() {
           <ThemeOption
             value="system"
             current={theme}
-            resolved={resolvedTheme}
             onSelect={setTheme}
             icon={<Monitor className="h-4 w-4" />}
             label={t("theme.optionSystem")}
@@ -70,7 +67,6 @@ export function AppearanceCard() {
 function ThemeOption({
   value,
   current,
-  resolved,
   onSelect,
   icon,
   label,
@@ -78,16 +74,12 @@ function ThemeOption({
 }: {
   value: Theme;
   current: Theme;
-  resolved: "light" | "dark";
   onSelect: (t: Theme) => void;
   icon: React.ReactNode;
   label: string;
   hint?: string;
 }) {
   const selected = current === value;
-  // Pull t() in here too so the sr-only hint can be translated without
-  // threading it through props from the parent.
-  const { t } = useLanguage();
   return (
     <button
       type="button"
@@ -108,13 +100,6 @@ function ThemeOption({
         <span className="text-sm font-medium">{label}</span>
       </div>
       <span className="text-xs text-muted-foreground">{hint}</span>
-      {value === "system" && selected && (
-        <span className="sr-only">
-          {t("theme.hintSystemCurrentLight").startsWith("Currently")
-            ? `Currently resolving to ${resolved}.`
-            : `当前解析为 ${resolved === "dark" ? "深色" : "浅色"}。`}
-        </span>
-      )}
     </button>
   );
 }

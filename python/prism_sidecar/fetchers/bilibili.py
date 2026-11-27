@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from prism_sidecar import _http
 from prism_sidecar.config import FETCH_TIMEOUT_SEC
@@ -243,7 +243,7 @@ def _ts_to_dt(epoch_seconds: int | float | None) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(int(epoch_seconds), tz=timezone.utc)
-    except (TypeError, ValueError, OSError):
+    except (TypeError, ValueError, OSError, OverflowError):
         return None
 
 
@@ -293,9 +293,27 @@ def _config_get(source: Source, *keys: str) -> str | None:
     cfg = source.config_json or {}
     for k in keys:
         v = cfg.get(k)
-        if isinstance(v, (str, int)) and str(v).strip():
+        if type(v) in (str, int) and str(v).strip():
             return str(v).strip()
     return None
+
+
+def resolve_reference(source: Source) -> tuple[Literal["mid", "bvid"], str]:
+    mid = _config_get(source, "mid")
+    if mid:
+        try:
+            uid = int(mid)
+        except ValueError:
+            uid = 0
+        if uid <= 0:
+            raise FetchError("Bilibili mid must be a positive integer", retryable=False)
+        return "mid", str(uid)
+    bvid = _config_get(source, "bvid")
+    if bvid:
+        return "bvid", bvid
+    if _config_get(source, "keyword"):
+        raise FetchError("keyword-mode Bilibili sources are not implemented yet", retryable=False)
+    raise FetchError("config_json has no mid/bvid/keyword", retryable=False)
 
 
 # --- the fetcher ------------------------------------------------------
@@ -344,25 +362,12 @@ class BilibiliFetcher:
                 "bilibili-api-python not installed", retryable=False,
             )
 
-        mid = _config_get(source, "mid")
-        bvid = _config_get(source, "bvid")
-        keyword = _config_get(source, "keyword")
+        mode, reference = resolve_reference(source)
 
         try:
-            if mid:
-                return await self._fetch_up(mid=mid, source=source)
-            if bvid:
-                return await self._fetch_one(bvid=bvid, source=source)
-            if keyword:
-                # PoC 范围外:keyword 搜索留 TODO。Non-retryable so the
-                # cooldown logic doesn't hammer an unimplemented mode.
-                raise FetchError(
-                    "keyword-mode Bilibili sources are not implemented yet",
-                    retryable=False,
-                )
-            raise FetchError(
-                "config_json has no mid/bvid/keyword", retryable=False,
-            )
+            if mode == "mid":
+                return await self._fetch_up(mid=reference, source=source)
+            return await self._fetch_one(bvid=reference, source=source)
         except FetchError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -406,9 +411,11 @@ class BilibiliFetcher:
         if not data:
             log.warning("[bilibili] get_videos(mid=%s) returned no data: %r", mid, page)
             raise FetchError(f"get_videos(mid={mid}) returned empty data")
-        list_block = data.get("list") or {}
-        vlist = list_block.get("vlist") or []
-        if not isinstance(vlist, list) or not vlist:
+        list_block = data.get("list")
+        vlist = list_block.get("vlist") if isinstance(list_block, dict) else None
+        if not isinstance(vlist, list):
+            raise FetchError(f"get_videos(mid={mid}) returned an unexpected video list")
+        if not vlist:
             log.info("[bilibili] UP mid=%s has no videos", mid)
             return []
 
@@ -421,6 +428,8 @@ class BilibiliFetcher:
 
         raw_items: list[RawItem] = []
         for entry in vlist:
+            if not isinstance(entry, dict):
+                continue
             bvid = entry.get("bvid")
             if not bvid:
                 continue
@@ -479,7 +488,11 @@ class BilibiliFetcher:
             await _retry.throttle.wait(_BILI_API_URL)
             v = _bili_video.Video(bvid=bvid)  # type: ignore[union-attr]
             info = await v.get_info()
+            if not isinstance(info, dict) or not info:
+                raise ValueError("no video metadata returned")
         except Exception as exc:  # noqa: BLE001
+            if fallback_info is None:
+                raise FetchError(f"video metadata fetch failed: {exc}") from exc
             log.warning(
                 "[bilibili] get_info(%s) failed: %s; falling back to list entry",
                 bvid, exc,
@@ -487,8 +500,12 @@ class BilibiliFetcher:
             info = None
 
         title, description, author, pubdate, duration_sec, cid = (
-            _extract_info_fields(info, fallback_info, bvid)
+            _extract_info_fields(info, fallback_info)
         )
+        if not title:
+            if fallback_info is None:
+                raise FetchError("video metadata is missing its title")
+            return None
 
         # Step 2: subtitle — best-effort; on failure, log + fall through.
         subtitle_md: str | None = None
@@ -505,11 +522,9 @@ class BilibiliFetcher:
                 await _retry.throttle.wait(_BILI_API_URL)
                 raw_tracks = await _bili_video.Video(bvid=bvid).get_subtitle(cid=cid)  # type: ignore[union-attr]
                 if isinstance(raw_tracks, dict):
-                    tracks = raw_tracks.get("subtitles") or []
-                elif isinstance(raw_tracks, list):
-                    tracks = raw_tracks
-                else:
-                    tracks = []
+                    raw_tracks = raw_tracks.get("subtitles")
+                if isinstance(raw_tracks, list):
+                    tracks = [track for track in raw_tracks if isinstance(track, dict)]
             except Exception as exc:  # noqa: BLE001
                 log.warning(
                     "[bilibili] get_subtitle(%s, cid=%s) failed: %s",
@@ -573,6 +588,7 @@ class BilibiliFetcher:
             subtitle_kind=subtitle_kind,
         )
 
+        owner = (info or {}).get("owner")
         return RawItem(
             url=f"https://www.bilibili.com/video/{bvid}",
             title=title,
@@ -584,7 +600,7 @@ class BilibiliFetcher:
             metadata={
                 "source_name": source.name,
                 "bvid": bvid,
-                "up_mid": (info or {}).get("owner", {}).get("mid") if isinstance(info, dict) else None,
+                "up_mid": owner.get("mid") if isinstance(owner, dict) else None,
                 "subtitle_source": subtitle_source,
                 "subtitle_kind": subtitle_kind,
                 "subtitle_track_count": len(tracks),
@@ -596,7 +612,6 @@ class BilibiliFetcher:
 def _extract_info_fields(
     info: dict[str, Any] | None,
     fallback: dict[str, Any] | None,
-    bvid: str,
 ) -> tuple[str, str, str | None, datetime | None, int | None, int | None]:
     """Pull the fields we need from ``get_info``, falling back to the
     cheap ``vlist`` entry when ``get_info`` failed.
@@ -636,9 +651,6 @@ def _extract_info_fields(
         if duration_sec is None:
             # ``length`` here is a "MM:SS" string, not seconds.
             duration_sec = _parse_duration(fallback.get("length"))
-
-    if not title:
-        title = f"(无标题) {bvid}"
 
     return title, description, author, pubdate, duration_sec, cid
 

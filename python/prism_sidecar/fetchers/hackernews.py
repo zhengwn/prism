@@ -13,6 +13,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -41,11 +42,12 @@ ALGOLIA_ENDPOINT = "https://hn.algolia.com/api/v1/search"
 
 
 def _parse_hn_date(s: str | None) -> datetime:
-    if not s:
+    if not isinstance(s, str) or not s:
         return datetime.now(timezone.utc)
     try:
         # HN returns "2024-05-22T12:34:56Z"
-        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
     except ValueError:
         return datetime.now(timezone.utc)
 
@@ -111,7 +113,10 @@ class HackerNewsFetcher:
             resp = await client.get(ALGOLIA_ENDPOINT, params=params)
             resp.raise_for_status()
             data = resp.json()
-            return data.get("hits", [])
+            hits = data.get("hits") if isinstance(data, dict) else None
+            if not isinstance(hits, list):
+                raise ValueError("Algolia returned an unexpected hit list")
+            return hits
 
         return await retry_async(
             _get,
@@ -159,8 +164,10 @@ class HackerNewsFetcher:
                     failed.append((kw, exc))
                     continue
                 for hit in hits:
+                    if not isinstance(hit, dict):
+                        continue
                     oid = hit.get("objectID")
-                    if not oid:
+                    if not isinstance(oid, str) or not oid:
                         continue
                     if oid not in merged:
                         merged[oid] = hit
@@ -208,7 +215,11 @@ def is_hn_source(source: Source) -> bool:
     cfg = source.config_json or {}
     if cfg.get("is_hn_algolia") is True:
         return True
-    return "hn.algolia.com" in (source.url or "")
+    try:
+        hostname = urlsplit(source.url or "").hostname
+    except ValueError:
+        return False
+    return hostname == "hn.algolia.com"
 
 
 __all__ = ["HackerNewsFetcher", "is_hn_source", "DEFAULT_KEYWORDS"]

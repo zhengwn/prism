@@ -11,6 +11,7 @@ export function NotificationsCard() {
   const enabled = usePrismStore((s) => s.notificationsEnabled);
   const setEnabled = usePrismStore((s) => s.setNotificationsEnabled);
   const [denied, setDenied] = useState(false);
+  const [permissionPending, setPermissionPending] = useState(false);
 
   const toggle = async () => {
     if (enabled) {
@@ -18,13 +19,16 @@ export function NotificationsCard() {
       setDenied(false);
       return;
     }
-    // Enabling: request OS permission first; only flip on if granted.
-    const granted = await ensureNotificationPermission();
-    if (granted) {
-      setEnabled(true);
-      setDenied(false);
-    } else {
+    setPermissionPending(true);
+    try {
+      const granted = await ensureNotificationPermission();
+      if (granted) setEnabled(true);
+      setDenied(!granted);
+    } catch (error) {
+      console.error("[prism] notification permission check failed:", error);
       setDenied(true);
+    } finally {
+      setPermissionPending(false);
     }
   };
 
@@ -44,6 +48,7 @@ export function NotificationsCard() {
           aria-checked={enabled}
           aria-label={t("notifications.cardTitle")}
           onClick={toggle}
+          disabled={permissionPending}
           data-testid="notifications-toggle"
           data-enabled={enabled}
           className={cn(

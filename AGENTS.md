@@ -13,10 +13,10 @@
 - **Recover from a stuck dev server (`dev:clean`):** if `tauri:dev` is killed
   uncleanly (force-quit, crash, lost terminal), ports 1420 / 8765 may stay
   bound by orphan vite / prism-sidecar processes and the next `tauri:dev`
-  will fail with `Port 1420 is already in use`. Run `npm run dev:clean` —
-  it kills whoever is holding those two ports and re-launches dev. Use this
-  only when dev is not running cleanly; do not run it while a healthy dev
-  session is up.
+  will fail with `Port 1420 is already in use`. Run `npm run dev:clean` to
+  stop this checkout's stale listeners and re-launch dev. The script
+  reports conflicting listeners from other processes. Use this only when
+  dev is not running cleanly.
 - **Run sidecar only (no Tauri):** `npm run sidecar:dev` — useful for debugging the Python layer
 - **Build (dev, no sidecar):** `npm run tauri:build` (bundles Tauri + frontend only)
 - **Package (macOS, self-contained):** `npm run package:mac` — freezes the sidecar with PyInstaller (`scripts/build-sidecar-bin.sh`) into `src-tauri/binaries/prism-sidecar-<triple>`, then `tauri build` bundles it as an `externalBin` so end users need no uv/Python. Produces an **unsigned** arm64 `.app` + `.dmg` (v0.4; Windows / signing / universal / auto-update still TODO — see ROADMAP)
@@ -118,7 +118,7 @@ Windows / signing / universal / auto-update remain — see `docs/ROADMAP.md`.
 - **Aliases:** `@/components`, `@/lib`, `@/store`, `@/types` (see `tsconfig.json` + `vite.config.ts`)
 - **Tailwind:** shadcn-style — use `cn()` from `@/lib/utils` for class merging, prefer composition over custom CSS
 - **Components:** all under `src/components/ui/` are leaf primitives; composite components go in `src/components/layout/`
-- **Rust:** edition 2021, rust-version 1.77, idiomatic `tauri::Builder` pattern
+- **Rust:** edition 2021, Rust 1.95 or newer, idiomatic `tauri::Builder` pattern
 - **Python:** Python 3.11+, type hints everywhere, Pydantic v2 for all data shapes
 - **Commits:** conventional commits (`feat:` / `fix:` / `docs:` / `refactor:` / `chore:`)
 
@@ -158,7 +158,7 @@ best-practice, so they live here rather than in agent memory.
   - **React 组件**：`npm test` — **73/73 绿**（button / DetailPanel / inline-markdown / InboxPage / SettingsPage / SourcesPage / CommandPalette / useSyncNotifications / theme-tokens / i18n-keys；DetailPanel 含用户标签、InboxPage 含标签 + 语义搜索 + 分页、SettingsPage 含通知开关用例、theme-tokens 守住「双主题 + 语义 token」不变量、i18n-keys 守住「en/zh 同键」不变量）
   - **Rust**：`cd src-tauri && cargo test` — **17/17 绿**（keystore_smoke 8 + llm_config_smoke 9）；`cargo check --all-targets` 干净
   - **前端 E2E**：`npm run test:e2e` — **7/7 绿**（Playwright + hermetic mock sidecar，浏览器层；**挂不到 Tauri 原生 webview**，壳内 `invoke`/keystore 未覆盖）
-  - **端到端**：`npm run smoke` — 启动 sidecar → 同步 → 验 items。⚠️ 该脚本**不隔离 `PRISM_DATA_DIR`**，会跑迁移写你真实的 `~/.prism/data.db`；想安全验证就先 `export PRISM_DATA_DIR=$(mktemp -d) PRISM_DAILY_SYNC_DISABLED=1`
+  - **端到端**：`npm run smoke` — 启动 sidecar → 等待单源同步完成 → 验证 items。默认使用临时数据目录并禁用定时同步。显式设置 `PRISM_DATA_DIR` 时使用指定目录。
 - **写测试时注意**：只用 Fake fetcher 测 `pipeline/sync.py` 会漏掉真实 fetcher 的签名不匹配——v0.2c 的 `lookback_days` `TypeError` 就是这么在生产里藏了整整一个版本（被 `except Exception` 吞成 per-source fetch error）。至少留一个真实 fetcher 走管线的 case。
 - **手动验证**：
   1. `npm run tauri:dev` 启动 Tauri 窗口
@@ -291,21 +291,15 @@ The `POST /api/settings/llm` endpoint does a best-effort in-process
 hot-swap of a cached distiller reference, but the pipeline rebuilds
 the distiller per job from the on-disk file, and key env vars don't
 change without a process restart. The reliable flow is
-Tauri→keystore write→`sidecar::restart()` (kill + respawn with
-fresh env) — owned by `tauri-expert` (see commit `e460389`).
+Tauri writes the keystore, then replaces its sidecar process with the
+saved configuration and fresh environment variables.
 
 **Tauri-side `KNOWN_PROVIDERS`** in `src-tauri/src/secrets.rs` must
 stay in lockstep with the Python `PROVIDER_SCHEMAS` list. The
-`default_model_for()` and `get_provider_schema()` functions both
-hard-code the same 2 providers, and the doc comments describe them
-as a Settings-UI fallback for when the sidecar isn't up yet — but as
-of the v0.2c review, that fallback isn't actually wired up:
-`SettingsPage.tsx` unconditionally calls `api.listProviders()` (the
-sidecar's `GET /api/settings/providers`) with no `invoke("get_provider_schema")`
-fallback anywhere in the frontend. `get_provider_schema`,
-`get_api_key_status`, `set_api_key`, and `clear_api_key` are all
-registered Tauri commands with zero current callers in `src/` — grep
-`invoke(` there before assuming any of them do something live.
+desktop Settings page reads provider metadata via `get_provider_schema`
+while the sidecar starts or is stopped. Browser Settings reads
+`GET /api/settings/providers` from the sidecar. `get_api_key_status`,
+`set_api_key`, and `clear_api_key` are legacy Tauri commands.
 
 ## Theme system (v0.1)
 

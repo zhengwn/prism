@@ -25,13 +25,14 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
 
 from prism_sidecar import embeddings as emb
 from prism_sidecar import store
-from prism_sidecar.db import init_db
+from prism_sidecar.db import close_db, init_db
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ContentType
 from prism_sidecar.store._tx import write_transaction
@@ -67,6 +68,41 @@ async def test_failed_item_insert_leaves_no_ghost_row(monkeypatch):
         await store.insert_item_from_raw(src, _raw("https://ex/1", "t1"))
 
     assert await store.list_items() == [], "a failed insert left a ghost row"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("load_vector_extension", [True, False])
+async def test_store_readers_do_not_see_an_item_pending_rollback(monkeypatch, load_vector_extension):
+    from prism_sidecar.store import items as items_mod
+
+    if not load_vector_extension:
+        async def unavailable(connection):
+            raise sqlite3.OperationalError("test disabled extension")
+
+        monkeypatch.setattr("prism_sidecar.db._load_vec", unavailable)
+
+    await init_db()
+    source = await store.create_source("S", "rss", "https://x")
+    inserted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fail_fts_write(db, item_id):
+        inserted.set()
+        await release.wait()
+        raise RuntimeError("test interrupted index update")
+
+    monkeypatch.setattr(items_mod, "_fts_upsert", fail_fts_write)
+    writer = asyncio.create_task(store.insert_item_from_raw(source, _raw("https://ex/1", "Text")))
+    try:
+        await asyncio.wait_for(inserted.wait(), timeout=2)
+        assert await store.list_items() == []
+        assert (await store.get_source(source.id)).item_count == 0
+    finally:
+        release.set()
+        with pytest.raises(RuntimeError, match="test interrupted index update"):
+            await asyncio.wait_for(writer, timeout=2)
+
+    assert await store.list_items() == []
 
 
 @pytest.mark.asyncio
@@ -218,3 +254,29 @@ async def test_write_transaction_rolls_back_on_cancellation():
         await asyncio.wait_for(task, timeout=5)
 
     assert await store.get_meta("cancelled") is None
+
+
+@pytest.mark.asyncio
+async def test_failed_search_migration_preserves_previous_index(monkeypatch, isolated_data_dir):
+    await init_db()
+    source = await store.create_source("S", "rss", "https://x")
+    item_id = await store.insert_item_from_raw(source, _raw("https://ex/1", "Text"))
+    await store.set_meta("schema_version", "2")
+    await close_db()
+
+    def fail_segmentation(value):
+        raise RuntimeError("test backfill failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("prism_sidecar.fts5.segment_cjk", fail_segmentation)
+        with pytest.raises(RuntimeError, match="test backfill failure"):
+            await init_db()
+
+    with closing(sqlite3.connect(isolated_data_dir / "data.db")) as connection:
+        rows = connection.execute(
+            "SELECT i.id FROM items_fts JOIN items i ON i.rowid = items_fts.rowid "
+            "WHERE items_fts MATCH 'Text'"
+        ).fetchall()
+    assert rows == [(item_id,)]
+    await init_db()
+    assert [item.id for item in await store.list_items(q="Text")] == [item_id]

@@ -28,6 +28,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -184,15 +185,27 @@ def _empty_default() -> dict[str, Any]:
     return {"provider": DEFAULT_PROVIDER_ID}
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Write JSON via tmp-file + rename so a concurrent reader (the
-    Tauri shell also writes/reads this file around sidecar restarts)
-    never sees a half-written file."""
+def _atomic_write_json(
+    path: Path, payload: dict[str, Any], *, replace: bool = True
+) -> None:
+    """Publish complete JSON without sharing a temporary file with other writers."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    tmp: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
+        ) as f:
+            tmp = Path(f.name)
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        if replace:
+            os.replace(tmp, path)
+        else:
+            # An initializer only owns this path if nobody has published
+            # a configuration since it checked for the missing file.
+            os.link(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def load_active_provider() -> dict[str, Any]:
@@ -203,28 +216,33 @@ def load_active_provider() -> dict[str, Any]:
     here — the caller (lifespan) does that to keep the read path
     pure.
     """
-    if not ACTIVE_PROVIDER_PATH.exists():
-        return _empty_default()
     try:
         with ACTIVE_PROVIDER_PATH.open("r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except FileNotFoundError:
+        return _empty_default()
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         log.warning(
             "[settings] failed to read %s: %s — falling back to default",
             ACTIVE_PROVIDER_PATH, exc,
         )
         return _empty_default()
-    # Sanity-check the provider id.
-    provider = data.get("provider") or DEFAULT_PROVIDER_ID
-    if provider not in {s.id for s in PROVIDER_SCHEMAS}:
+    if not isinstance(data, dict):
+        log.warning("[settings] expected a JSON object in %s", ACTIVE_PROVIDER_PATH)
+        return _empty_default()
+    provider = data.get("provider")
+    if not isinstance(provider, str) or provider not in {s.id for s in PROVIDER_SCHEMAS}:
         log.warning(
-            "[settings] unknown provider %r in %s — falling back to default",
-            provider, ACTIVE_PROVIDER_PATH,
+            "[settings] invalid provider in %s — falling back to default",
+            ACTIVE_PROVIDER_PATH,
         )
         return _empty_default()
-    data = dict(data)
-    data["provider"] = provider
-    return data
+    config = {"provider": provider}
+    for key in ("model", "base_url"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            config[key] = value
+    return config
 
 
 def write_default_if_missing() -> dict[str, Any]:
@@ -234,11 +252,13 @@ def write_default_if_missing() -> dict[str, Any]:
     """
     if not ACTIVE_PROVIDER_PATH.exists():
         try:
-            _atomic_write_json(ACTIVE_PROVIDER_PATH, _empty_default())
+            _atomic_write_json(ACTIVE_PROVIDER_PATH, _empty_default(), replace=False)
             log.info(
                 "[settings] wrote default active provider to %s",
                 ACTIVE_PROVIDER_PATH,
             )
+        except FileExistsError:
+            pass
         except OSError as exc:
             log.warning("[settings] could not write default: %s", exc)
     return load_active_provider()
@@ -270,7 +290,7 @@ def set_active_provider(
         "[settings] active provider updated: %s (model=%s, base_url=%s)",
         provider, model, base_url,
     )
-    return load_active_provider()
+    return payload
 
 
 # ----- Status helpers -----------------------------------------------------

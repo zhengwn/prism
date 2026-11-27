@@ -1,7 +1,7 @@
 """SQLite-backed data layer (replaces the v0.1 in-memory store).
 
 All functions are async because aiosqlite returns awaitables. The store
-shares the single aiosqlite connection opened by `db.init_db()`.
+uses the read and write connections opened by `db.init_db()`.
 
 Package layout (split from the original single 1200-line store.py; the
 public surface is unchanged — callers keep doing

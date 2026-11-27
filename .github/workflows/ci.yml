@@ -72,27 +72,18 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
+        id: rust-toolchain
+        with:
+          toolchain: '1.95.0'
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      # Both of these are build-time inputs that exist locally but are
-      # gitignored:
-      #   * `dist/` — tauri::generate_context! embeds frontendDist and
-      #     fails to compile if the directory is missing. The tests don't
-      #     serve the UI, so a stub index.html is enough.
-      #   * `binaries/prism-sidecar-<triple>` — tauri_build resolves the
-      #     externalBin entry per target triple. The tests never spawn it
-      #     (spawn failure is non-fatal by design), so an empty
-      #     executable satisfies the check.
-      - name: Stub gitignored build inputs
+      # The tests don't serve the UI, so a stub index.html is enough.
+      - name: Stub frontend build output
         run: |
           mkdir -p dist
           echo '<!doctype html><title>stub</title>' > dist/index.html
-          triple=$(rustc -vV | sed -n 's/^host: //p')
-          mkdir -p src-tauri/binaries
-          touch "src-tauri/binaries/prism-sidecar-${triple}"
-          chmod +x "src-tauri/binaries/prism-sidecar-${triple}"
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: cargo +${{ steps.rust-toolchain.outputs.name }} test --locked --manifest-path src-tauri/Cargo.toml --all-targets
 
   e2e:
     name: e2e (playwright, mocked sidecar)

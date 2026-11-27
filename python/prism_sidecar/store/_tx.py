@@ -1,7 +1,7 @@
 """Atomic write transactions for the shared aiosqlite connection.
 
-The sidecar keeps ONE aiosqlite connection for the whole process
-(:func:`prism_sidecar.db.get_db`), and every store function used to end
+The sidecar shares one aiosqlite writer for the whole process
+(:func:`prism_sidecar.db.get_db`), and every store write used to end
 with a bare ``await db.commit()``. On a shared connection that has two
 failure modes, both of which produced real bugs:
 
@@ -40,8 +40,8 @@ boundaries exactly the ones we chose.
 
 Note on nesting: ``asyncio.Lock`` is not reentrant, so a store
 function must not call another store *write* function while holding the
-transaction. Reads are fine (they don't take the lock). No current
-write function calls another write function.
+transaction. Store readers use their own connection and see committed
+data. Read your own writes through the transaction connection.
 """
 
 from __future__ import annotations
@@ -109,16 +109,15 @@ async def write_transaction() -> AsyncIterator[aiosqlite.Connection]:
         # failed sequence before taking an explicit one. Safe: the
         # write lock guarantees no other writer has pending work.
         await db.rollback()
-        await db.execute("BEGIN IMMEDIATE")
         try:
+            await db.execute("BEGIN IMMEDIATE")
             yield db
+            await db.commit()
         except BaseException:
             # Includes CancelledError — a cancelled write must not
             # leave a partial row behind either.
             await db.rollback()
             raise
-        else:
-            await db.commit()
 
 
 __all__ = ["get_write_lock", "write_transaction"]

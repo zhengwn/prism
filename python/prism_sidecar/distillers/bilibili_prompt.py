@@ -109,6 +109,8 @@ def _labels_for(raw: RawItem) -> tuple[str, str]:
 # 如果 fetch 没打，我们也能宽容地从常见时间戳里猜——但首选是显式 tag。
 _CC_PREFIX_RE = re.compile(r"^\s*\[CC\]", re.IGNORECASE)
 _AI_PREFIX_RE = re.compile(r"^\s*\[AI\]", re.IGNORECASE)
+_TIMECODE_PREFIX_RE = re.compile(r"^(?:-\s+)?(\[\d{2,}:\d{2}(?::\d{2})?\])\s*")
+_SUBTITLE_SECTION_RE = re.compile(r"^## 字幕(?: \(B 站官方\)| \(YouTube 官方\))?[ \t]*$", re.M)
 
 
 @dataclass(slots=True)
@@ -153,17 +155,21 @@ def parse_subtitle(raw_text: str) -> SubtitleAnalysis:
         stripped = line.strip()
         if not stripped:
             continue
+        timestamp = _TIMECODE_PREFIX_RE.match(stripped)
+        prefix = f"{timestamp[1]} " if timestamp else ""
+        if timestamp:
+            stripped = stripped[timestamp.end():]
         if _CC_PREFIX_RE.match(stripped):
             # Drop the prefix before storing — the LLM doesn't need to
             # see the bookkeeping tag.
-            cc.append(_CC_PREFIX_RE.sub("", stripped).strip())
+            cc.append(prefix + _CC_PREFIX_RE.sub("", stripped).strip())
         elif _AI_PREFIX_RE.match(stripped):
-            ai.append(_AI_PREFIX_RE.sub("", stripped).strip())
+            ai.append(prefix + _AI_PREFIX_RE.sub("", stripped).strip())
         else:
             # Untagged — assume AI (auto-subtitle default). Keeping it
             # in the AI bucket lets the merge logic still find a
             # CC-first signal if CC segments exist.
-            ai.append(stripped)
+            ai.append(prefix + stripped)
 
     total = sum(len(s) for s in cc) + sum(len(s) for s in ai)
     return SubtitleAnalysis(
@@ -259,36 +265,28 @@ def truncate_segment_list(
 
     Returns: (kept_segments, kept_count, omitted_count).
     """
-    if not segments:
-        return [], 0, 0
+    if not segments or max_chars <= 0:
+        return [], 0, len(segments)
     n = len(segments)
-    # If we have fewer segments than head+middle+tail, keep them all.
+    # Sample by position before enforcing the character budget.
     if n <= head_count + middle_count + tail_count:
-        return list(segments), n, 0
-
-    head = segments[:head_count]
-    tail = segments[-tail_count:] if tail_count > 0 else []
-    middle_window_start = head_count
-    middle_window_end = n - tail_count if tail_count > 0 else n
-    middle_window_len = middle_window_end - middle_window_start
-    if middle_count > 0 and middle_window_len > 0:
-        # Uniform step through the middle window.
-        if middle_count >= middle_window_len:
-            middle = segments[middle_window_start:middle_window_end]
-        else:
-            step = middle_window_len / middle_count
-            sampled_indexes = [
-                middle_window_start + int(i * step) for i in range(middle_count)
-            ]
-            middle = [segments[i] for i in sampled_indexes]
+        sampled = segments
     else:
+        head = segments[:head_count]
+        tail = segments[-tail_count:] if tail_count else []
         middle = []
+        if middle_count:
+            step = (n - head_count - tail_count) / middle_count
+            middle = [segments[head_count + int(i * step)] for i in range(middle_count)]
+        sampled = head + middle + tail
 
-    kept = list(head) + list(middle) + list(tail)
-    # Sanity: enforce budget as a soft check. If we still exceed,
-    # drop tail chunks first (head info is most important).
-    while sum(len(s) for s in kept) > max_chars and len(kept) > head_count:
-        kept.pop()
+    kept: list[str] = []
+    remaining = max_chars
+    for segment in sampled:
+        if remaining <= 0:
+            break
+        kept.append(segment[:remaining])
+        remaining -= len(kept[-1])
     return kept, len(kept), n - len(kept)
 
 
@@ -363,7 +361,7 @@ BILIBILI_META_ONLY_PROMPT = """你是一名中文 AI 内容编辑。**本视频�
 # ----- The build function --------------------------------------------------
 
 
-def _format_subtitle_for_prompt(analysis: SubtitleAnalysis, truncated: str) -> str:
+def _format_subtitle_for_prompt(analysis: SubtitleAnalysis, max_chars: int) -> str:
     """Format the subtitle block that goes into the prompt.
 
     We deliberately keep CC vs AI segments **visually separated** in the
@@ -371,9 +369,7 @@ def _format_subtitle_for_prompt(analysis: SubtitleAnalysis, truncated: str) -> s
     Each section gets a header explaining its provenance.
 
     Per-source-kind sampling: each kind gets its own head+middle+tail
-    pick from ``analysis.{cc,ai}_segments`` (independent of the raw-text
-    truncation above). This guarantees the prompt body is O(budget),
-    not O(subtitle length), regardless of how many segments exist.
+    pick from ``analysis.{cc,ai}_segments`` within the character budget.
     """
     if not analysis.cc_segments and not analysis.ai_segments:
         return "（无字幕）"
@@ -381,8 +377,11 @@ def _format_subtitle_for_prompt(analysis: SubtitleAnalysis, truncated: str) -> s
     # Per-kind budgets: CC gets the larger share since it's the primary
     # source. If a kind has fewer segments than its budget can hold,
     # the surplus stays unallocated — no need to redistribute.
-    cc_chars_budget = int(DEFAULT_MAX_CHARS * 0.6)
-    ai_chars_budget = DEFAULT_MAX_CHARS - cc_chars_budget
+    if analysis.has_cc and analysis.has_ai:
+        cc_chars_budget = int(max_chars * 0.6)
+        ai_chars_budget = max_chars - cc_chars_budget
+    else:
+        cc_chars_budget = ai_chars_budget = max_chars
 
     sections: list[str] = []
     if analysis.cc_segments:
@@ -406,14 +405,6 @@ def _format_subtitle_for_prompt(analysis: SubtitleAnalysis, truncated: str) -> s
             header += " — 已采样（head + middle + tail）"
         sections.append(f"{header}\n{joined}")
     return "\n\n".join(sections)
-
-
-def _strip_all_prefixes(text: str) -> str:
-    """Strip ``[CC]`` / ``[AI]`` prefix from every line of `text`."""
-    out_lines: list[str] = []
-    for line in text.splitlines():
-        out_lines.append(_CC_PREFIX_RE.sub("", _AI_PREFIX_RE.sub("", line)).strip())
-    return "\n".join(out_lines)
 
 
 def _subtitle_source_note(
@@ -468,6 +459,18 @@ def build_bilibili_prompt(
     else:
         description = ""
 
+    # Both video fetchers persist a markdown document. Use only its subtitle
+    # block as a transcript, including when redistilling older saved items.
+    sections = list(_SUBTITLE_SECTION_RE.finditer(content))
+    if sections:
+        section = sections[-1]
+        if not description:
+            _, _, description = content[:section.start()].partition("\n## 视频简介\n")
+            description = description.strip()
+        body = content[section.end():].strip()
+        content = body.removeprefix("```\n").removesuffix("\n```") if body.startswith("```\n") else ""
+    description = description[:min(max_chars, 6000)]
+
     platform_label, author_label = _labels_for(raw)
 
     if not content:
@@ -479,8 +482,7 @@ def build_bilibili_prompt(
         )
 
     analysis = parse_subtitle(content)
-    truncated = truncate_subtitle(content, max_chars=max_chars)
-    subtitle_block = _format_subtitle_for_prompt(analysis, truncated)
+    subtitle_block = _format_subtitle_for_prompt(analysis, max_chars - len(description))
 
     # The fetcher sets `subtitle_track_count` in metadata to tell us
     # how many distinct tracks the source video had. We surface this

@@ -85,6 +85,40 @@ describe("SourcesPage — Add Source dialog", () => {
     expect(optionValues).toContain("bilibili");
   });
 
+  it("creates an arXiv source with default categories when the category field is empty", async () => {
+    const created: Source = { id: "arxiv", name: "Papers", kind: "arxiv", url: "https://arxiv.org", enabled: true, itemCount: 0 };
+    vi.mocked(api.api.createSource).mockResolvedValue(created);
+    renderWithQuery(<SourcesPage />);
+    fireEvent.click(await screen.findByTestId("add-source-button"));
+    fireEvent.change(screen.getByTestId("add-source-kind"), { target: { value: "arxiv" } });
+    fireEvent.change(screen.getByTestId("add-source-name"), { target: { value: "  Papers  " } });
+    fireEvent.click(screen.getByTestId("add-source-submit"));
+
+    await waitFor(() => expect(api.api.createSource).toHaveBeenCalledWith({
+      name: created.name,
+      kind: "arxiv",
+      url: created.url,
+      enabled: true,
+    }));
+  });
+
+  it("hides unsupported creation options and displays previously saved PDF and file sources", async () => {
+    vi.mocked(api.api.listSources).mockResolvedValue([
+      { id: "src-pdf", name: "Saved PDF", kind: "pdf", url: "https://example.com/a.pdf", enabled: true, itemCount: 0 },
+      { id: "src-file", name: "Saved file", kind: "file", url: "file:///library/notes.txt", enabled: true, itemCount: 0 },
+    ]);
+
+    renderWithQuery(<SourcesPage />);
+    expect(await screen.findByText("Saved PDF")).toBeInTheDocument();
+    expect(screen.getByText("Saved file")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("add-source-button"));
+
+    const select = screen.getByTestId<HTMLSelectElement>("add-source-kind");
+    const optionValues = Array.from(select.options, (option) => option.value);
+    expect(optionValues).not.toContain("pdf");
+    expect(optionValues).not.toContain("file");
+  });
+
   it("submits a Bilibili source with the bvid inside configJson when kind=Bilibili", async () => {
     const created: Source = {
       id: "src-bili",

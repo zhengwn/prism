@@ -401,6 +401,6 @@ CREATE VIRTUAL TABLE items_fts USING fts5(
 | Rust 公开 helper + IPC serde | `cargo test --test llm_config_smoke` | **9/9 绿**（username 格式 / is_known_provider / default_model / CustomLlmConfig JSON 形状 / IPC camelCase，含 `keyLast4`/`keyLength`）。注：v0.2b~v0.2c 期间这个 target 一直**编译不过**（结构体加了字段、测试没跟），v0.2c 收尾才修好 |
 | React 关键组件 | `npm test` — **73/73 绿** | Button 3 / DetailPanel 8 / inline-markdown 10 / InboxPage 14（标签 + 语义搜索 + 分页）/ SettingsPage 6 / SourcesPage 5 / CommandPalette 8 / useSyncNotifications 5 / **theme-tokens 10**（v0.5.x 守住「双主题 + 语义 token」不变量：禁 `dark:` 变体、禁原始调色板色、禁硬编码 hex/hsl）/ **i18n-keys 4**（v0.5.x 守住「en/zh 同键」不变量） |
 | 前端 E2E（浏览器层） | `npm run test:e2e` — **7/7 绿** | Playwright + hermetic mock sidecar：inbox 渲染 / sync toast / 建 X 源 / settings restart 按钮 / 中文 UI 渲染 `titleZh` / ⌘K 命令面板导航 + 条目搜索跳转。**挂不到 Tauri 原生 webview**，壳内 `invoke`/keystore/sidecar spawn 未覆盖 |
-| 端到端 | `bash scripts/smoke.sh` | 启动 sidecar → sync → 验 items。⚠️ 不隔离 `PRISM_DATA_DIR`，会写真实 `~/.prism/data.db` |
+| 端到端 | `bash scripts/smoke.sh` | 启动 sidecar → 等待单源同步完成 → 验证 items。默认使用临时数据目录，也可显式指定 `PRISM_DATA_DIR`。 |
 
 v0.2c 已全部落地。真实端到端验证（隔离 DB、真网络）与仍未覆盖的部分（Tauri 壳内路径、真实 distill、B站/YouTube/Podcast 的实网抓取）见 `ROADMAP.md` 的「v0.2c 收尾验证」。

@@ -1,7 +1,7 @@
-"""SQLite connection + schema migration.
+"""SQLite connections and schema migration.
 
-A single aiosqlite connection is shared across the app via `get_db()`. We
-keep the schema definition in one place so it's easy to audit and extend.
+Writes share one connection. Store reads use another so they see only
+committed data while an async writer works through its transaction.
 """
 
 from __future__ import annotations
@@ -186,6 +186,7 @@ _V3_DELETE_TRIGGER_DDL = (
 
 
 _db: aiosqlite.Connection | None = None
+_read_db: aiosqlite.Connection | None = None
 
 # v0.5: whether the sqlite-vec extension loaded and the `items_vec` vector
 # table is usable. Best-effort — if the extension can't load (e.g. a
@@ -200,31 +201,51 @@ def vec_available() -> bool:
     return _vec_available
 
 
-async def _init_vec(db: aiosqlite.Connection) -> None:
+async def _load_vec(db: aiosqlite.Connection) -> None:
+    import sqlite_vec
+
+    await db.enable_load_extension(True)
+    try:
+        await db.load_extension(sqlite_vec.loadable_path())
+    finally:
+        await db.enable_load_extension(False)
+
+
+async def _init_vec(db: aiosqlite.Connection, reader: aiosqlite.Connection) -> None:
     """Load sqlite-vec and create the `items_vec` vector table (best-effort).
 
     The table is a vec0 virtual table keyed by item_id, one row per
     embedded item. It is NOT part of SCHEMA_SQL because it depends on the
     extension being loaded first, and creating it is idempotent
     (IF NOT EXISTS), so it's rebuildable without a schema-version bump.
+    Install the delete trigger on this connection only so writes still
+    work when the extension is unavailable on a later startup.
     """
     global _vec_available
     try:
-        import sqlite_vec  # noqa: PLC0415 — optional, only needed here
-
         from prism_sidecar.embeddings import EMBED_DIM
 
-        await db.enable_load_extension(True)
-        await db.load_extension(sqlite_vec.loadable_path())
-        await db.enable_load_extension(False)
+        await _load_vec(db)
+        if db is not reader:
+            await _load_vec(reader)
+
+        await db.execute("BEGIN IMMEDIATE")
         await db.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS items_vec USING vec0("
             f"item_id TEXT PRIMARY KEY, embedding FLOAT[{EMBED_DIM}])"
+        )
+        # Previous versions and connections without sqlite-vec can
+        # delete items while leaving their embeddings behind.
+        await db.execute("DELETE FROM items_vec WHERE item_id NOT IN (SELECT id FROM items)")
+        await db.execute(
+            "CREATE TEMP TRIGGER items_vec_ad AFTER DELETE ON main.items BEGIN "
+            "DELETE FROM items_vec WHERE item_id = old.id; END"
         )
         await db.commit()
         _vec_available = True
         log.info("[prism-sidecar] sqlite-vec loaded; semantic search enabled")
     except Exception as e:  # pragma: no cover - env-dependent
+        await db.rollback()
         _vec_available = False
         log.warning(
             "[prism-sidecar] sqlite-vec unavailable (%s); semantic search off, "
@@ -239,44 +260,19 @@ def _ensure_data_dir() -> None:
 
 
 async def _run_migrations(db: aiosqlite.Connection) -> None:
-    """Run pending schema migrations.
-
-    v0.2a ships v1; v2 adds the FTS5 virtual table for full-text
-    search. The FTS5 trigger DDL must be issued one statement at a
-    time rather than inside `executescript` — aiosqlite wraps
-    executescript in an implicit transaction, and trigger DDL
-    re-enters the schema lock the same worker thread is holding,
-    which deadlocks the connection (test fixtures hang
-    indefinitely). Plain CREATE TABLE / INDEX is fine inside
-    executescript.
-
-    Upgrade path
-    ------------
-    A v0.2a install has `_meta.schema_version = '1'`; v0.2b has '2'.
-    We:
-      1. Apply the v1 baseline (idempotent CREATE TABLE IF NOT EXISTS).
-      2. If schema_version < 3, (re)build the v3 FTS5 table: drop the
-         v2 external-content table + its triggers if present, create
-         the self-contained table + delete trigger, and backfill the
-         index from existing items with CJK segmentation applied.
-      3. Bump schema_version to 3.
-    """
-    # Step 1: baseline (v1) DDL — all idempotent.
-    await db.executescript(SCHEMA_SQL)
-
-    # Step 2: read current version (default to 0 for fresh installs
-    # that just got the _meta table above).
+    """Upgrade the baseline schema inside the caller's write transaction."""
+    # Read the version after taking the write lock in init_db(). The
+    # sidecar and a separate MCP process can open the same DB together.
     cur = await db.execute(
         "SELECT value FROM _meta WHERE key = 'schema_version'"
     )
     row = await cur.fetchone()
     current_version = int(row[0]) if row else 0
+    if current_version >= SCHEMA_VERSION:
+        return
 
     if current_version < 3:
-        # 3a. Drop the v2 layout if it exists (external-content FTS
-        #     table + the three sync triggers). One execute() per
-        #     statement — trigger DDL inside executescript deadlocks
-        #     (see note above).
+        # Remove the v2 external-content table and its sync triggers.
         for ddl in (
             "DROP TRIGGER IF EXISTS items_ai",
             "DROP TRIGGER IF EXISTS items_ad",
@@ -285,11 +281,11 @@ async def _run_migrations(db: aiosqlite.Connection) -> None:
         ):
             await db.execute(ddl)
 
-        # 3b. v3 FTS5 table + delete trigger.
+        # Install the self-contained v3 table and its delete trigger.
         await db.execute(_V3_FTS5_DDL)
         await db.execute(_V3_DELETE_TRIGGER_DDL)
 
-        # 3c. Backfill with CJK segmentation. Fresh installs have zero
+        # Backfill with CJK segmentation. Fresh installs have zero
         #     rows so this is a no-op; upgrades get their search index
         #     rebuilt without a re-sync. Imported lazily to avoid a
         #     module-load cycle (fts5.py has no db import, but keep
@@ -317,12 +313,10 @@ async def _run_migrations(db: aiosqlite.Connection) -> None:
     if "content" not in existing_cols:
         await db.execute("ALTER TABLE items ADD COLUMN content TEXT")
 
-    # Step 3: bump schema_version to the current target.
     await db.execute(
         "INSERT OR REPLACE INTO _meta(key, value) VALUES('schema_version', ?)",
         (str(SCHEMA_VERSION),),
     )
-    await db.commit()
 
 
 async def init_db(db_path: Path | None = None) -> aiosqlite.Connection:
@@ -330,7 +324,7 @@ async def init_db(db_path: Path | None = None) -> aiosqlite.Connection:
 
     Idempotent — safe to call multiple times.
     """
-    global _db
+    global _db, _read_db
     if _db is not None:
         return _db
 
@@ -338,39 +332,59 @@ async def init_db(db_path: Path | None = None) -> aiosqlite.Connection:
     target = db_path or _config.PRISM_DB_PATH
 
     db = await aiosqlite.connect(str(target))
-    # Foreign keys are off by default in SQLite; turn them on so ON DELETE
-    # CASCADE works for items.
-    await db.execute("PRAGMA foreign_keys = ON")
-    await db.execute("PRAGMA journal_mode = WAL")
-    # WAL allows one writer at a time. Without a busy timeout a concurrent
-    # write (e.g. the read/write MCP process registering a source while the
-    # sidecar is mid-sync) raises SQLITE_BUSY immediately instead of waiting.
-    # Wait up to 5s for the lock before giving up.
-    await db.execute("PRAGMA busy_timeout = 5000")
+    reader = db
+    try:
+        # Foreign-key cascades need to be enabled on each connection.
+        await db.execute("PRAGMA foreign_keys = ON")
+        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA journal_mode = WAL")
 
-    await _run_migrations(db)
-    # v0.5: optional vector index for semantic search. Best-effort — never
-    # blocks startup; sets vec_available() accordingly.
-    await _init_vec(db)
+        await db.executescript(SCHEMA_SQL)
+        # Serialize upgrades across processes and publish rebuilt tables
+        # together with the schema version.
+        await db.execute("BEGIN IMMEDIATE")
+        await _run_migrations(db)
+        await db.commit()
+        if str(target) != ":memory:":
+            reader = await aiosqlite.connect(str(target))
+            await reader.execute("PRAGMA query_only = ON")
+        await _init_vec(db, reader)
+    except BaseException:
+        if reader is not db:
+            await reader.close()
+        await db.close()
+        raise
 
     _db = db
+    _read_db = reader
     log.info("[prism-sidecar] db initialized at %s", target)
     return db
 
 
 async def close_db() -> None:
-    """Close the shared connection (called from FastAPI lifespan)."""
-    global _db
+    """Close the shared connections (called from FastAPI lifespan)."""
+    global _db, _read_db, _vec_available
     if _db is not None:
+        if _read_db is not None and _read_db is not _db:
+            await _read_db.close()
         await _db.close()
         _db = None
+        _read_db = None
+        _vec_available = False
 
 
 def get_db() -> aiosqlite.Connection:
-    """Return the shared connection. Caller must `await init_db()` first."""
+    """Return the shared writer. Caller must `await init_db()` first."""
     if _db is None:
         raise RuntimeError("DB not initialized — call init_db() during startup")
     return _db
+
+
+def get_read_db() -> aiosqlite.Connection:
+    """Return the committed-data connection for store reads."""
+    if _read_db is None:
+        raise RuntimeError("DB not initialized — call init_db() during startup")
+    return _read_db
 
 
 @asynccontextmanager
@@ -393,6 +407,7 @@ __all__ = [
     "init_db",
     "close_db",
     "get_db",
+    "get_read_db",
     "db_session",
     "vec_available",
 ]

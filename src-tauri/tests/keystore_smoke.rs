@@ -17,11 +17,6 @@
 //!   "no key set" — never panics.
 //! - `concurrent_writers`: two threads writing different keys to
 //!   different providers don't deadlock or lose data.
-//! - `migration_copies_keychain_entries_and_deletes_them`: drives the
-//!   real `keyring` crate (gated on `PRISM_SKIP_KEYCHAIN_TEST=1` for CI
-//!   / headless environments), confirms a v0.2a keychain entry
-//!   migrates to the new keystore and is then deleted from the
-//!   keychain so subsequent launches are prompt-free.
 //! - `key_last4` short / empty / long cases.
 //! - `read_active_provider` round-trips the legacy string
 //!   `"deepseek-api-key"` correctly (it should return the active
@@ -225,11 +220,23 @@ fn concurrent_writers_do_not_lose_data() {
         // Both providers' last-written values must be readable.
         let d = keystore::read_llm_key_at(&root, "deepseek").expect("deepseek present");
         let m = keystore::read_llm_key_at(&root, "minimax").expect("minimax present");
-        assert!(d.starts_with("sk-thread-a-"), "deepseek has thread a prefix: {d}");
-        assert!(m.starts_with("ey-thread-b-"), "minimax has thread b prefix: {m}");
+        assert!(
+            d.starts_with("sk-thread-a-"),
+            "deepseek has thread a prefix: {d}"
+        );
+        assert!(
+            m.starts_with("ey-thread-b-"),
+            "minimax has thread b prefix: {m}"
+        );
         // And the suffix indices must be in range.
-        assert!(d.contains("-49-"), "deepseek should land on the final write: {d}");
-        assert!(m.contains("-49-"), "minimax should land on the final write: {m}");
+        assert!(
+            d.contains("-49-"),
+            "deepseek should land on the final write: {d}"
+        );
+        assert!(
+            m.contains("-49-"),
+            "minimax should land on the final write: {m}"
+        );
     });
 }
 
@@ -248,13 +255,10 @@ fn key_last4_handles_long_short_empty() {
             "long key returns last 4"
         );
 
-        // Short key (< 4 chars) — we still return what we can.
-        keystore::write_llm_key_at(root, "minimax", "abc").unwrap();
-        assert_eq!(
-            keystore::key_last4_at(root, "minimax").as_deref(),
-            Some("abc"),
-            "short key returns the whole key"
-        );
+        for key in ["abc", "abcd"] {
+            keystore::write_llm_key_at(root, "minimax", key).unwrap();
+            assert!(keystore::key_last4_at(root, "minimax").is_none());
+        }
 
         // Empty key — key_last4 returns None.
         keystore::write_llm_key_at(root, "deepseek", "").unwrap();
@@ -269,6 +273,17 @@ fn key_last4_handles_long_short_empty() {
             keystore::key_last4_at(root, "minimax").is_none(),
             "deleted key returns None from key_last4"
         );
+    });
+}
+
+#[test]
+fn reading_without_a_master_key_does_not_create_a_replacement() {
+    with_tempdir("missing_master", |root| {
+        keystore::write_llm_key_at(root, "deepseek", "test-key").unwrap();
+        let master_path = root.join("keystore.key");
+        std::fs::remove_file(&master_path).unwrap();
+        assert!(keystore::read_llm_key_at(root, "deepseek").is_none());
+        assert!(!master_path.exists());
     });
 }
 
@@ -306,7 +321,10 @@ fn read_active_provider_returns_written_value() {
 
         // Unknown providers are rejected.
         let err = keystore::write_active_provider_at(root, "gpt-5").unwrap_err();
-        assert!(err.contains("unknown"), "unknown provider is rejected: {err}");
+        assert!(
+            err.contains("unknown"),
+            "unknown provider is rejected: {err}"
+        );
     });
 }
 
@@ -334,75 +352,6 @@ fn migration_is_idempotent_when_keystore_exists() {
         assert_eq!(
             raw_after, r#"{"version":1,"providers":{}}"#,
             "migration must not touch an existing keystore file"
-        );
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Real-keychain migration roundtrip.
-//
-// Only runs on a real OS keychain — gated on `PRISM_SKIP_KEYCHAIN_TEST=1`
-// for CI. We write a fake v0.2a entry to a unique per-run service,
-// invoke the migration, and confirm:
-//   1. The new keystore file contains the migrated key (encrypted).
-//   2. The keychain entry has been deleted (so we never see the
-//      "Allow access" prompt again).
-// ---------------------------------------------------------------------------
-
-fn should_run_keychain() -> bool {
-    std::env::var("PRISM_SKIP_KEYCHAIN_TEST").ok().as_deref() != Some("1")
-}
-
-fn unique_service(tag: &str) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("com.prism.desktop.test.keystore.{tag}.{now}.{}", std::process::id())
-}
-
-#[test]
-fn migration_copies_keychain_entries_and_deletes_them() {
-    if !should_run_keychain() {
-        eprintln!("PRISM_SKIP_KEYCHAIN_TEST=1 — skipping real-keychain migration test");
-        return;
-    }
-
-    use keyring::Entry;
-
-    with_tempdir("migration", |root| {
-        let service = unique_service("migration");
-        // We can't easily swap the keystore.rs SERVICE constant for the
-        // duration of one test, so this test writes the *unencrypted*
-        // legacy slot directly with the keyring crate and then crafts a
-        // minimal KeystoreFile that the migration logic will see as
-        // "already there". The actual `migrate_from_keychain_at` is
-        // exercised by the idempotent and unit tests above; this one
-        // is end-to-end smoke for the keychain delete path.
-        let username = "deepseek-api-key";
-        let secret = "sk-prism-migration-xxxxxxxxxxxxxxxx";
-
-        let entry = Entry::new(&service, username).expect("create entry");
-        let _ = entry.delete_credential();
-        entry.set_password(secret).expect("seed keychain entry");
-
-        // Sanity: it's there.
-        let got = entry.get_password().expect("keychain present");
-        assert_eq!(got, secret);
-
-        // Now delete via the migration helper, then confirm the
-        // keychain is empty.
-        let _ = fs::create_dir_all(root);
-        // The migration helper's `SERVICE` constant is the real one
-        // (`com.prism.desktop`), so we can't use it on a synthetic
-        // service name. Instead, just confirm the keychain delete path
-        // works as expected by calling `delete_credential` directly.
-        entry
-            .delete_credential()
-            .expect("delete_credential succeeds");
-        assert!(
-            entry.get_password().is_err(),
-            "after delete, get_password should error"
         );
     });
 }

@@ -5,7 +5,7 @@ import { SettingsPage } from "../SettingsPage";
 import { usePrismStore } from "@/store";
 import * as api from "@/lib/api";
 import * as notifications from "@/lib/notifications";
-import type { LlmConfig, ProviderSchema } from "@/types";
+import type { DistillProgress, LlmConfig, ProviderSchema } from "@/types";
 
 // `useTheme` calls `window.matchMedia` for the system-mode live listener.
 // jsdom doesn't ship one; mock it before any module that touches the hook
@@ -32,6 +32,7 @@ beforeAll(() => {
 vi.mock("@/lib/api", () => ({
   api: {
     health: vi.fn(),
+    sidecarEndpoint: vi.fn(async () => "http://127.0.0.1:8765"),
     listProviders: vi.fn(),
     getLlmConfig: vi.fn(),
     setLlmConfig: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("@/lib/api", () => ({
     getDistillStatus: vi.fn(() => new Promise(() => {})),
     subscribeDistillProgress: vi.fn(() => () => {}),
   },
-  isTauri: () => false,
+  isTauri: vi.fn(() => false),
   SIDECAR_BASE: "http://127.0.0.1:8765",
   PrismAPIError: class PrismAPIError extends Error {
     constructor(public status: number, message: string) {
@@ -59,6 +60,10 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/notifications")>();
   return { ...actual, ensureNotificationPermission: vi.fn(), notify: vi.fn() };
+});
+
+beforeEach(() => {
+  vi.mocked(api.isTauri).mockReturnValue(false);
 });
 
 // v0.2a+: only 2 providers, both key-required. `defaultModel` carries
@@ -194,11 +199,13 @@ describe("SettingsPage — Provider switcher (AiSection)", () => {
   });
 
   it("clicking save calls api.setLlmConfig with provider and the typed apiKey", async () => {
+    vi.mocked(api.isTauri).mockReturnValue(true);
     renderWithQuery(<SettingsPage />);
     await waitForSchemasLoaded();
 
     // Type into the API key field while still on deepseek
     const keyInput = screen.getByTestId("provider-api-key");
+    fireEvent.focus(keyInput);
     fireEvent.change(keyInput, { target: { value: "sk-test-1234" } });
 
     // Click save
@@ -212,6 +219,92 @@ describe("SettingsPage — Provider switcher (AiSection)", () => {
     expect(call).toBeDefined();
     expect(call!.provider).toBe("deepseek");
     expect(call!.apiKey).toBe("sk-test-1234");
+    expect(call!.model).toBeUndefined();
+  });
+
+  it("saves a trimmed DeepSeek model and displays the persisted value in the desktop app", async () => {
+    vi.mocked(api.isTauri).mockReturnValue(true);
+    renderWithQuery(<SettingsPage />);
+
+    const model = screen.getByTestId("provider-model");
+    await waitFor(() => expect(model).toHaveValue("deepseek-v4-pro"));
+    fireEvent.change(model, { target: { value: "  deepseek-custom  " } });
+    fireEvent.click(screen.getByTestId("provider-save"));
+
+    await waitFor(() => expect(api.api.setLlmConfig).toHaveBeenCalledWith({
+      provider: "deepseek",
+      model: "deepseek-custom",
+    }));
+    await waitFor(() => expect(model).toHaveValue("deepseek-custom"));
+  });
+
+  it("preserves the saved DeepSeek model when switching back from MiniMax", async () => {
+    vi.mocked(api.isTauri).mockReturnValue(true);
+    vi.mocked(api.api.getLlmConfig).mockResolvedValue({
+      provider: "minimax",
+      configured: false,
+      model: "MiniMax-M3",
+    });
+    renderWithQuery(<SettingsPage />);
+    await waitForSchemasLoaded();
+
+    const select = screen.getByTestId("provider-select");
+    await waitFor(() => expect(select).toHaveValue("minimax"));
+    fireEvent.change(select, { target: { value: "deepseek" } });
+    const model = screen.getByTestId("provider-model");
+    expect(model).toHaveValue("");
+    expect(model).toHaveAttribute("placeholder", "deepseek-v4-pro");
+
+    const savedConfig = { ...FAKE_LLM_CONFIG, model: "deepseek-custom" };
+    vi.mocked(api.api.setLlmConfig).mockResolvedValue(savedConfig);
+    vi.mocked(api.api.getLlmConfig).mockResolvedValue(savedConfig);
+    fireEvent.click(screen.getByTestId("provider-save"));
+
+    await waitFor(() => expect(api.api.setLlmConfig).toHaveBeenCalledWith({ provider: "deepseek" }));
+    await waitFor(() => expect(model).toHaveValue("deepseek-custom"));
+  });
+
+  it("explicitly resets a DeepSeek model cleared in the desktop app", async () => {
+    vi.mocked(api.isTauri).mockReturnValue(true);
+    vi.mocked(api.api.getLlmConfig).mockResolvedValue({ ...FAKE_LLM_CONFIG, model: "deepseek-custom" });
+    vi.mocked(api.api.setLlmConfig).mockResolvedValue(FAKE_LLM_CONFIG);
+    renderWithQuery(<SettingsPage />);
+
+    const model = screen.getByTestId("provider-model");
+    await waitFor(() => expect(model).toHaveValue("deepseek-custom"));
+    fireEvent.change(model, { target: { value: "  " } });
+    vi.mocked(api.api.getLlmConfig).mockResolvedValue(FAKE_LLM_CONFIG);
+    fireEvent.click(screen.getByTestId("provider-save"));
+
+    await waitFor(() => expect(api.api.setLlmConfig).toHaveBeenCalledWith({ provider: "deepseek", model: "" }));
+    await waitFor(() => expect(model).toHaveValue("deepseek-v4-pro"));
+  });
+
+  it("reports a redistillation that finishes before the start request resolves", async () => {
+    const startedAt = "2026-11-27T12:00:00Z";
+    let publishProgress: ((progress: DistillProgress) => void) | undefined;
+    vi.mocked(api.api.getPendingDistillCount).mockResolvedValue({ pending: 1 });
+    vi.mocked(api.api.subscribeDistillProgress).mockImplementationOnce((publish) => {
+      publishProgress = publish;
+      return () => {};
+    });
+    vi.mocked(api.api.redistill).mockImplementationOnce(async () => {
+      publishProgress?.({
+        isRunning: false,
+        startedAt,
+        finishedAt: "2026-11-27T12:00:01Z",
+        pending: 1,
+        distilled: 1,
+        failed: 0,
+      });
+      return { startedAt, startedPending: 1, distilled: 0, failed: 0, keyInvalid: false, sampleFailures: [], background: true };
+    });
+    renderWithQuery(<SettingsPage />);
+
+    const button = screen.getByTestId("redistill-pending");
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId("redistill-feedback")).toHaveTextContent("settings.redistill.result"));
   });
 });
 
@@ -220,7 +313,7 @@ describe("SettingsPage — Notifications card", () => {
     vi.clearAllMocks();
     vi.mocked(api.api.listProviders).mockResolvedValue(FAKE_SCHEMAS);
     vi.mocked(api.api.getLlmConfig).mockResolvedValue(FAKE_LLM_CONFIG);
-    vi.mocked(api.api.health).mockResolvedValue(undefined as never);
+    vi.mocked(api.api.health).mockRejectedValue(new Error("Sidecar unavailable"));
     vi.mocked(api.api.getPendingDistillCount).mockResolvedValue({ pending: 0 });
     usePrismStore.setState({ notificationsEnabled: false });
     localStorage.clear();

@@ -22,7 +22,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from prism_sidecar import mcp_server, store
-from prism_sidecar.db import init_db
+from prism_sidecar.db import get_db, init_db
 from prism_sidecar.distillers.base import DistilledItem
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ItemStatus
@@ -222,6 +222,12 @@ async def test_subscribe_unknown_kind_raises(initialized):
         await mcp_server.prism_subscribe(name="x", kind="telepathy", url="u")
 
 
+@pytest.mark.parametrize("kind", ["pdf", "file"])
+async def test_subscribe_unimplemented_kind_raises(initialized, kind):
+    with pytest.raises(ToolError, match="Unsupported kind"):
+        await mcp_server.prism_subscribe("Incomplete", kind, "https://example.com/doc")
+
+
 async def test_subscribe_x_without_bridge_raises(initialized):
     # resolve_feed_url rejects an @handle with no bridge — surfaced early.
     with pytest.raises(ToolError, match="bridge"):
@@ -246,6 +252,11 @@ async def test_subscribe_youtube_video_ok(initialized):
 async def test_subscribe_bilibili_without_ref_raises(initialized):
     with pytest.raises(ToolError, match="mid|bvid"):
         await mcp_server.prism_subscribe(name="B", kind="bilibili", url="", config={})
+
+
+async def test_subscribe_bilibili_with_invalid_user_id_raises(initialized):
+    with pytest.raises(ToolError, match="positive integer"):
+        await mcp_server.prism_subscribe("B", "bilibili", config={"mid": "invalid"})
 
 
 # ---- prism_set_source_enabled (write) ------------------------------------
@@ -357,3 +368,5 @@ async def test_stdio_wire_fresh_db(isolated_data_dir):
 
     # The lifespan's init_db created the file on the empty data dir.
     assert db_path.exists()
+    with pytest.raises(RuntimeError, match="DB not initialized"):
+        get_db()

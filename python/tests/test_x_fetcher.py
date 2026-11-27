@@ -102,6 +102,18 @@ def test_resolve_feed_url_direct_feed_url_in_url_field():
     assert resolve_feed_url(src) == "https://rsshub.example.com/twitter/user/simonw"
 
 
+def test_direct_feed_hostname_may_end_with_x_com_without_a_label_boundary():
+    url = "https://proxyx.com/feed"
+    assert resolve_feed_url(_source(url=url)) == url
+
+
+@pytest.mark.parametrize("config", [{"feed_url": "feed.xml"}, {"bridge": "https://[broken"}])
+def test_invalid_feed_config_is_non_retryable(config):
+    with pytest.raises(FetchError) as error:
+        resolve_feed_url(_source(url="@simonw", config_json=config))
+    assert error.value.retryable is False
+
+
 def test_resolve_feed_url_builds_from_handle_and_bridge():
     src = _source(url="@simonw", config_json={"bridge": BRIDGE + "/"})
     assert resolve_feed_url(src) == FEED

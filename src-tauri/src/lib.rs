@@ -5,8 +5,8 @@ pub mod keystore;
 pub mod secrets;
 mod sidecar;
 
-use tauri::Manager as _;
 use sidecar::SidecarState;
+use tauri::Manager as _;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,10 +21,8 @@ pub fn run() {
             // keychain is never touched again.
             keystore::migrate_from_keychain_if_needed(app.handle());
 
-            // Register the sidecar child-handle state up front so `spawn()`
-            // and `restart()` can both update the same slot without
-            // double-`manage()` panicking.
-            app.manage(SidecarState(std::sync::Mutex::new(None)));
+            // Keep the launch, restart, and exit state in one app slot.
+            app.manage(SidecarState::default());
 
             // Spawn the Python sidecar so the React app can talk to it on
             // http://127.0.0.1:8765. Failure here is non-fatal — the user can
@@ -55,9 +53,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Prism")
         .run(|app_handle, event| {
-            // Best-effort sidecar shutdown on app exit. We don't try to be
-            // clever about ExitRequested vs WindowEvent::CloseRequested —
-            // this fires for both, and we just want the child process gone.
+            // Stop the owned sidecar when the application exits.
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 sidecar::shutdown(app_handle);
             }

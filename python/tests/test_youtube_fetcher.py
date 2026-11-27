@@ -15,6 +15,7 @@ import pytest
 import respx
 from httpx import Response
 
+from prism_sidecar.distillers.base import _build_prompt
 from prism_sidecar.distillers.bilibili_prompt import (
     is_video_transcript,
     should_use_bilibili_prompt,
@@ -226,6 +227,21 @@ async def test_video_mode_builds_rawitem_with_cc_subtitle(monkeypatch):
     assert "- [00:00] [CC] hello world" in raw.content
     assert "- [01:02:05] [CC] the end" in raw.content
     assert "频道主: Test Channel" in raw.content
+    prompt = _build_prompt(raw)
+    assert "## 人工/官方字幕" in prompt
+    assert "- [00:00] hello world" in prompt
+    assert "- 视频描述：A test video about LLM agents." in prompt
+    assert "频道主: Test Channel" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_single_video_extraction_failure_does_not_create_placeholder(monkeypatch):
+    _install_fake_ytdlp(monkeypatch, video_responses={
+        "abcdefghijk": RuntimeError("temporary network failure"),
+    })
+
+    with pytest.raises(FetchError, match="video metadata fetch failed"):
+        await _fetcher().fetch(_make_source(video="abcdefghijk"))
 
 
 @pytest.mark.asyncio
@@ -237,6 +253,9 @@ async def test_video_mode_degrades_gracefully_without_captions(monkeypatch):
     assert len(items) == 1
     assert "无可用字幕" in items[0].content
     assert items[0].metadata["subtitle_kind"] == "unknown"
+    prompt = _build_prompt(items[0])
+    assert "仅元信息蒸馏" in prompt
+    assert "A test video about LLM agents." in prompt
 
 
 @pytest.mark.asyncio

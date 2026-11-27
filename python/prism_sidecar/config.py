@@ -82,9 +82,8 @@ SYNC_FETCH_CONCURRENCY: int = int(os.environ.get("PRISM_SYNC_FETCH_CONCURRENCY",
 # Graceful-shutdown grace window (v0.2c): on SIGTERM, in-flight sync
 # jobs get this many seconds to stop at their per-source checkpoint and
 # persist partial progress before tasks are cancelled hard. Keep this
-# BELOW the Tauri side's SIGKILL fallback (5s in sidecar.rs) or the
-# process dies mid-drain and the wait was pointless.
-SHUTDOWN_GRACE_SEC: float = float(os.environ.get("PRISM_SHUTDOWN_GRACE_SEC", "4.0"))
+# room for the 1s Uvicorn request drain before Tauri's 5s SIGKILL fallback.
+SHUTDOWN_GRACE_SEC: float = float(os.environ.get("PRISM_SHUTDOWN_GRACE_SEC", "3.0"))
 
 # Window of items to keep from a single fetch (cutoff = now - window).
 FETCH_LOOKBACK_DAYS: int = int(os.environ.get("PRISM_FETCH_LOOKBACK_DAYS", "7"))

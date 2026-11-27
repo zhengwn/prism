@@ -1,7 +1,9 @@
 {
   "common": {
     "appName": "Prism",
-    "appTagline": "把 AI 世界，折射给你"
+    "appTagline": "把 AI 世界，折射给你",
+    "close": "关闭",
+    "retry": "重试"
   },
   "nav": {
     "workspace": "工作区",
@@ -37,7 +39,9 @@
     "itemCountHint_other": "{{count}} 条匹配"
   },
   "sidebar": {
-    "sidecarConnected": "Sidecar 已连接"
+    "sidecarConnected": "Sidecar 已连接",
+    "sidecarChecking": "正在连接 Sidecar…",
+    "sidecarDisconnected": "Sidecar 无法连接"
   },
   "theme": {
     "cardTitle": "外观",
@@ -49,7 +53,10 @@
     "hintDark": "始终深色",
     "hintSystemAuto": "自动",
     "hintSystemCurrentLight": "当前浅色",
-    "hintSystemCurrentDark": "当前深色"
+    "hintSystemCurrentDark": "当前深色",
+    "cycleLight": "当前为浅色主题，切换到深色",
+    "cycleDark": "当前为深色主题，切换为跟随系统",
+    "cycleSystem": "当前跟随系统，切换到浅色主题"
   },
   "language": {
     "cardTitle": "语言",
@@ -62,7 +69,7 @@
     "off": "已关闭",
     "permissionDenied": "权限被拒绝——请在系统设置里为 Prism 开启通知。",
     "newItemsTitle": "Prism 有新内容",
-    "newItemsBody": "抓取并提炼了 {{n}} 条新内容。"
+    "newItemsBody": "新增了 {{n}} 条内容。"
   },
   "inbox": {
     "filter": "筛选",
@@ -86,7 +93,7 @@
     "syncSuccess": "同步完成",
     "syncError": "同步失败",
     "syncResult": "同步完成 —— 新增 {{new}} 条，提炼 {{distilled}} 条",
-    "syncResultCancelled": "已取消 —— 完成了 {{distilled}} / {{total}} 个源",
+    "syncResultCancelled": "同步已取消，完成了 {{done}} / {{total}} 个信息源",
     "syncCancel": "取消",
     "pendingDistill": "待提炼",
     "openOnBilibili": "在 B 站观看",
@@ -95,7 +102,7 @@
     "openOnYoutube": "在 YouTube 观看",
     "youtubePlayer": "YouTube 播放器",
     "youtubeSourceMissing": "缺少 YouTube 视频 ID，无法嵌入播放器。请改用打开原文链接。",
-    "distillProgressRunning": "正在蒸馏 {{distilled}}/{{pending}}…",
+    "distillProgressRunning": "正在蒸馏 {{processed}}/{{pending}}…",
     "distillProgressRunningIndeterminate": "正在蒸馏… 已完成 {{distilled}} 条",
     "distillProgressCurrent": " — {{title}}",
     "distillProgressDone": "蒸馏完成 —— 成功 {{distilled}} 条，失败 {{failed}} 条",
@@ -106,7 +113,11 @@
     "loadMore": "加载更多",
     "loadingMore": "加载中…",
     "count_more_one": "{{count}}+ 条",
-    "count_more_other": "{{count}}+ 条"
+    "count_more_other": "{{count}}+ 条",
+    "noMatches": "没有符合筛选条件的条目。",
+    "loadError": "无法加载条目。",
+    "loadMoreError": "无法加载更多条目。",
+    "syncCancelError": "无法取消同步。"
   },
   "statusFilter": {
     "all": "全部",
@@ -125,6 +136,10 @@
     "description": "所有提炼过的知识，按信息源分组。",
     "entries_one": "{{count}} 条",
     "entries_other": "{{count}} 条",
+    "entriesLoaded": "已显示 {{count}} 条",
+    "loadError": "无法加载知识库。",
+    "loadMoreError": "无法加载更多条目。",
+    "retry": "重试",
     "noMatches": "没有匹配项",
     "noKnowledge": "还没有知识——添加一个信息源并运行一次同步。"
   },
@@ -159,15 +174,20 @@
       "kindFile": "本地文件",
       "kindBilibili": "B站",
       "kindArxiv": "arXiv 论文",
-      "bilibiliPlaceholder": "B站 UP主 mid 或 BV号",
-      "urlPlaceholderBilibili": "https://space.bilibili.com/<mid> 或 https://www.bilibili.com/video/<bvid>",
+      "urlPlaceholderBilibili": "B 站视频链接、主页链接、BV 号或 mid",
       "badgeBilibili": "B站",
       "urlPlaceholderYoutube": "@handle、频道链接，或 https://www.youtube.com/watch?v=<id>",
       "urlPlaceholderArxiv": "分类，如 cs.AI, cs.CL（留空 = cs.AI+cs.LG+cs.CL）",
       "urlPlaceholderX": "Bridge feed 链接（自托管 RSSHub /twitter/user/<handle> 或 Nitter RSS）",
       "badgeYoutube": "YouTube",
       "badgeX": "X"
-    }
+    },
+    "pause": "暂停",
+    "resume": "恢复",
+    "delete": "删除",
+    "loadError": "无法加载信息源。",
+    "deleteError": "无法删除信息源。",
+    "toggleError": "无法更新信息源。"
   },
   "settings": {
     "title": "设置",
@@ -181,9 +201,11 @@
     "sourcesCount": "信息源数",
     "itemsCount": "条目数",
     "uptime": "运行时长",
+    "uptimeValue": "{{minutes}} 分 {{seconds}} 秒",
     "restartSidecar": "重启 Sidecar",
     "restartSidecarPending": "重启中…",
     "restartSidecarHint": "应用刚保存的密钥,无需重启整个应用。",
+    "restartSidecarBrowserHint": "请在启动 Sidecar 的终端中重启该进程。",
     "restartSidecarError": "重启失败——请查看 sidecar 日志。",
     "integrationsTitle": "集成",
     "integrationsDescription": "把 Prism 接入你的 AI Agent。",
@@ -208,8 +230,9 @@
       "configured": "已配置 API key",
       "notConfigured": "未配置 API key"
     },
-    "apiKeyDescription": "以 AES-256-GCM 加密保存在本机 `~/.prism/keystore.json`，只在 sidecar 启动时作为环境变量注入，不会随任何网络请求离开你的电脑。",
+    "apiKeyDescription": "Prism 将密钥加密保存在本地，用于向选定的服务商进行请求认证。",
     "apiKeyDescriptionConfigured": "已保存到本机加密文件，留空可保留现有 key；输入新值会覆盖。",
+    "apiKeyDescriptionBrowser": "在浏览器开发模式下，Sidecar 从环境变量读取密钥。",
     "manualSync": "立即手动同步",
     "provider": {
       "label": "LLM 提供方",
@@ -227,6 +250,7 @@
       "save": "保存",
       "saving": "保存中…",
       "saveSuccess": "配置已保存，sidecar 正在重启…",
+      "saveSuccessBrowser": "配置已保存。",
       "saveError": "保存失败",
       "clearKey": "清除 key",
       "current": "当前：{{label}}"
@@ -240,7 +264,8 @@
       "started": "已开始后台重蒸馏 {{started}} 条，进度见收件箱顶部进度条。",
       "result": "完成：成功 {{distilled}} 条，失败 {{failed}} 条（共 {{started}} 条）。",
       "keyInvalidTitle": "LLM 服务商拒绝了你的 API key",
-      "keyInvalidHint": "key 可能过期、欠费或被吊销了。请在「AI 提炼」区块更新 key，然后重试。"
+      "keyInvalidHint": "key 可能过期、欠费或被吊销了。请在「AI 提炼」区块更新 key，然后重试。",
+      "error": "无法完成蒸馏。"
     }
   },
   "detail": {
@@ -263,7 +288,17 @@
     "star": "加星标",
     "unstar": "取消星标",
     "archive": "归档",
-    "unarchive": "取消归档"
+    "unarchive": "取消归档",
+    "statusError": "无法更新条目状态。",
+    "tagError": "无法更新标签。",
+    "loadError": "无法加载条目。",
+    "contentTypes": {
+      "article": "文章",
+      "audio": "音频",
+      "paper": "论文",
+      "post": "帖子",
+      "video": "视频"
+    }
   },
   "time": {
     "justNow": "刚刚",

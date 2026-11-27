@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.models import KnowledgeItem, TagCount
 from prism_sidecar.store._tx import write_transaction
 from prism_sidecar.store.items import get_item
@@ -65,7 +65,7 @@ async def remove_item_tag(item_id: str, tag: str) -> Optional[KnowledgeItem]:
 
 async def list_user_tags() -> list[TagCount]:
     """All user tags with their item counts, most-used first."""
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         "SELECT tag, COUNT(*) AS n FROM item_tags "
         "GROUP BY tag ORDER BY n DESC, tag ASC"

@@ -25,7 +25,7 @@ from fastapi import HTTPException
 
 from prism_sidecar import store
 from prism_sidecar.db import init_db
-from prism_sidecar.distillers.base import DistilledItem
+from prism_sidecar.distillers.base import DistilledItem, DistillerKeyInvalid
 from prism_sidecar.fetchers import registry
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ContentType, SyncJobStatus
@@ -141,7 +141,7 @@ async def test_fetches_overlap_but_writes_stay_serial(monkeypatch):
         for s in sources
     }
     monkeypatch.setattr(registry, "get_fetcher", lambda src: fetchers[src.id])
-    monkeypatch.setattr(sync_mod, "_get_distiller", lambda: GaugedDistiller(distill_gauge))
+    monkeypatch.setattr(sync_mod, "get_configured_distiller", lambda: GaugedDistiller(distill_gauge))
 
     ids = [s.id for s in sources]
     job_id = await store.create_job(None, sources_total=len(ids))
@@ -266,6 +266,77 @@ async def test_cancel_mid_run_lands_cancelled_on_source_boundary(monkeypatch):
 class _EmptyFetcher:
     async def fetch(self, source, *, lookback_days: int | None = None):
         return []
+
+
+@pytest.mark.asyncio
+async def test_key_rejection_disables_distillation_across_sources(monkeypatch):
+    await init_db()
+    sources = await _mk_sources(2)
+    calls = []
+
+    class RejectedDistiller:
+        async def distill(self, raw: RawItem) -> DistilledItem:
+            calls.append(raw.url)
+            raise DistillerKeyInvalid("test rejection")
+
+    def get_fetcher(source):
+        return GaugedFetcher(Gauge(), [_raw(f"https://items/{source.id}", source.id)])
+
+    monkeypatch.setattr(registry, "get_fetcher", get_fetcher)
+    monkeypatch.setattr(sync_mod, "get_configured_distiller", RejectedDistiller)
+    job_id = await store.create_job(None, sources_total=len(sources))
+    result = await orchestrator._run_pipeline_for_sources([s.id for s in sources], job_id)
+
+    assert len(calls) == 1
+    assert result.status == SyncJobStatus.error
+    assert result.items_new == 2
+    assert result.items_distilled == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_scheduled_pipeline_preserves_progress_and_releases_slot(monkeypatch):
+    await init_db()
+    await _mk_sources(2)
+    monkeypatch.setattr(orchestrator, "is_app_ready", True)
+
+    async def crash(source_ids, job_id, **kwargs):
+        await store.update_job_progress(job_id, items_new=3, items_distilled=1, sources_done=1)
+        raise RuntimeError("test failure")
+
+    monkeypatch.setattr(orchestrator, "_run_pipeline_for_sources", crash)
+    await orchestrator.run_all_sync_background()
+
+    (job,) = await store.list_recent_jobs()
+    assert job.status == SyncJobStatus.error
+    assert (job.sources_total, job.sources_done) == (2, 1)
+    assert (job.items_new, job.items_distilled) == (3, 1)
+    assert not await store.is_any_job_running()
+    assert not orchestrator.inflight_tasks
+
+
+@pytest.mark.asyncio
+async def test_shutdown_drains_a_scheduled_pipeline(monkeypatch):
+    await init_db()
+    await _mk_sources(1)
+    monkeypatch.setattr(orchestrator, "is_app_ready", True)
+    fetching = asyncio.Event()
+
+    class BlockingFetcher:
+        async def fetch(self, source, *, lookback_days: int | None = None):
+            fetching.set()
+            await asyncio.Event().wait()
+            return []
+
+    monkeypatch.setattr(registry, "get_fetcher", lambda source: BlockingFetcher())
+    tick = asyncio.create_task(orchestrator.run_all_sync_background())
+    await asyncio.wait_for(fetching.wait(), timeout=2)
+
+    await orchestrator.drain_inflight(grace_sec=0)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(tick, timeout=2)
+    (job,) = await store.list_recent_jobs()
+    assert job.status == SyncJobStatus.cancelled
+    assert not orchestrator.inflight_tasks
 
 
 @pytest.mark.asyncio

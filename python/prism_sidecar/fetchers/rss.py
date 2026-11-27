@@ -12,8 +12,11 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urljoin
+from xml.sax import SAXException
 
 import feedparser
+import httpx
 
 from prism_sidecar import _http
 from prism_sidecar.config import (
@@ -132,8 +135,8 @@ class RSSFetcher:
         self._retry_backoff = retry_backoff
         self._lookback = timedelta(days=lookback_days)
 
-    async def _download(self, url: str) -> bytes:
-        """GET with retry (shared `retry_async` helper). Returns body bytes.
+    async def _download(self, url: str) -> httpx.Response:
+        """GET with retry (shared `retry_async` helper).
 
         Uses the process-shared client (`prism_sidecar._http`) with
         per-request headers/timeout instead of building a client (and a
@@ -145,11 +148,11 @@ class RSSFetcher:
             "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8",
         }
 
-        async def _get() -> bytes:
+        async def _get() -> httpx.Response:
             await _retry.throttle.wait(url)
             resp = await client.get(url, headers=headers, timeout=self._timeout)
             resp.raise_for_status()
-            return resp.content
+            return resp
 
         return await retry_async(
             _get,
@@ -170,7 +173,7 @@ class RSSFetcher:
             )
 
         try:
-            body = await self._download(source.url)
+            response = await self._download(source.url)
         except FetchError:
             raise
         except Exception as exc:
@@ -180,15 +183,28 @@ class RSSFetcher:
         # feedparser is sync, but cheap; run in a thread to avoid blocking
         # the loop.
         try:
-            parsed = await asyncio.to_thread(feedparser.parse, body)
+            headers = dict(response.headers)
+            # Feed authentication applies to the download. Do not attach it
+            # to every relative article URL resolved against the feed.
+            base_url = response.url.copy_with(userinfo=None)
+            try:
+                location = urljoin(str(base_url), headers.get("content-location", ""))
+                location = str(httpx.URL(location).copy_with(userinfo=None))
+            except (ValueError, httpx.InvalidURL):
+                location = str(base_url)
+            headers["content-location"] = location
+            parsed = await asyncio.to_thread(
+                feedparser.parse, response.content, response_headers=headers,
+            )
         except Exception as exc:
             log.error("[rss] %s feedparser error: %s", source.name, exc)
             raise FetchError(f"feed parse crashed: {exc}") from exc
 
-        if getattr(parsed, "bozo", False) and not parsed.entries:
-            bozo = getattr(parsed, "bozo_exception", "unknown")
-            log.warning("[rss] %s feed parse failed: %s", source.name, bozo)
-            raise FetchError(f"feed unparseable: {bozo}")
+        parse_error = getattr(parsed, "bozo_exception", None)
+        if not parsed.entries and (not parsed.version or isinstance(parse_error, SAXException)):
+            reason = parse_error or "response is not a recognized feed"
+            log.warning("[rss] %s feed parse failed: %s", source.name, reason)
+            raise FetchError(f"feed unparseable: {reason}")
 
         lookback = (
             timedelta(days=lookback_days) if lookback_days is not None else self._lookback
@@ -198,16 +214,17 @@ class RSSFetcher:
         raw_items: list[RawItem] = []
 
         for entry in parsed.entries:
-            link = _entry_link(entry)
-            if not link:
+            try:
+                link = _entry_link(entry)
+                if not link:
+                    continue
+                published_at = _parse_published(entry, fallback=now)
+                if published_at < cutoff:
+                    continue
+                raw = self._entry_to_raw(entry, source, link=link, published_at=published_at)
+            except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+                log.warning("[rss] %s: bad entry skipped: %s", source.name, exc)
                 continue
-
-            published_at = _parse_published(entry, fallback=now)
-            if published_at < cutoff:
-                # Older than the lookback window — skip.
-                continue
-
-            raw = self._entry_to_raw(entry, source, link=link, published_at=published_at)
             if raw is not None:
                 raw_items.append(raw)
 

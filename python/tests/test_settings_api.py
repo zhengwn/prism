@@ -182,17 +182,18 @@ async def test_post_llm_rejects_unknown_provider(client):
 
 
 @pytest.mark.asyncio
-async def test_post_llm_rejects_api_key_in_body(client):
-    """The api_key must never transit the sidecar — even if the client
-    somehow sneaks it past Pydantic's exclude=True, we 400."""
-    # We bypass Pydantic by sending extra fields in the raw JSON.
-    r = await client.post(
-        "/api/settings/llm",
-        json={"provider": "minimax", "api_key": "sk-stolen"},
-    )
-    # Two possible paths: Pydantic rejects via extra="forbid" (422) or
-    # we get past and our explicit check returns 400. Either is correct.
-    assert r.status_code in (400, 422)
+@pytest.mark.parametrize("payload", [
+    {"provider": "minimax", "api_key": "test-key"},
+    {"provider": "minimax", "apiKey": ""},
+    {"provider": "minimax", "api_key": None},
+    {"apiKey": {"value": "test-key"}},
+])
+async def test_post_llm_rejects_api_key_in_body(client, payload):
+    saved = settings_mod.ACTIVE_PROVIDER_PATH.read_bytes()
+    r = await client.post("/api/settings/llm", json=payload)
+    assert r.status_code == 400
+    assert "test-key" not in r.text
+    assert settings_mod.ACTIVE_PROVIDER_PATH.read_bytes() == saved
 
 
 @pytest.mark.asyncio
@@ -249,6 +250,25 @@ def test_load_active_provider_returns_default_when_missing(tmp_path, monkeypatch
     monkeypatch.setattr(settings_mod, "ACTIVE_PROVIDER_PATH", tmp_path / "nope.json")
     cfg = settings_mod.load_active_provider()
     assert cfg == {"provider": "deepseek"}
+
+
+@pytest.mark.parametrize("contents", [b"[]", b'{"provider":[]}', b"\xff"])
+def test_load_active_provider_recovers_from_invalid_marker(tmp_path, monkeypatch, contents):
+    path = tmp_path / "ap.json"
+    path.write_bytes(contents)
+    monkeypatch.setattr(settings_mod, "ACTIVE_PROVIDER_PATH", path)
+    monkeypatch.setenv("PRISM_ACTIVE_PROVIDER", "minimax")
+
+    assert settings_mod.load_active_provider() == {"provider": "minimax"}
+    assert path.read_bytes() == contents
+
+
+def test_load_active_provider_ignores_invalid_optional_fields(tmp_path, monkeypatch):
+    path = tmp_path / "ap.json"
+    path.write_text('{"provider":"minimax","model":"M3","base_url":[]}', encoding="utf-8")
+    monkeypatch.setattr(settings_mod, "ACTIVE_PROVIDER_PATH", path)
+    status = settings_mod.get_llm_status()
+    assert (status.provider, status.model, status.base_url) == ("minimax", "M3", None)
 
 
 def test_set_active_provider_persists(tmp_path, monkeypatch):

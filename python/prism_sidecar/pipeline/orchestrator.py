@@ -36,12 +36,9 @@ per-source work is now pipelined:
   `config.SYNC_FETCH_CONCURRENCY` sources at once, so one slow
   YouTube/X/RSS source no longer blocks every other source's fetch
   (per-host politeness is the fetchers' HostThrottle, unchanged);
-* the DB-WRITE + DISTILL stage is consumed strictly serially, in the
-  original source order. Serial writes are a hard requirement, not a
-  style choice: every store call shares ONE aiosqlite connection, and
-  two tasks interleaving multi-statement write transactions would
-  cross-commit each other's half-written rows — see the two-stage
-  comment in `pipeline/sync.py`.
+* the DB-WRITE + DISTILL stage is consumed serially, in the original
+  source order, so job counters and distill progress follow one item
+  and source at a time.
 
 Results are consumed in source order (not completion order) to keep
 job progress, sync_log rows, and tests deterministic; the trade-off is
@@ -62,6 +59,7 @@ from fastapi import HTTPException
 
 from prism_sidecar import config, store
 from prism_sidecar.models import Source, SyncJobStatus, SyncResult
+from prism_sidecar.pipeline import sync
 from prism_sidecar.pipeline.sync import (
     FetchOutcome,
     fetch_source_data,
@@ -205,16 +203,6 @@ async def _run_pipeline_for_sources(
     first_error: Optional[str] = None
     started_at = datetime.now(timezone.utc)
 
-    # v0.2a+: open the live progress channel so the inbox can show a
-    # "distilling N items" bar while the pipeline is grinding. We
-    # don't know the exact `pending` count up front (it depends on
-    # how many NEW items each source yields), so we open with 0 and
-    # let the UI treat the running state as "indeterminate" — once
-    # the run ends the totals tell the truth.
-    await progress_store.begin_run(
-        pending=0,
-        started_at_iso=started_at.isoformat(),
-    )
     cancelled = False
 
     # Populated inside the try so the finally can always reference it,
@@ -229,6 +217,9 @@ async def _run_pipeline_for_sources(
             return await fetch_source_data(src)
 
     try:
+        # A source's number of new items is unknown until it is processed.
+        await progress_store.begin_run(pending=0, started_at_iso=started_at.isoformat())
+        distiller = sync.get_configured_distiller()
         # Stage 0: resolve the source rows up front (cheap serial reads)
         # so the fetch stage below launches for exactly the enabled
         # ones, in a known order.
@@ -285,8 +276,8 @@ async def _run_pipeline_for_sources(
                 )
                 continue
 
+            log_src_started = datetime.now(timezone.utc).isoformat()
             try:
-                log_src_started = datetime.now(timezone.utc).isoformat()
                 outcome = await fetch_tasks[sid]
                 if outcome is None:
                     # The gated fetch observed the cancel flag before
@@ -294,48 +285,34 @@ async def _run_pipeline_for_sources(
                     log.info("[sync] job=%s cancelled by user; stopping", job_id)
                     cancelled = True
                     break
-                stats = await process_fetched_source(source, outcome)
-                sources_done += 1
-                items_new += stats.new_items
-                items_distilled += stats.distilled
-                err = stats.error
-                if err and first_error is None:
-                    first_error = f"{source.name}: {err}"
-                await store.update_job_progress(
-                    job_id,
-                    items_new=items_new,
-                    items_distilled=items_distilled,
-                    sources_done=sources_done,
-                )
-                await store.write_sync_log(
-                    source_id=sid,
-                    job_id=job_id,
-                    started_at=log_src_started,
-                    finished_at=datetime.now(timezone.utc).isoformat(),
-                    items_new=stats.new_items,
-                    items_distilled=stats.distilled,
-                    error=err,
-                )
+                stats = await process_fetched_source(source, outcome, distiller)
             except Exception as exc:  # noqa: BLE001
-                sources_done += 1
                 log.exception("[sync] job=%s source %s raised", job_id, sid)
-                if first_error is None:
-                    first_error = f"{source.name}: {exc!r}"
-                await store.update_job_progress(
-                    job_id,
-                    items_new=items_new,
-                    items_distilled=items_distilled,
-                    sources_done=sources_done,
-                )
-                await store.write_sync_log(
-                    source_id=sid,
-                    job_id=job_id,
-                    started_at=datetime.now(timezone.utc).isoformat(),
-                    finished_at=datetime.now(timezone.utc).isoformat(),
-                    items_new=0,
-                    items_distilled=0,
-                    error=str(exc),
-                )
+                stats = sync.SyncStats()
+                stats.error = str(exc) or repr(exc)
+
+            if stats.key_invalid:
+                distiller = None
+            sources_done += 1
+            items_new += stats.new_items
+            items_distilled += stats.distilled
+            if stats.error and first_error is None:
+                first_error = f"{source.name}: {stats.error}"
+            await store.update_job_progress(
+                job_id,
+                items_new=items_new,
+                items_distilled=items_distilled,
+                sources_done=sources_done,
+            )
+            await store.write_sync_log(
+                source_id=sid,
+                job_id=job_id,
+                started_at=log_src_started,
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                items_new=stats.new_items,
+                items_distilled=stats.distilled,
+                error=stats.error,
+            )
 
         # Late cancel: the flag may have been set while the LAST
         # source was mid-fetch (the loop never got another chance
@@ -417,11 +394,11 @@ async def _run_pipeline_for_sources(
         # Never leak fetch tasks: on cancel, error, or normal return,
         # kill whatever is still in flight and wait for it to settle.
         # Safe to cancel mid-HTTP — the fetch stage writes nothing.
-        pending = [t for t in fetch_tasks.values() if not t.done()]
-        for t in pending:
-            t.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        for task in fetch_tasks.values():
+            if not task.done():
+                task.cancel()
+        if fetch_tasks:
+            await asyncio.gather(*fetch_tasks.values(), return_exceptions=True)
         # Always close the live progress channel — happy path,
         # key-invalid early bail, and exception. The UI relies on
         # `is_running=false` to stop animating.
@@ -476,7 +453,6 @@ async def start_sync(source_id: Optional[str] = None) -> SyncResult:
             source_ids = [s.id for s in all_sources if s.enabled]
             job_id = await store.create_job(None, sources_total=len(source_ids))
 
-        inflight_jobs.add(job_id)
         started_at = datetime.now(timezone.utc)
         # Background task: runs the pipeline, drops the inflight
         # flag when finished. We DON'T await it here — the route
@@ -485,13 +461,7 @@ async def start_sync(source_id: Optional[str] = None) -> SyncResult:
         # Errors are swallowed by the task itself (it logs them
         # and the job row's error column gets the message), so we
         # don't need an explicit error handler here.
-        inflight_tasks[job_id] = asyncio.create_task(
-            _background_pipeline(
-                source_ids=source_ids,
-                job_id=job_id,
-                job_source_id=source_id,
-            )
-        )
+        _start_background_pipeline(job_id, source_ids, job_source_id=source_id)
 
     # Return the in-flight placeholder. The client uses jobId
     # to poll /api/sync/{job_id} for the real result.
@@ -507,6 +477,17 @@ async def start_sync(source_id: Optional[str] = None) -> SyncResult:
         sources_done=0,
         error=None,
     )
+
+
+def _start_background_pipeline(
+    job_id: str, source_ids: list[str], *, job_source_id: Optional[str] = None
+) -> asyncio.Task[None]:
+    inflight_jobs.add(job_id)
+    task = asyncio.create_task(
+        _background_pipeline(source_ids=source_ids, job_id=job_id, job_source_id=job_source_id)
+    )
+    inflight_tasks[job_id] = task
+    return task
 
 
 async def _background_pipeline(
@@ -565,7 +546,7 @@ async def run_all_sync_background() -> None:
         return
     try:
         async with get_sync_lock():
-            if redistill_running or _has_inflight_job() or await store.is_any_job_running():
+            if not is_app_ready or redistill_running or _has_inflight_job() or await store.is_any_job_running():
                 return
             sources = await store.list_sources()
             # v0.2c: scheduled runs respect the failure cooldown — a
@@ -583,17 +564,10 @@ async def run_all_sync_background() -> None:
                 log.info("[scheduler] no enabled sources; nothing to do")
                 return
             job_id = await store.create_job(None, sources_total=len(source_ids))
-            inflight_jobs.add(job_id)
-        # Pipeline runs without the lock held.
-        try:
-            log.info(
-                "[scheduler] daily sync starting (job=%s, %d sources)",
-                job_id, len(source_ids),
-            )
-            await _run_pipeline_for_sources(source_ids, job_id)
-        finally:
-            inflight_jobs.discard(job_id)
-            cancelled_jobs.discard(job_id)
+            log.info("[scheduler] daily sync starting (job=%s, %d sources)", job_id, len(source_ids))
+            task = _start_background_pipeline(job_id, source_ids)
+        # The lifespan drains this task along with manual jobs.
+        await asyncio.shield(task)
     except Exception as exc:  # noqa: BLE001
         log.exception("[scheduler] daily sync failed: %s", exc)
 
@@ -612,7 +586,7 @@ async def run_failed_retry_background() -> None:
         return
     try:
         async with get_sync_lock():
-            if redistill_running or _has_inflight_job() or await store.is_any_job_running():
+            if not is_app_ready or redistill_running or _has_inflight_job() or await store.is_any_job_running():
                 return
             sources = await store.list_sources()
             due_ids = []
@@ -622,21 +596,17 @@ async def run_failed_retry_background() -> None:
             if not due_ids:
                 return
             job_id = await store.create_job(None, sources_total=len(due_ids))
-            inflight_jobs.add(job_id)
-        try:
             log.info(
                 "[scheduler] failure-retry sync starting (job=%s, %d sources)",
                 job_id, len(due_ids),
             )
-            await _run_pipeline_for_sources(due_ids, job_id)
-        finally:
-            inflight_jobs.discard(job_id)
-            cancelled_jobs.discard(job_id)
+            task = _start_background_pipeline(job_id, due_ids)
+        await asyncio.shield(task)
     except Exception as exc:  # noqa: BLE001
         log.exception("[scheduler] failure-retry sync failed: %s", exc)
 
 
-async def drain_inflight(grace_sec: float = 4.0) -> None:
+async def drain_inflight(grace_sec: float = config.SHUTDOWN_GRACE_SEC) -> None:
     """Graceful-shutdown helper (v0.2c): ask every in-flight sync job to
     stop at its next per-source checkpoint, then wait up to `grace_sec`
     for the background tasks to finish.
@@ -661,9 +631,10 @@ async def drain_inflight(grace_sec: float = 4.0) -> None:
     to mop up, which matters because a stale 'running' row makes
     `is_any_job_running()` true and 409s every later sync request.
     """
-    # Flag every known job — both task-tracked (manual/API) and
-    # scheduler-started (which only registers in inflight_jobs).
-    all_job_ids = set(inflight_jobs) | set(inflight_tasks.keys())
+    # Let a scheduled start already holding the lock finish registering
+    # its task. With the app marked unready, further ticks do not start.
+    async with get_sync_lock():
+        all_job_ids = set(inflight_tasks)
     if not all_job_ids:
         return
     log.info(
@@ -684,12 +655,7 @@ async def drain_inflight(grace_sec: float = 4.0) -> None:
     else:
         pending = set()
 
-    # Scheduler-started pipelines aren't in inflight_tasks — poll the
-    # job registry for the remainder of the grace window.
-    while inflight_jobs and loop.time() < deadline:
-        await asyncio.sleep(0.1)
-
-    if pending or inflight_jobs:
+    if pending:
         log.warning(
             "[shutdown] %d task(s) / %d job(s) still running after grace; "
             "cancelling hard (job rows were already flagged cancelled)",
@@ -697,8 +663,7 @@ async def drain_inflight(grace_sec: float = 4.0) -> None:
         )
         for t in pending:
             t.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.gather(*pending, return_exceptions=True)
     else:
         log.info("[shutdown] all in-flight sync work drained cleanly")
 

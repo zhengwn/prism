@@ -10,55 +10,43 @@ import { notify } from "@/lib/notifications";
  * brings in new items.
  *
  * Mounted once (in AppLayout). While notifications are enabled it polls the
- * aggregated sync-jobs list. The newest job id seen at mount is treated as
- * "already known" so we don't notify for runs that predate opening the app;
- * after that, a newer finished job with new items fires one notification —
- * except the job the user kicked off via "Sync now" (that path already shows
- * an in-app toast, so an OS notification would be redundant).
+ * recent sync jobs. Finished jobs in the first response are already
+ * known. Later responses notify once for each new background completion.
  */
 export function useSyncNotifications() {
   const enabled = usePrismStore((s) => s.notificationsEnabled);
-  const lastManualJobId = usePrismStore((s) => s.lastManualJobId);
+  const manualJobIds = usePrismStore((s) => s.manualJobIds);
   const { t } = useLanguage();
 
-  const lastSeenRef = useRef<string | null>(null);
-  const seededRef = useRef(false);
+  const seenFinishedJobs = useRef<Set<string> | null>(null);
 
-  const { data: jobs } = useQuery({
+  const { data: jobs, isFetching, isSuccess } = useQuery({
     queryKey: ["sync-jobs-notify"],
-    queryFn: () => api.getSyncJobs(1),
+    queryFn: () => api.getSyncJobs(20),
     enabled,
+    staleTime: 0,
     refetchInterval: enabled ? 45_000 : false,
+    refetchIntervalInBackground: true,
   });
 
   useEffect(() => {
-    if (!enabled || !jobs || jobs.length === 0) return;
-    const latest = jobs[0];
-
-    // Seed on the first successful fetch — establish "what's already there"
-    // without notifying.
-    if (!seededRef.current) {
-      seededRef.current = true;
-      lastSeenRef.current = latest.jobId;
+    if (!enabled) {
+      seenFinishedJobs.current = null;
       return;
     }
-    if (latest.jobId === lastSeenRef.current) return;
-    lastSeenRef.current = latest.jobId;
+    if (isFetching || !isSuccess) return;
 
-    if (latest.status === "done" && latest.itemsNew > 0 && latest.jobId !== lastManualJobId) {
+    const finished = jobs.filter((job) => job.status === "done");
+    const seen = seenFinishedJobs.current;
+    seenFinishedJobs.current = new Set(finished.map((job) => job.jobId));
+    if (!seen) return;
+
+    for (const job of finished) {
+      if (seen.has(job.jobId) || manualJobIds.includes(job.jobId) || job.itemsNew === 0) continue;
       void notify(
         t("notifications.newItemsTitle"),
-        t("notifications.newItemsBody", { n: latest.itemsNew }),
-      );
+        t("notifications.newItemsBody", { n: job.itemsNew }),
+      ).catch((error) => console.error("[prism] notification failed:", error));
     }
-  }, [jobs, enabled, lastManualJobId, t]);
-
-  // When the user turns notifications off, forget the seed so re-enabling
-  // starts fresh (no backlog notification for what arrived while off).
-  useEffect(() => {
-    if (!enabled) {
-      seededRef.current = false;
-      lastSeenRef.current = null;
-    }
-  }, [enabled]);
+  }, [jobs, enabled, isFetching, isSuccess, manualJobIds, t]);
 }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from typing import Any, Optional
 
-from prism_sidecar.db import get_db, vec_available
+from prism_sidecar.db import get_read_db, vec_available
 from prism_sidecar.models import KnowledgeItem
 from prism_sidecar.store._shared import _USER_TAGS_SELECT, _row_to_item
 from prism_sidecar.store._tx import write_transaction
@@ -16,25 +16,28 @@ def _serialize_vec(vec: list[float]) -> bytes:
     return struct.pack(f"<{len(vec)}f", *vec)
 
 
-async def upsert_item_vector(item_id: str, vec: list[float]) -> None:
-    """(Re)write an item's embedding row in `items_vec`. No-op if the vector
-    table isn't available (sqlite-vec didn't load)."""
+async def upsert_item_vector(item_id: str, vec: list[float]) -> bool:
+    """Write the embedding if the vector table and its item still exist."""
     if not vec_available():
-        return
+        return False
     blob = _serialize_vec(vec)
     # vec0 has no UPSERT; delete-then-insert keeps re-embeds idempotent.
     async with write_transaction() as tx:
         await tx.execute("DELETE FROM items_vec WHERE item_id = ?", (item_id,))
-        await tx.execute(
-            "INSERT INTO items_vec(item_id, embedding) VALUES (?, ?)", (item_id, blob)
+        # The item may have been deleted while the embedding API was in flight.
+        cur = await tx.execute(
+            "INSERT INTO items_vec(item_id, embedding) "
+            "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM items WHERE id = ?)",
+            (item_id, blob, item_id),
         )
+        return cur.rowcount == 1
 
 
 async def count_vectors() -> int:
     """How many items currently have an embedding indexed."""
     if not vec_available():
         return 0
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute("SELECT COUNT(*) FROM items_vec")
     return int((await cur.fetchone())[0])
 
@@ -48,7 +51,7 @@ async def items_missing_vectors(limit: Optional[int] = None) -> list[tuple[str, 
     """
     if not vec_available():
         return []
-    db = get_db()
+    db = get_read_db()
     sql = (
         "SELECT id, "
         "TRIM(COALESCE(title_zh, title_en, '') || ' ' || "
@@ -70,7 +73,7 @@ async def count_items_missing_vectors() -> int:
     """How many distilled items still need an embedding."""
     if not vec_available():
         return 0
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         "SELECT COUNT(*) FROM items WHERE distilled_at IS NOT NULL "
         "AND id NOT IN (SELECT item_id FROM items_vec)"
@@ -86,34 +89,12 @@ async def semantic_search(
     tag: Optional[str] = None,
     offset: int = 0,
 ) -> list[KnowledgeItem]:
-    """K-nearest items to `query_vec`, newest-filters applied, closest first.
-
-    Over-fetches from the vec0 KNN (which can't apply the source/status
-    filters itself), then joins to items, filters, and re-limits — so a
-    tight source/status filter still returns up to `limit` real hits.
-
-    The `tag` filter mirrors `list_items`: a correlated EXISTS against
-    `item_tags`. It has to be applied HERE (not just in the route layer)
-    because the vec0 KNN subquery can't express it — the tag lives in a
-    side table that only the outer JOIN can see. Without this, the
-    semantic path silently ignored the inbox's tag filter while the
-    FTS path honoured it, so the same UI filter meant two different
-    things depending on the search mode.
-
-    `offset` pages through the result set. The KNN over-fetch is scaled
-    by `offset + limit` so a later page still has enough candidates to
-    page through — with a narrow source/status/tag filter the filtered
-    result can be shorter than the requested page, which is inherent to
-    the "over-fetch, then filter" approach.
-    """
+    """Rank the matching items by L2 distance before taking a page."""
     if not vec_available():
         return []
-    db = get_db()
-    offset = max(int(offset), 0)
-    window = int(limit) + offset
-    knn_k = max(window * 4, window + 20)
+    db = get_read_db()
     where = ["1 = 1"]
-    args: list[Any] = [_serialize_vec(query_vec), knn_k]
+    args: list[Any] = [_serialize_vec(query_vec)]
     if source_id:
         where.append("i.source_id = ?")
         args.append(source_id)
@@ -121,12 +102,19 @@ async def semantic_search(
         where.append("i.status = ?")
         args.append(status)
     if tag:
-        where.append("EXISTS (SELECT 1 FROM item_tags WHERE item_id = i.id AND tag = ?)")
+        where.append("i.id IN (SELECT item_id FROM item_tags WHERE tag = ?)")
         args.append(tag)
+    # Compute distances only for eligible embeddings. vec0's global top-K
+    # can omit every hit for a narrow filter, and equal distances need an
+    # item ID tie-breaker so independent page requests agree on ordering.
     sql = f"""
-        WITH knn AS (
-            SELECT item_id, distance FROM items_vec
-            WHERE embedding MATCH ? ORDER BY distance LIMIT ?
+        WITH nearest AS (
+            SELECT i.id, vec_distance_l2(v.embedding, ?) AS distance
+            FROM items i
+            JOIN items_vec v ON v.item_id = i.id
+            WHERE {' AND '.join(where)}
+            ORDER BY distance, i.id
+            LIMIT ? OFFSET ?
         )
         SELECT i.id, i.source_id, i.url, i.title_en, i.title_zh, i.summary_en,
                i.summary_zh, i.key_points_zh, i.tags_zh, i.author,
@@ -134,15 +122,13 @@ async def semantic_search(
                i.content_type, i.duration_sec, i.metadata_json,
                {_USER_TAGS_SELECT},
                s.name AS source_name
-        FROM knn
-        JOIN items i ON i.id = knn.item_id
+        FROM nearest
+        JOIN items i ON i.id = nearest.id
         JOIN sources s ON s.id = i.source_id
-        WHERE {' AND '.join(where)}
-        ORDER BY knn.distance
-        LIMIT ? OFFSET ?
+        ORDER BY nearest.distance, i.id
     """
     args.append(int(limit))
-    args.append(offset)
+    args.append(max(int(offset), 0))
     cur = await db.execute(sql, tuple(args))
     rows = await cur.fetchall()
     items: list[KnowledgeItem] = []

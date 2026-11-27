@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.models import Webhook
 from prism_sidecar.store._shared import _new_id, _parse_iso
 from prism_sidecar.store._tx import write_transaction
@@ -57,7 +57,7 @@ async def create_webhook(
 
 
 async def get_webhook(webhook_id: str) -> Optional[Webhook]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         f"SELECT {_WEBHOOK_COLS} FROM webhooks WHERE id = ?", (webhook_id,)
     )
@@ -66,7 +66,7 @@ async def get_webhook(webhook_id: str) -> Optional[Webhook]:
 
 
 async def list_webhooks() -> list[Webhook]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         f"SELECT {_WEBHOOK_COLS} FROM webhooks ORDER BY created_at ASC"
     )
@@ -74,7 +74,7 @@ async def list_webhooks() -> list[Webhook]:
 
 
 async def list_enabled_webhooks() -> list[Webhook]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         f"SELECT {_WEBHOOK_COLS} FROM webhooks WHERE enabled = 1 ORDER BY created_at ASC"
     )

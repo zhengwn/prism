@@ -15,7 +15,8 @@
         SIDECAR_HOST    default 127.0.0.1
         SIDECAR_PORT    default 8765
         SMOKE_RUNNER    default '' (auto: uv / python -m prism_sidecar)
-        HEALTH_TIMEOUT  default 15 (seconds)
+        HEALTH_TIMEOUT_SEC  default 15 (seconds)
+        SYNC_TIMEOUT_SEC    default 60 (seconds)
 #>
 
 [CmdletBinding()]
@@ -23,11 +24,14 @@ param(
     [string]$SidecarHost = $env:SIDECAR_HOST,
     [string]$SidecarPort = $env:SIDECAR_PORT,
     [string]$SmokeRunner = $env:SMOKE_RUNNER,
-    [int]$HealthTimeout = 15
+    [int]$HealthTimeout = $env:HEALTH_TIMEOUT_SEC,
+    [int]$SyncTimeout = $env:SYNC_TIMEOUT_SEC
 )
 
 if ([string]::IsNullOrEmpty($SidecarHost)) { $SidecarHost = '127.0.0.1' }
 if ([string]::IsNullOrEmpty($SidecarPort)) { $SidecarPort = '8765' }
+if ($HealthTimeout -le 0) { $HealthTimeout = 15 }
+if ($SyncTimeout -le 0) { $SyncTimeout = 60 }
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # faster Invoke-RestMethod
@@ -43,22 +47,32 @@ $ItemsUrl   = "$BaseUrl/api/items"
 
 $sidecarProc    = $null
 $sidecarLogPath = $null
-$started        = $false
+$sidecarErrorPath = $null
+$smokeDataDir     = $null
+$originalDataDir  = $env:PRISM_DATA_DIR
+$originalDailySync = $env:PRISM_DAILY_SYNC_DISABLED
+$originalApiToken  = $env:PRISM_API_TOKEN
 
 function Write-Smoke   { param([string]$Msg) Write-Host "[smoke] $Msg" }
 function Write-SmokeErr { param([string]$Msg) Write-Host "[smoke][fail] $Msg" -ForegroundColor Red }
 
+function Show-SidecarLogs {
+    foreach ($path in @($sidecarLogPath, $sidecarErrorPath)) {
+        if ($path -and (Test-Path $path)) {
+            Get-Content $path -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+        }
+    }
+}
+
 function Stop-Sidecar {
-    if ($null -ne $sidecarProc -and -not $sidecarProc.HasExited) {
-        Write-Smoke "stopping sidecar (pid=$($sidecarProc.Id))"
-        try { Stop-Process -Id $sidecarProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    if ($null -eq $sidecarProc -or $sidecarProc.HasExited) { return }
+    Write-Smoke "stopping sidecar (pid=$($sidecarProc.Id))"
+    # Terminate only the launcher and its descendants.
+    try { taskkill.exe /PID $sidecarProc.Id /T /F 2>$null | Out-Null } catch {}
+    if (-not $sidecarProc.HasExited) {
+        Stop-Process -Id $sidecarProc.Id -Force -ErrorAction SilentlyContinue
     }
-    # Belt-and-suspenders: anything still listening on the port.
-    $listeners = Get-PortListeners -Port $SidecarPort
-    foreach ($p in $listeners) {
-        Write-Smoke "force-killing stubborn port listener pid=$p"
-        try { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } catch {}
-    }
+    $null = $sidecarProc.WaitForExit(3000)
 }
 
 function Get-PortListeners {
@@ -114,16 +128,31 @@ try {
     }
 
     # ----- Start the sidecar --------------------------------------------
+    if ([string]::IsNullOrEmpty($env:PRISM_DATA_DIR)) {
+        $tempName = 'prism-smoke-data-' + [guid]::NewGuid().ToString('N')
+        $smokeDataDir = Join-Path ([System.IO.Path]::GetTempPath()) $tempName
+        $null = New-Item -ItemType Directory -Path $smokeDataDir
+        $env:PRISM_DATA_DIR = $smokeDataDir
+    }
+    $env:PRISM_DAILY_SYNC_DISABLED = '1'
+    $env:PRISM_API_TOKEN = $null
+
     Write-Smoke "starting sidecar via $runnerLabel on $BaseUrl"
     $sidecarLogPath = [System.IO.Path]::GetTempFileName()
-    $sidecarProc = Start-Process -FilePath $runnerParts[0] `
-        -ArgumentList ($runnerParts[1..($runnerParts.Count - 1)] -join ' ') `
-        -WorkingDirectory $PyDir `
-        -RedirectStandardOutput $sidecarLogPath `
-        -RedirectStandardError  $sidecarLogPath `
-        -PassThru -NoNewWindow
-    Write-Smoke "sidecar pid=$($sidecarProc.Id), log=$sidecarLogPath"
-    $started = $true
+    $sidecarErrorPath = [System.IO.Path]::GetTempFileName()
+    $startArgs = @{
+        FilePath = $runnerParts[0]
+        WorkingDirectory = $PyDir
+        RedirectStandardOutput = $sidecarLogPath
+        RedirectStandardError = $sidecarErrorPath
+        PassThru = $true
+        NoNewWindow = $true
+    }
+    if ($runnerParts.Count -gt 1) {
+        $startArgs.ArgumentList = $runnerParts[1..($runnerParts.Count - 1)] -join ' '
+    }
+    $sidecarProc = Start-Process @startArgs
+    Write-Smoke "sidecar pid=$($sidecarProc.Id), stdout=$sidecarLogPath, stderr=$sidecarErrorPath"
 
     # ----- Wait for /health ---------------------------------------------
     Write-Smoke "waiting for $HealthUrl (timeout=${HealthTimeout}s)"
@@ -132,8 +161,7 @@ try {
     while ($elapsed -lt $HealthTimeout) {
         if ($sidecarProc.HasExited) {
             Write-Smoke "sidecar exited prematurely. Log tail:"
-            if (Test-Path $sidecarLogPath) { Get-Content $sidecarLogPath -Tail 40 -ErrorAction SilentlyContinue | Write-Host }
-            $started = $false   # already dead, nothing to clean
+            Show-SidecarLogs
             throw "sidecar process died before becoming healthy (try: cd $PyDir && uv sync)"
         }
         try {
@@ -148,7 +176,7 @@ try {
     }
     if (-not $healthy) {
         Write-Smoke "sidecar did not become healthy within ${HealthTimeout}s. Log tail:"
-        if (Test-Path $sidecarLogPath) { Get-Content $sidecarLogPath -Tail 40 -ErrorAction SilentlyContinue | Write-Host }
+        Show-SidecarLogs
         throw "health check timed out"
     }
 
@@ -158,7 +186,7 @@ try {
     if ($health.ok -ne $true) { throw "/health .ok expected true, got $($health.ok)" }
     if ([string]::IsNullOrEmpty($health.version)) { throw "/health .version missing" }
     if ($health.sourcesCount -lt 1) { throw "/health .sourcesCount not a positive int (got $($health.sourcesCount))" }
-    if ($health.itemsCount   -lt 1) { throw "/health .itemsCount not a positive int (got $($health.itemsCount))" }
+    if ($null -eq $health.itemsCount -or $health.itemsCount -lt 0) { throw "/health .itemsCount not a nonnegative int (got $($health.itemsCount))" }
     Write-Smoke "/health OK  version=$($health.version)  sources=$($health.sourcesCount)  items=$($health.itemsCount)"
 
     # ----- /api/sources -------------------------------------------------
@@ -170,6 +198,20 @@ try {
     if ([string]::IsNullOrEmpty($first.name)) { throw "/api/sources[0].name missing" }
     if ([string]::IsNullOrEmpty($first.kind)) { throw "/api/sources[0].kind missing" }
     Write-Smoke "/api/sources OK  count=$($sources.Count)  first=$($first.id) ($($first.name), $($first.kind))"
+
+    # POST starts a background job. Wait for it before asserting on the inbox.
+    Write-Smoke "POST $BaseUrl/api/sync/$($first.id) (single-source sync)"
+    $job = Invoke-RestMethod -Uri "$BaseUrl/api/sync/$($first.id)" -Method Post -TimeoutSec 5
+    $jobId = $job.jobId
+    if ([string]::IsNullOrEmpty($jobId)) { throw 'sync response has no jobId' }
+    $syncDeadline = [DateTime]::UtcNow.AddSeconds($SyncTimeout)
+    while ($job.status -in @('pending', 'running')) {
+        if ([DateTime]::UtcNow -ge $syncDeadline) { throw "sync job $jobId timed out" }
+        Start-Sleep -Seconds 1
+        $job = Invoke-RestMethod -Uri "$BaseUrl/api/sync/$jobId" -Method Get -TimeoutSec 5
+    }
+    if ($job.status -ne 'done') { throw "sync job $jobId finished with status $($job.status)" }
+    Write-Smoke "sync job $jobId OK  status=$($job.status)  itemsNew=$($job.itemsNew)"
 
     # ----- /api/items ---------------------------------------------------
     Write-Smoke "GET $ItemsUrl"
@@ -196,5 +238,11 @@ catch {
     exit 1
 }
 finally {
-    if ($started) { Stop-Sidecar }
+    try { Stop-Sidecar } catch { Write-SmokeErr $_.Exception.Message }
+    $env:PRISM_DATA_DIR = $originalDataDir
+    $env:PRISM_DAILY_SYNC_DISABLED = $originalDailySync
+    $env:PRISM_API_TOKEN = $originalApiToken
+    if ($smokeDataDir) {
+        Remove-Item -LiteralPath $smokeDataDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

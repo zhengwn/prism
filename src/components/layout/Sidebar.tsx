@@ -1,4 +1,5 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   Inbox,
   Library,
@@ -10,6 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { useLanguage } from "@/hooks/useLanguage";
+import { api } from "@/lib/api";
 
 interface NavItem {
   to: string;
@@ -19,8 +21,13 @@ interface NavItem {
 }
 
 export function Sidebar() {
-  const location = useLocation();
   const { t } = useLanguage();
+  const { data: health, isPending, isError } = useQuery({
+    queryKey: ["health"],
+    queryFn: api.health,
+    refetchInterval: 10_000,
+  });
+  const connected = health?.ok && !isError;
 
   // Defined inside the component so t() is in scope. The list is still
   // constant per render — no perf concern.
@@ -98,19 +105,11 @@ export function Sidebar() {
 
       {/* Footer / status */}
       <div className="border-t p-3 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-1.5">
-          <CircleDot className="h-3 w-3 text-success" />
-          <span>{t("sidebar.sidecarConnected")}</span>
+        <div className="flex items-center gap-1.5" role="status">
+          <CircleDot className={cn("h-3 w-3", connected && "text-success", isError && "text-destructive")} />
+          <span>{t(isPending ? "sidebar.sidecarChecking" : connected ? "sidebar.sidecarConnected" : "sidebar.sidecarDisconnected")}</span>
         </div>
-        {/* Hard-coded version string — this drifted to "v0.1.0" for a
-            long time while package.json/Cargo.toml/tauri.conf.json/
-            pyproject.toml all moved on, because nothing wires this up
-            to an actual version source. Bump it by hand alongside
-            package.json's "version" until someone plumbs
-            `import.meta.env` (or a Vite `define`) through instead. */}
-        <div className="mt-1 truncate opacity-70">
-          v0.2.0 · {location.pathname}
-        </div>
+        {connected && <div className="mt-1 truncate opacity-70">{health.version}</div>}
       </div>
     </aside>
   );

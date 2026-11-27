@@ -33,7 +33,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from prism_sidecar import _http
 from prism_sidecar.config import FETCH_LOOKBACK_DAYS, FETCH_TIMEOUT_SEC
@@ -100,7 +100,7 @@ def _upload_dt(info: dict[str, Any]) -> datetime | None:
     if ts is not None:
         try:
             return datetime.fromtimestamp(int(ts), tz=timezone.utc)
-        except (TypeError, ValueError, OSError):
+        except (TypeError, ValueError, OSError, OverflowError):
             pass
     raw = info.get("upload_date")
     if isinstance(raw, str) and len(raw) == 8 and raw.isdigit():
@@ -245,13 +245,19 @@ def _video_markdown(
     return "\n".join(parts)
 
 
-def _config_get(source: Source, *keys: str) -> str | None:
+def resolve_reference(source: Source) -> tuple[Literal["channel", "video"], str]:
     cfg = source.config_json or {}
-    for k in keys:
-        v = cfg.get(k)
-        if isinstance(v, (str, int)) and str(v).strip():
-            return str(v).strip()
-    return None
+    for mode, parse in (("channel", parse_channel_ref), ("video", parse_video_ref)):
+        value = cfg.get(mode)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        reference = parse(str(value)) if type(value) in (str, int) else None
+        if not reference:
+            raise FetchError(f"unrecognized {mode} ref: {value!r}", retryable=False)
+        return mode, reference
+    if cfg.get("playlist"):
+        raise FetchError("playlist-mode YouTube sources are not implemented yet", retryable=False)
+    raise FetchError("config_json has no channel/video/playlist", retryable=False)
 
 
 # --- the fetcher ------------------------------------------------------
@@ -305,38 +311,17 @@ class YouTubeFetcher:
         if _yt_dlp is None:
             raise FetchError("yt-dlp not installed", retryable=False)
 
-        channel = _config_get(source, "channel")
-        video = _config_get(source, "video")
-        playlist = _config_get(source, "playlist")
+        mode, reference = resolve_reference(source)
 
         lookback = lookback_days if lookback_days is not None else FETCH_LOOKBACK_DAYS
         cutoff = datetime.now(timezone.utc) - timedelta(days=lookback)
 
-        if channel:
-            listing_url = parse_channel_ref(channel)
-            if not listing_url:
-                raise FetchError(
-                    f"unrecognized channel ref: {channel!r}", retryable=False,
-                )
+        if mode == "channel":
             return await self._fetch_channel(
-                listing_url=listing_url, source=source, cutoff=cutoff,
+                listing_url=reference, source=source, cutoff=cutoff,
             )
-        if video:
-            video_id = parse_video_ref(video)
-            if not video_id:
-                raise FetchError(
-                    f"unrecognized video ref: {video!r}", retryable=False,
-                )
-            raw = await self._build_raw_for_video(video_id=video_id, source=source)
-            return [raw] if raw is not None else []
-        if playlist:
-            raise FetchError(
-                "playlist-mode YouTube sources are not implemented yet",
-                retryable=False,
-            )
-        raise FetchError(
-            "config_json has no channel/video/playlist", retryable=False,
-        )
+        raw = await self._build_raw_for_video(video_id=reference, source=source)
+        return [raw] if raw is not None else []
 
     # -- channel mode ----------------------------------------------------
 
@@ -352,8 +337,10 @@ class YouTubeFetcher:
             log.error("[youtube] listing %s failed: %s", listing_url, exc)
             raise FetchError(f"channel listing failed: {exc}") from exc
 
-        entries = page.get("entries") or []
-        if not isinstance(entries, list) or not entries:
+        entries = page.get("entries")
+        if not isinstance(entries, list):
+            raise FetchError("channel listing returned an unexpected shape")
+        if not entries:
             log.info("[youtube] channel %s has no videos", listing_url)
             return []
 
@@ -406,7 +393,11 @@ class YouTubeFetcher:
         try:
             await _retry.throttle.wait(watch_url)
             info = await asyncio.to_thread(self._extract, watch_url, flat=False)
+            if not info:
+                raise ValueError("no video metadata returned")
         except Exception as exc:  # noqa: BLE001
+            if fallback is None:
+                raise FetchError(f"video metadata fetch failed: {exc}") from exc
             log.warning(
                 "[youtube] extract_info(%s) failed: %s; falling back to list entry",
                 video_id, exc,
@@ -436,12 +427,16 @@ class YouTubeFetcher:
                 title = (fallback.get("title") or "").strip()
             if author is None:
                 author = fallback.get("uploader") or fallback.get("channel")
+            if pubdate is None:
+                pubdate = _upload_dt(fallback)
             if duration_sec is None:
                 dur = fallback.get("duration")
                 duration_sec = int(dur) if isinstance(dur, (int, float)) else None
 
         if not title:
-            title = f"(无标题) {video_id}"
+            if fallback is None:
+                raise FetchError("video metadata is missing its title")
+            return None
 
         # Subtitle: best-effort; degrade to title + description on failure.
         subtitle_md: str | None = None

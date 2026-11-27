@@ -106,6 +106,27 @@ async def test_rss_fetcher_parses_atom():
     assert first.published_at.tzinfo is not None
 
 
+async def test_rss_resolves_relative_links_against_redirected_feed_url():
+    feed = SAMPLE_ATOM.replace(b"https://example.com/post-1", b"../post-1")
+    with respx.mock() as mock:
+        mock.get("https://example.com/feed.xml").respond(
+            302, headers={"Location": "https://blog.example.org/feeds/news.xml"},
+        )
+        mock.get("https://blog.example.org/feeds/news.xml").respond(200, content=feed)
+        items = await RSSFetcher().fetch(_make_source())
+
+    assert items[0].url == "https://blog.example.org/post-1"
+
+
+async def test_rss_treats_html_response_as_source_failure():
+    with respx.mock() as mock:
+        mock.get("https://example.com/feed.xml").respond(
+            200, html="<html><head><title>Login</title></head><body>Sign in</body></html>",
+        )
+        with pytest.raises(FetchError, match="feed unparseable"):
+            await RSSFetcher().fetch(_make_source())
+
+
 @pytest.mark.asyncio
 async def test_rss_fetcher_drops_old_entries():
     fetcher = RSSFetcher(timeout=FETCH_TIMEOUT_SEC, lookback_days=7)

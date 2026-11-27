@@ -70,11 +70,17 @@ async def test_correct_token_passes(client):
 
 
 @pytest.mark.asyncio
-async def test_token_via_query_string_passes(client):
-    """The SSE endpoint can't set custom headers, so `?token=` is the
-    documented alternative."""
+async def test_token_via_query_string_is_rejected_outside_event_stream(client):
     r = await client.get(f"/api/sources?token={TOKEN}")
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_token_via_query_string_passes_for_event_stream(client, monkeypatch):
+    monkeypatch.setattr("prism_sidecar.app._SSE_HARD_TIMEOUT_SEC", 0)
+    r = await client.get("/api/distill/status/stream", params={"token": TOKEN})
     assert r.status_code == 200
+    assert r.text.startswith("data: ")
 
 
 # ----- malformed tokens must be 401, not 500 --------------------------------
@@ -134,7 +140,7 @@ async def test_non_ascii_token_header_is_401_not_500(client, raw):
 @pytest.mark.asyncio
 async def test_non_ascii_token_in_query_string_is_401_not_500(client):
     """The query-string path CAN carry non-ASCII (it's percent-encoded)."""
-    r = await client.get("/api/sources", params={"token": "ü"})
+    r = await client.get("/api/distill/status/stream", params={"token": "ü"})
     assert r.status_code == 401
 
 

@@ -19,11 +19,14 @@ import {
 import { useLanguage } from "@/hooks/useLanguage";
 import { cn } from "@/lib/utils";
 import type { LlmConfigUpdate, ProviderId, ProviderSchema } from "@/types";
+import { usePrismStore } from "@/store";
 import { RedistillBlock } from "./RedistillBlock";
 
 export function AiSection() {
   const { t } = useLanguage();
   const qc = useQueryClient();
+  const desktop = isTauri();
+  const recordManualJob = usePrismStore((s) => s.recordManualJob);
 
   const { data: llmConfig } = useQuery({
     queryKey: ["llmConfig"],
@@ -63,17 +66,24 @@ export function AiSection() {
   // carries the key — only `configured` and `keyLast4`).
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
+  const [modelEdited, setModelEdited] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
   // "Clear key" is a destructive action — track it as a flag so we only
   // emit apiKey="" on the next save, not on every render.
   const [clearKey, setClearKey] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  useEffect(() => {
+    if (feedback?.kind !== "success") return;
+    const timeout = window.setTimeout(() => setFeedback(null), 3_000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
 
   // Unmount guard for the manual-sync poll loop below: the job keeps
   // running server-side, we just stop hammering the API for a UI that
   // is no longer on screen.
   const aliveRef = useRef(true);
   useEffect(() => {
+    aliveRef.current = true;
     return () => {
       aliveRef.current = false;
     };
@@ -106,13 +116,14 @@ export function AiSection() {
     setSelectedProvider(next);
     setApiKey("");
     setClearKey(false);
+    setModelEdited(false);
     if (llmConfig && llmConfig.provider === next) {
       setModel(llmConfig.model ?? "");
       setBaseUrl(llmConfig.baseUrl ?? "");
       setApiKeyMode(llmConfig.configured ? "hidden" : "editing");
     } else {
       const schema = schemas?.find((s) => s.id === next);
-      setModel(schema?.defaultModel ?? "");
+      setModel(desktop ? "" : (schema?.defaultModel ?? ""));
       setBaseUrl("");
       setApiKeyMode("editing");
     }
@@ -132,7 +143,7 @@ export function AiSection() {
     // Was hidden or editing. Need a key on disk to reveal — if there
     // isn't one, flip into editing instead so the user can type a
     // brand-new one without confusion.
-    if (!llmConfig?.configured || !selectedProvider) {
+    if (!llmConfig?.configured || llmConfig.provider !== selectedProvider) {
       setApiKeyMode("editing");
       setApiKey("");
       return;
@@ -140,7 +151,7 @@ export function AiSection() {
     // Pure-Vite dev: no Tauri shell → no keystore to reveal from.
     // Bail into editing instead of letting `invoke` throw
     // "__TAURI_INTERNALS__ is undefined" into the console.
-    if (!isTauri()) {
+    if (!desktop) {
       setApiKeyMode("editing");
       setApiKey("");
       return;
@@ -174,6 +185,7 @@ export function AiSection() {
   const activeSchema: ProviderSchema | undefined = schemas?.find(
     (s) => s.id === activeProvider,
   );
+  const selectedConfig = llmConfig?.provider === activeProvider ? llmConfig : undefined;
   const requiresKey = activeSchema?.requiresKey ?? true;
 
   // Field visibility per provider. v0.2a+: only 2 providers, both
@@ -205,8 +217,8 @@ export function AiSection() {
   // `get_llm_config` reply and the first render).
   const HIDDEN_KEY_MASK_FALLBACK = "••••••••";
   const hiddenKeyMask =
-    typeof llmConfig?.keyLength === "number" && llmConfig.keyLength > 0
-      ? "•".repeat(llmConfig.keyLength)
+    typeof selectedConfig?.keyLength === "number" && selectedConfig.keyLength > 0
+      ? "•".repeat(selectedConfig.keyLength)
       : HIDDEN_KEY_MASK_FALLBACK;
 
   const saveMut = useMutation({
@@ -214,28 +226,40 @@ export function AiSection() {
       if (!selectedProvider) throw new Error("No provider selected");
       const update: LlmConfigUpdate = { provider: selectedProvider };
 
-      if (showApiKeyField) {
+      if (showApiKeyField && desktop) {
         if (clearKey) {
           // Explicit clear — empty string signals "wipe this slot" to
           // both the Tauri command and the HTTP endpoint.
           update.apiKey = "";
-        } else if (apiKey.trim()) {
+        } else if (apiKeyMode === "editing" && apiKey.trim()) {
           update.apiKey = apiKey.trim();
         }
       }
-      if (baseUrl.trim()) {
+      if (!desktop && baseUrl.trim()) {
         // Power-user override — the sidecar schema doesn't surface this
         // field in the UI but the active-provider marker accepts it.
         update.baseUrl = baseUrl.trim();
       }
-      if (model.trim()) {
-        update.model = model.trim();
+      const trimmedModel = model.trim();
+      // The desktop stores model overrides even while another provider is active.
+      // Send an empty string only when the user clears the field to reset the model.
+      const saveModel = desktop
+        ? modelEdited
+        : trimmedModel !== "";
+      if (saveModel) {
+        update.model = trimmedModel;
       }
       return api.setLlmConfig(update);
     },
-    onSuccess: (resp) => {
-      qc.invalidateQueries({ queryKey: ["llmConfig"] });
-      setFeedback({ kind: "success", text: t("settings.provider.saveSuccess") });
+    onSuccess: async (resp) => {
+      await qc.cancelQueries({ queryKey: ["llmConfig"] });
+      setModel(resp.model ?? "");
+      setModelEdited(false);
+      setBaseUrl(resp.baseUrl ?? "");
+      qc.setQueryData(["llmConfig"], resp);
+      qc.invalidateQueries({ queryKey: ["llmConfig"], refetchType: "none" });
+      qc.invalidateQueries({ queryKey: ["search-status"] });
+      setFeedback({ kind: "success", text: t(desktop ? "settings.provider.saveSuccess" : "settings.provider.saveSuccessBrowser") });
       setApiKey("");
       setClearKey(false);
       // After a save, drop back into "hidden" so the freshly written
@@ -243,7 +267,6 @@ export function AiSection() {
       // eye toggle. Landing in "revealed" would leave the plaintext
       // sitting in renderer state until the user does something.
       setApiKeyMode(resp.configured ? "hidden" : "editing");
-      window.setTimeout(() => setFeedback(null), 3_000);
     },
     onError: (e) => {
       console.error("[prism] setLlmConfig failed:", e);
@@ -260,18 +283,22 @@ export function AiSection() {
   const syncMut = useMutation({
     mutationFn: async () => {
       const initial = await api.syncAll();
+      recordManualJob(initial.jobId);
       const POLL_MS = 500;
-      const deadline = Date.now() + 5 * 60_000;
       let final = initial;
-      while (final.status === "running" && Date.now() < deadline && aliveRef.current) {
+      while ((final.status === "running" || final.status === "pending") && aliveRef.current) {
         await new Promise<void>((r) => window.setTimeout(r, POLL_MS));
+        if (!aliveRef.current) break;
         final = await api.getSyncStatus(initial.jobId);
       }
       return final;
     },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["items"] });
+      qc.invalidateQueries({ queryKey: ["item"] });
       qc.invalidateQueries({ queryKey: ["sources"] });
+      qc.invalidateQueries({ queryKey: ["search-status"] });
+      if (!aliveRef.current) return;
       if (r.status === "error") {
         setFeedback({ kind: "error", text: t("inbox.syncError") });
         return;
@@ -279,13 +306,10 @@ export function AiSection() {
       setFeedback({
         kind: "success",
         text:
-          r.status === "running"
-            ? // Poll deadline hit — the job is still grinding in the
-              // background; don't fake a completed result.
-              t("inbox.syncStillRunning")
+          r.status === "cancelled"
+            ? t("inbox.syncResultCancelled", { done: r.sourcesDone, total: r.sourcesTotal })
             : t("inbox.syncResult", { new: r.itemsNew, distilled: r.itemsDistilled }),
       });
-      window.setTimeout(() => setFeedback(null), 3_000);
     },
     onError: (e) => {
       console.error("[prism] syncAll failed:", e);
@@ -294,7 +318,9 @@ export function AiSection() {
   });
 
   const configured = llmConfig?.configured ?? false;
-  const currentLabel = activeSchema?.label ?? activeProvider;
+  const currentProvider = llmConfig?.provider ?? "deepseek";
+  const currentLabel = schemas?.find((schema) => schema.id === currentProvider)?.label ?? currentProvider;
+  const fieldsDisabled = saveMut.isPending || revealPending || selectedProvider === null;
 
   return (
     <Card>
@@ -332,7 +358,7 @@ export function AiSection() {
             data-testid="provider-select"
             value={activeProvider}
             onChange={(e) => onProviderChange(e.target.value as ProviderId)}
-            disabled={saveMut.isPending}
+            disabled={fieldsDisabled || !schemas}
             className={cn(
               "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -397,10 +423,10 @@ export function AiSection() {
                 }}
                 placeholder={
                   apiKeyMode === "editing"
-                    ? apiKeyPlaceholder(llmConfig?.configured ?? false)
+                    ? apiKeyPlaceholder(selectedConfig?.configured ?? false)
                     : ""
                 }
-                disabled={saveMut.isPending}
+                disabled={fieldsDisabled || !desktop}
                 autoComplete="off"
                 spellCheck={false}
                 className={cn(
@@ -414,7 +440,7 @@ export function AiSection() {
                 size="icon"
                 variant="ghost"
                 onClick={onToggleReveal}
-                disabled={saveMut.isPending || revealPending}
+                disabled={fieldsDisabled || !selectedConfig?.configured || !desktop}
                 aria-label={t(apiKeyMode === "revealed" ? "settings.provider.hideApiKey" : "settings.provider.showApiKey")}
                 title={t(apiKeyMode === "revealed" ? "settings.provider.hideApiKey" : "settings.provider.showApiKey")}
                 data-testid="provider-toggle-key"
@@ -440,16 +466,16 @@ export function AiSection() {
                   // exposed plaintext.
                   setApiKeyMode("editing");
                 }}
-                disabled={saveMut.isPending}
+                disabled={fieldsDisabled || !desktop}
                 data-testid="provider-clear-key"
               >
                 {t("settings.provider.clearKey")}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              {(llmConfig?.configured ?? false)
-                ? t("settings.apiKeyDescriptionConfigured")
-                : t("settings.apiKeyDescription")}
+              {t(!desktop
+                ? "settings.apiKeyDescriptionBrowser"
+                : selectedConfig?.configured ? "settings.apiKeyDescriptionConfigured" : "settings.apiKeyDescription")}
             </p>
           </div>
         )}
@@ -468,9 +494,12 @@ export function AiSection() {
             data-testid="provider-model"
             type="text"
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={(e) => {
+              setModel(e.target.value);
+              setModelEdited(true);
+            }}
             placeholder={activeSchema?.defaultModel ?? ""}
-            disabled={saveMut.isPending}
+            disabled={fieldsDisabled}
             autoComplete="off"
             spellCheck={false}
           />
@@ -481,7 +510,7 @@ export function AiSection() {
           <Button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={saveMut.isPending}
+            disabled={fieldsDisabled}
             data-testid="provider-save"
           >
             {saveMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

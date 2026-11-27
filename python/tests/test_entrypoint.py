@@ -51,3 +51,11 @@ def test_default_bind_matches_cli_defaults(monkeypatch: pytest.MonkeyPatch, uvic
     assert uvicorn_call["env_port"] == "8765"
     assert uvicorn_call["host"] == "127.0.0.1"
     assert uvicorn_call["port"] == 8765
+    assert uvicorn_call["access_log"] is True
+
+
+def test_authenticated_launch_omits_access_logs(monkeypatch, uvicorn_call):
+    monkeypatch.setattr("sys.argv", ["prism-sidecar"])
+    monkeypatch.setenv("PRISM_API_TOKEN", "test-token")
+    main()
+    assert uvicorn_call["access_log"] is False

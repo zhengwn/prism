@@ -8,7 +8,9 @@ No network / MiniMax key involved.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
+import aiosqlite
 import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
@@ -16,10 +18,10 @@ from httpx import ASGITransport, AsyncClient
 from prism_sidecar import embeddings as emb
 from prism_sidecar import search, store
 from prism_sidecar.app import app
-from prism_sidecar.db import init_db, vec_available
+from prism_sidecar.db import close_db, init_db, vec_available
 from prism_sidecar.distillers.base import DistilledItem
 from prism_sidecar.fetchers.base import RawItem
-from prism_sidecar.models import ContentType
+from prism_sidecar.models import ContentType, ItemStatus, Source
 
 MARKERS = ["alpha", "beta", "gamma"]
 
@@ -156,6 +158,34 @@ async def test_semantic_search_tag_filter_combines_with_source_and_status(indexe
 
 
 @pytest.mark.asyncio
+async def test_semantic_search_filters_before_ranking_and_pages_distance_ties(
+    indexed: tuple[Source, dict[str, str]],
+) -> None:
+    src, ids = indexed
+    await search.reindex_missing()
+    for marker in ("beta", "gamma"):
+        await store.add_item_tag(ids[marker], "keepme")
+        await store.update_item_status(ids[marker], ItemStatus.starred)
+
+    # More unfiltered near neighbors than the old first-page window of 200.
+    other = await store.create_source("Other", "rss", "https://other.example")
+    nearest_vector = _marker_vec("alpha")
+    for i in range(201):
+        item_id = await store.insert_item_from_raw(other, _raw(f"https://other.example/{i}", "nearby"))
+        assert await store.upsert_item_vector(item_id, nearest_vector)
+
+    filters = {"source_id": src.id, "status": "starred", "tag": "keepme"}
+    expected = sorted((ids["beta"], ids["gamma"]))
+    hits = await search.semantic_search("alpha", limit=50, **filters)
+    assert [item.id for item in hits] == expected
+
+    first = await search.semantic_search("alpha", limit=1, **filters)
+    second = await search.semantic_search("alpha", limit=1, offset=1, **filters)
+    assert [item.id for item in first + second] == expected
+    assert await search.semantic_search("alpha", limit=1, offset=2, **filters) == []
+
+
+@pytest.mark.asyncio
 async def test_embed_item_keeps_index_fresh(indexed):
     src, _ = indexed
     assert await store.count_vectors() == 0  # nothing indexed yet
@@ -164,6 +194,48 @@ async def test_embed_item_keeps_index_fresh(indexed):
     ok = await search.embed_item(new_id)
     assert ok is True
     assert await store.count_vectors() == 1
+
+
+@pytest.mark.asyncio
+async def test_source_delete_cleans_vectors_even_if_an_embedding_is_in_flight(
+    indexed: tuple[Source, dict[str, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, ids = indexed
+    await search.reindex_missing()
+
+    async def embed_while_source_is_deleted(texts: list[str], *, kind: emb.EmbedKind) -> list[list[float]]:
+        assert await store.delete_source(src.id)
+        return await _fake_embed(texts, kind=kind)
+
+    monkeypatch.setattr(emb, "embed_texts", embed_while_source_is_deleted)
+
+    assert not await search.embed_item(ids["alpha"])
+    assert await store.count_vectors() == 0
+
+
+@pytest.mark.asyncio
+async def test_startup_removes_orphan_vectors_and_preserves_existing_items(
+    indexed: tuple[Source, dict[str, str]], isolated_data_dir: Path,
+) -> None:
+    src, _ = indexed
+    await search.reindex_missing()
+    other = await store.create_source("Other", "rss", "https://other.example")
+    surviving_id = await store.insert_item_from_raw(other, _raw("https://other.example/a", "alpha title"))
+    await store.upsert_item_vector(surviving_id, _marker_vec("alpha"))
+    assert await store.count_vectors() == 4
+
+    # Simulate a connection that predates the vector cleanup trigger.
+    # It can delete data without loading the optional extension.
+    await close_db()
+    async with aiosqlite.connect(isolated_data_dir / "data.db") as previous_db:
+        await previous_db.execute("PRAGMA foreign_keys = ON")
+        await previous_db.execute("DELETE FROM sources WHERE id = ?", (src.id,))
+        await previous_db.commit()
+
+    await init_db()
+    assert await store.count_vectors() == 1
+    hits = await search.semantic_search("alpha")
+    assert [item.id for item in hits] == [surviving_id]
 
 
 # ----- unavailable path ----------------------------------------------------
@@ -231,6 +303,16 @@ async def test_api_semantic_empty_when_unavailable(client, monkeypatch):
     r = await client.get("/api/search/semantic", params={"q": "alpha"})
     assert r.status_code == 200
     assert r.json() == []
+
+
+@pytest.mark.asyncio
+async def test_api_semantic_returns_recoverable_status_on_embedding_error(client, monkeypatch):
+    async def unavailable(text: str) -> list[float]:
+        raise emb.EmbeddingError("provider unavailable")
+
+    monkeypatch.setattr(emb, "embed_query", unavailable)
+    response = await client.get("/api/search/semantic", params={"q": "alpha"})
+    assert response.status_code == 503
 
 
 @pytest.mark.asyncio

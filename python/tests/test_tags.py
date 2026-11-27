@@ -174,6 +174,18 @@ async def test_api_add_and_remove_tag(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tag", ["AI/ML", ".", ".."])
+async def test_api_remove_tag_with_path_characters(client, tag):
+    item_id = await _make_item(client)
+    route = f"/api/items/{item_id}/tags"
+    added = await client.post(route, json={"tag": tag})
+    assert added.json()["userTags"] == [tag]
+    removed = await client.delete(route, params={"tag": tag})
+    assert removed.status_code == 200
+    assert removed.json()["userTags"] == []
+
+
+@pytest.mark.asyncio
 async def test_api_add_tag_invalid_is_400(client):
     item_id = await _make_item(client)
     r = await client.post(f"/api/items/{item_id}/tags", json={"tag": "   "})

@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.distillers.base import DistilledItem
 from prism_sidecar.fetchers.base import RawItem
 from prism_sidecar.models import ItemStatus, KnowledgeItem, Source
@@ -50,7 +50,7 @@ async def list_items(
     limit: int = 50,
     offset: int = 0,
 ) -> list[KnowledgeItem]:
-    db = get_db()
+    db = get_read_db()
     where: list[str] = []
     args: list[Any] = []
 
@@ -103,7 +103,7 @@ async def list_items(
             JOIN items i ON i.rowid = items_fts.rowid
             JOIN sources s ON s.id = i.source_id
             WHERE {' AND '.join(where)}
-            ORDER BY items_fts.rank
+            ORDER BY items_fts.rank, i.id
             LIMIT ? OFFSET ?
         """
         args.extend([int(limit), int(offset)])
@@ -117,9 +117,8 @@ async def list_items(
             items.append(_row_to_item(item_row, source_name=source_name, user_tags=user_tags))
         return items
 
-    # Non-FTS path: existing source / status filters, no full-text
-    # search. Kept identical to v0.2a so the inbox's default render
-    # (no `?q=`) doesn't pay the FTS query-plan cost.
+    # The default listing skips FTS. Use the item ID to break ties in both
+    # modes so equal ranks or publication dates stay in the same order across pages.
     if source_id:
         where.append("i.source_id = ?")
         args.append(source_id)
@@ -141,7 +140,7 @@ async def list_items(
         FROM items i
         JOIN sources s ON s.id = i.source_id
         {where_sql}
-        ORDER BY i.published_at DESC
+        ORDER BY i.published_at DESC, i.id
         LIMIT ? OFFSET ?
     """
     # bind limit/offset at the end
@@ -160,7 +159,7 @@ async def list_items(
 
 
 async def get_item(item_id: str) -> Optional[KnowledgeItem]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         f"""
         SELECT i.id, i.source_id, i.url, i.title_en, i.title_zh, i.summary_en,
@@ -184,7 +183,7 @@ async def get_item(item_id: str) -> Optional[KnowledgeItem]:
 
 
 async def item_exists_by_url(url: str) -> bool:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute("SELECT 1 FROM items WHERE url = ? LIMIT 1", (url,))
     return (await cur.fetchone()) is not None
 
@@ -260,20 +259,21 @@ async def get_item_content(item_id: str) -> Optional[str]:
     the column can be 100k+ chars per row and the only consumer is the
     redistill pipeline, which fetches it per item on demand.
     """
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute("SELECT content FROM items WHERE id = ?", (item_id,))
     row = await cur.fetchone()
     return row[0] if row and row[0] else None
 
 
-async def update_item_distilled(item_id: str, distilled: DistilledItem) -> None:
+async def update_item_distilled(item_id: str, distilled: DistilledItem) -> bool:
+    """Persist a distillation if its item still exists."""
     now = datetime.now(timezone.utc).isoformat()
     # The row update and the FTS index refresh are one transaction — a
     # failure in the middle used to leave the item's zh fields updated
     # but its FTS row stale (or vice versa), so search results and the
     # detail panel disagreed.
     async with write_transaction() as tx:
-        await tx.execute(
+        cur = await tx.execute(
             """
             UPDATE items
             SET title_zh = ?, summary_zh = ?, key_points_zh = ?, tags_zh = ?,
@@ -290,7 +290,10 @@ async def update_item_distilled(item_id: str, distilled: DistilledItem) -> None:
             ),
         )
         # Schema v3: refresh the FTS index row with the new zh fields.
+        if cur.rowcount == 0:
+            return False
         await _fts_upsert(tx, item_id)
+        return True
 
 
 async def update_item_status(item_id: str, status: ItemStatus) -> Optional[KnowledgeItem]:

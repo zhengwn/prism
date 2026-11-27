@@ -51,14 +51,20 @@ def subtitle_body_to_markdown(
     for cue in body:
         if not isinstance(cue, dict):
             continue
-        text = (cue.get("content") or "").strip()
+        content = cue.get("content")
+        if not isinstance(content, str):
+            continue
+        text = " ".join(content.split())
         if not text:
             continue
         if text == last_text:
             # Skip the auto-subtitle's notorious "ghost repeat" line.
             continue
+        try:
+            ts = format_timestamp(cue.get("from", 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
         last_text = text
-        ts = format_timestamp(cue.get("from", 0))
         lines.append(f"- [{ts}] {tag}{text}")
     return "\n".join(lines)
 

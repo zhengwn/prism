@@ -34,6 +34,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Literal, Optional
 
+import anyio
+import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -68,7 +70,8 @@ async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
     process is the first thing to ever touch the DB on this machine.
     """
     fresh = not config.PRISM_DB_PATH.exists()
-    await init_db()
+    with anyio.CancelScope(shield=True):
+        await init_db()
     if fresh:
         log.warning(
             "Prism DB did not exist at %s — created an empty one. "
@@ -78,7 +81,10 @@ async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
     try:
         yield None
     finally:
-        await close_db()
+        # FastMCP cancels its task group when the stdio client disconnects.
+        # Let the SQLite worker finish before the event loop is torn down.
+        with anyio.CancelScope(shield=True):
+            await close_db()
 
 
 mcp = FastMCP(
@@ -248,6 +254,7 @@ async def prism_list_sources() -> dict[str, Any]:
 # becoming a source that fails at the next sync. `POST /api/sources` does
 # NOT do this — it's a value-add of the tool.
 _SUBSCRIBE_KINDS = "rss / blog / podcast / arxiv / x / youtube / bilibili"
+_UNSUPPORTED_KINDS = {SourceKind.pdf, SourceKind.file}
 
 
 def _validate_source_config(kind: SourceKind, url: str, config: dict[str, Any]) -> None:
@@ -267,33 +274,21 @@ def _validate_source_config(kind: SourceKind, url: str, config: dict[str, Any]) 
 
             resolve_feed_url(probe)
         elif kind == SourceKind.youtube:
-            from prism_sidecar.fetchers.youtube import parse_channel_ref, parse_video_ref
+            from prism_sidecar.fetchers.youtube import resolve_reference as resolve_youtube
 
-            channel = config.get("channel")
-            video = config.get("video")
-            if config.get("playlist"):
-                raise FetchError("playlist-mode YouTube sources are not implemented yet", retryable=False)
-            if channel:
-                if not parse_channel_ref(str(channel)):
-                    raise FetchError(f"unrecognized channel ref: {channel!r}", retryable=False)
-            elif video:
-                if not parse_video_ref(str(video)):
-                    raise FetchError(f"unrecognized video ref: {video!r}", retryable=False)
-            else:
-                raise FetchError(
-                    "youtube needs config {\"channel\": ...} or {\"video\": ...}",
-                    retryable=False,
-                )
+            resolve_youtube(probe)
         elif kind == SourceKind.bilibili:
-            if not (config.get("mid") or config.get("bvid")):
-                raise FetchError(
-                    "bilibili needs config {\"mid\": ...} (UP 主) or {\"bvid\": ...} (单视频)",
-                    retryable=False,
-                )
+            from prism_sidecar.fetchers.bilibili import resolve_reference as resolve_bilibili
+
+            resolve_bilibili(probe)
         else:
-            # rss / blog / podcast: an RSS-family feed just needs a URL.
-            if not (url or "").strip():
-                raise FetchError(f"{kind.value} source needs a feed url", retryable=False)
+            try:
+                feed_url = httpx.URL(url)
+                if feed_url.scheme in ("http", "https") and feed_url.host:
+                    return
+            except httpx.InvalidURL:
+                pass
+            raise FetchError(f"{kind.value} source needs an HTTP(S) feed URL", retryable=False)
     except FetchError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -341,6 +336,8 @@ async def prism_subscribe(
         raise ToolError(
             f"Unknown kind {kind!r}. Must be one of: {_SUBSCRIBE_KINDS}."
         ) from None
+    if source_kind in _UNSUPPORTED_KINDS:
+        raise ToolError(f"Unsupported kind {kind!r}. Must be one of: {_SUBSCRIBE_KINDS}.")
     cfg = config or {}
     _validate_source_config(source_kind, url, cfg)
     source = await store.create_source(

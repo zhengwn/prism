@@ -33,11 +33,10 @@ interface PrismState {
   commandPaletteOpen: boolean;
 
   // v0.5 notifications. `notificationsEnabled` is the persisted opt-in.
-  // `lastManualJobId` is the job the user kicked off via "Sync now"; the
-  // notification hook skips it so a manual sync (already toasted in-app)
-  // doesn't also fire an OS notification.
+  // Keep recent manual job ids so the notification poll skips jobs that
+  // already have in-app feedback, even if several finish between polls.
   notificationsEnabled: boolean;
-  lastManualJobId: string | null;
+  manualJobIds: string[];
 
   // Actions
   setSelectedSource: (id: string | null) => void;
@@ -48,7 +47,7 @@ interface PrismState {
   setSearchMode: (m: PrismState["searchMode"]) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setNotificationsEnabled: (on: boolean) => void;
-  setLastManualJobId: (id: string | null) => void;
+  recordManualJob: (id: string) => void;
 }
 
 export const usePrismStore = create<PrismState>((set) => ({
@@ -60,7 +59,7 @@ export const usePrismStore = create<PrismState>((set) => ({
   searchMode: "keyword",
   commandPaletteOpen: false,
   notificationsEnabled: getStoredNotificationsEnabled(),
-  lastManualJobId: null,
+  manualJobIds: [],
 
   setSelectedSource: (id) => set({ selectedSourceId: id, selectedItemId: null }),
   setSelectedItem: (id) => set({ selectedItemId: id }),
@@ -73,5 +72,7 @@ export const usePrismStore = create<PrismState>((set) => ({
     setStoredNotificationsEnabled(on);
     set({ notificationsEnabled: on });
   },
-  setLastManualJobId: (id) => set({ lastManualJobId: id }),
+  recordManualJob: (id) => set((state) => ({
+    manualJobIds: [id, ...state.manualJobIds.filter((jobId) => jobId !== id)].slice(0, 20),
+  })),
 }));

@@ -262,6 +262,8 @@ def _parse_response(raw_json: str) -> DistilledItem:
        (the model's "I'll just use smart quotes" habit).
     5. Raise with a sample of the response so the retry log is useful.
     """
+    if not isinstance(raw_json, str):
+        raise ValueError("distiller returned a non-text response")
     text = raw_json.strip()
     if not text:
         raise ValueError("distiller returned empty response")
@@ -304,11 +306,11 @@ def _parse_response(raw_json: str) -> DistilledItem:
 def _to_distilled(data: Any) -> DistilledItem:
     if not isinstance(data, dict):
         raise ValueError(f"expected dict, got {type(data).__name__}")
-    title_zh = (data.get("title_zh") or "").strip()
-    summary_zh = (data.get("summary_zh") or "").strip()
-    if not title_zh:
+    title_zh = data.get("title_zh")
+    summary_zh = data.get("summary_zh")
+    if not isinstance(title_zh, str) or not title_zh.strip():
         raise ValueError("missing title_zh")
-    if not summary_zh:
+    if not isinstance(summary_zh, str) or not summary_zh.strip():
         raise ValueError("missing summary_zh")
     key_points = data.get("key_points_zh") or []
     if not isinstance(key_points, list):
@@ -317,8 +319,8 @@ def _to_distilled(data: Any) -> DistilledItem:
     if not isinstance(tags, list):
         tags = [str(tags)]
     return DistilledItem(
-        title_zh=str(title_zh),
-        summary_zh=str(summary_zh),
+        title_zh=title_zh.strip(),
+        summary_zh=summary_zh.strip(),
         key_points_zh=[str(x) for x in key_points if str(x).strip()],
         tags_zh=[str(x) for x in tags if str(x).strip()],
     )
@@ -478,20 +480,31 @@ class LitellmDistiller:
                 # No retry — a key that worked once won't suddenly start working.
                 raise
             except Exception as exc:  # noqa: BLE001
+                original_detail = str(exc)
+                detail = original_detail
+                if self._api_key:
+                    detail = detail.replace(self._api_key, "[redacted]")
                 if looks_like_key_invalid(exc):
                     raise DistillerKeyInvalid(
                         f"API key rejected by {self.provider_name} "
-                        f"({type(exc).__name__}: {exc}). "
+                        f"({type(exc).__name__}: {detail}). "
                         "Check the key in Settings (it may be expired, "
                         "exhausted, or revoked)."
-                    ) from exc
-                last_exc = exc
+                    ) from None
+                # Provider errors can echo credentials. A sanitized exception
+                # is also needed by callers that store error details via repr().
+                if self._api_key and (
+                    detail != original_detail or self._api_key in repr(exc)
+                ):
+                    last_exc = RuntimeError(f"{type(exc).__name__}: {detail}")
+                else:
+                    last_exc = exc
                 if attempt > self._max_retries:
                     break
                 backoff = self._retry_backoff * (2 ** (attempt - 1))
                 log.warning(
                     "[%s] attempt %d/%d failed: %s — retry in %.1fs",
-                    self.provider_name, attempt, self._max_retries + 1, exc, backoff,
+                    self.provider_name, attempt, self._max_retries + 1, detail, backoff,
                 )
                 await asyncio.sleep(backoff)
         assert last_exc is not None

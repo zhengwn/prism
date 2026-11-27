@@ -23,41 +23,30 @@ SOURCES_URL="${BASE_URL}/api/sources"
 ITEMS_URL="${BASE_URL}/api/items"
 
 HEALTH_TIMEOUT_SEC="${HEALTH_TIMEOUT_SEC:-15}"
+SYNC_TIMEOUT_SEC="${SYNC_TIMEOUT_SEC:-60}"
 
 SIDECAR_PID=""
 SIDECAR_LOG=""
+SMOKE_DATA_DIR=""
 
 # ----- Cleanup trap ------------------------------------------------------
 
 cleanup() {
   local exit_code=$?
-  # Kill the original launcher pid (uv wrapper / shell).
-  if [[ -n "${SIDECAR_PID:-}" ]] && kill -0 "$SIDECAR_PID" 2>/dev/null; then
+  if [[ -n "$SIDECAR_PID" ]]; then
+    # The launcher owns its process group (see "Start the sidecar" below).
+    # Stop that group without touching other listeners on the selected port.
     log "stopping sidecar (pid=$SIDECAR_PID)"
-    kill -TERM "$SIDECAR_PID" 2>/dev/null || true
-  fi
-  # Belt-and-suspenders: even if SIGTERM on the wrapper doesn't propagate
-  # to the actual uvicorn worker (some launchers fork a grandchild that
-  # doesn't share the same process group), hunt down anything still
-  # listening on our port and kill it too.
-  if command -v lsof >/dev/null 2>&1; then
+    kill -TERM -- "-$SIDECAR_PID" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-      listeners=$(lsof -nP -iTCP:"$SIDECAR_PORT" -sTCP:LISTEN -t 2>/dev/null || true)
-      [[ -z "$listeners" ]] && break
-      # shellcheck disable=SC2086
-      kill -TERM $listeners 2>/dev/null || true
+      kill -0 -- "-$SIDECAR_PID" 2>/dev/null || break
       sleep 0.3
     done
-    listeners=$(lsof -nP -iTCP:"$SIDECAR_PORT" -sTCP:LISTEN -t 2>/dev/null || true)
-    if [[ -n "$listeners" ]]; then
-      log "force-killing stubborn port listeners: $listeners"
-      # shellcheck disable=SC2086
-      kill -9 $listeners 2>/dev/null || true
-    fi
+    kill -KILL -- "-$SIDECAR_PID" 2>/dev/null || true
+    wait "$SIDECAR_PID" 2>/dev/null || true
   fi
-  # Final check on the original pid.
-  if [[ -n "${SIDECAR_PID:-}" ]] && kill -0 "$SIDECAR_PID" 2>/dev/null; then
-    kill -9 "$SIDECAR_PID" 2>/dev/null || true
+  if [[ -n "$SMOKE_DATA_DIR" ]]; then
+    rm -rf -- "$SMOKE_DATA_DIR"
   fi
   exit "$exit_code"
 }
@@ -133,13 +122,22 @@ fi
 
 # ----- Start the sidecar -------------------------------------------------
 
+if [[ -z "${PRISM_DATA_DIR:-}" ]]; then
+  SMOKE_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/prism-smoke-data.XXXXXX")"
+  export PRISM_DATA_DIR="$SMOKE_DATA_DIR"
+fi
+export PRISM_DAILY_SYNC_DISABLED=1
+unset PRISM_API_TOKEN
+
 log "starting sidecar via $RUNNER_LABEL on $BASE_URL"
-SIDECAR_LOG="$(mktemp -t prism-smoke.XXXXXX.log)"
+SIDECAR_LOG="$(mktemp "${TMPDIR:-/tmp}/prism-smoke-log.XXXXXX")"
+set -m
 (
   cd "$RUNNER_CWD"
-  "${RUNNER[@]}"
+  exec "${RUNNER[@]}"
 ) >"$SIDECAR_LOG" 2>&1 &
 SIDECAR_PID=$!
+set +m
 log "sidecar pid=$SIDECAR_PID, log=$SIDECAR_LOG"
 
 # ----- Wait for /health --------------------------------------------------
@@ -150,7 +148,6 @@ while (( elapsed < HEALTH_TIMEOUT_SEC )); do
   if ! kill -0 "$SIDECAR_PID" 2>/dev/null; then
     log "sidecar exited prematurely. Log tail:"
     tail -n 40 "$SIDECAR_LOG" >&2 || true
-    SIDECAR_PID=""   # trap will see no live pid
     fail "sidecar process died before becoming healthy (try: cd $PY_DIR && uv sync)"
   fi
   if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
@@ -197,19 +194,22 @@ first_kind=$(jget "$sources_body" "data[0]['kind']")
 [[ -n "$first_kind" && "$first_kind" != "null" ]] || fail "/api/sources[0].kind missing"
 log "/api/sources OK  count=$sources_len  first=$first_id ($first_name, $first_kind)"
 
-# v0.2a: items now come from real fetches. Trigger a sync and verify items
-# get persisted. We do this for a SINGLE source (first_id) to keep the
-# smoke fast — /api/sync without args would fetch all sources and could
-# take >30s. Verifier will exercise the full-pipeline path separately.
-log "POST ${BASE_URL}/api/sync/$first_id (single-source sync, fast)"
-sync_body=$(curl -fsS --max-time 60 -X POST "${BASE_URL}/api/sync/$first_id" || true)
-if [[ -z "$sync_body" ]]; then
-  log "WARN: single-source sync returned no body; falling back to /api/items assertion without sync"
-else
+# POST starts a background job. Wait for it before asserting on the inbox.
+log "POST ${BASE_URL}/api/sync/$first_id (single-source sync)"
+sync_body=$(curl -fsS --max-time 5 -X POST "${BASE_URL}/api/sync/$first_id")
+job_id=$(jget "$sync_body" "data['jobId']")
+[[ -n "$job_id" && "$job_id" != "null" ]] || fail "sync response has no jobId"
+sync_status=$(jget "$sync_body" "data['status']")
+sync_deadline=$((SECONDS + SYNC_TIMEOUT_SEC))
+while [[ "$sync_status" == pending || "$sync_status" == running ]]; do
+  (( SECONDS < sync_deadline )) || fail "sync job $job_id timed out"
+  sleep 1
+  sync_body=$(curl -fsS --max-time 5 "${BASE_URL}/api/sync/$job_id")
   sync_status=$(jget "$sync_body" "data['status']")
-  sync_items_new=$(jget "$sync_body" "data['itemsNew']")
-  log "/api/sync/$first_id OK  status=$sync_status  itemsNew=$sync_items_new"
-fi
+done
+[[ "$sync_status" == done ]] || fail "sync job $job_id finished with status $sync_status"
+sync_items_new=$(jget "$sync_body" "data['itemsNew']")
+log "sync job $job_id OK  status=$sync_status  itemsNew=$sync_items_new"
 
 log "GET $ITEMS_URL"
 items_body=$(curl -fsS --max-time 5 "$ITEMS_URL")

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,8 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Rss, Plus, Trash2, ExternalLink, Power, X, Loader2 } from "lucide-react";
 import type { Source, SourceKind } from "@/types";
-import { formatRelativeTime, cn } from "@/lib/utils";
+import { formatRelativeTime, cn, parseHttpUrl } from "@/lib/utils";
 import { useLanguage } from "@/hooks/useLanguage";
+import { usePrismStore } from "@/store";
 
 const kindIcon: Record<SourceKind, string> = {
   rss: "📡",
@@ -23,15 +24,13 @@ const kindIcon: Record<SourceKind, string> = {
   arxiv: "📜",
 };
 
-const KIND_OPTIONS: SourceKind[] = [
+const CREATE_SOURCE_KINDS: SourceKind[] = [
   "rss",
   "blog",
   "youtube",
   "podcast",
   "arxiv",
   "x",
-  "pdf",
-  "file",
   "bilibili",
 ];
 
@@ -58,11 +57,12 @@ function bilibiliHint(url: string): string | null {
  * source with an empty bag syncs nothing, so this is the load-bearing
  * part of the create call.
  */
-function bilibiliConfigFromUrl(url: string): Record<string, unknown> | undefined {
+function bilibiliConfigFromUrl(url: string): { bvid: string } | { mid: string } | undefined {
   const bv = url.match(/BV[0-9A-Za-z]{8,}/i);
   if (bv) return { bvid: bv[0] };
   const mid = url.match(/space\.bilibili\.com\/(\d+)/i);
   if (mid) return { mid: mid[1] };
+  if (/^\d+$/.test(url)) return { mid: url };
   return undefined;
 }
 
@@ -85,7 +85,7 @@ function bilibiliSourceHint(source: Source): string | null {
  * Accepted forms: @handle, channel URL (youtube.com/@handle,
  * /channel/UC…), watch URL, youtu.be short URL, bare 11-char video id.
  */
-function youtubeConfigFromUrl(url: string): Record<string, unknown> | undefined {
+function youtubeConfigFromUrl(url: string): { video?: string; channel?: string } | undefined {
   const v = url.trim();
   if (!v) return undefined;
   const watch = v.match(/(?:[?&]v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
@@ -108,12 +108,13 @@ function youtubeConfigFromUrl(url: string): Record<string, unknown> | undefined 
  */
 function arxivConfigFromInput(input: string): Record<string, unknown> | undefined {
   const v = input.trim();
-  if (!v || /arxiv\.org/i.test(v)) return undefined; // fetcher defaults
+  if (!v) return undefined;
   const cats = v
     .split(",")
-    .map((c) => c.trim())
-    .filter((c) => /^[a-z-]+(\.[A-Za-z-]+)?$/.test(c));
-  return cats.length ? { categories: cats } : undefined;
+    .map((c) => c.trim());
+  return cats.every((category) => /^[a-z-]+(\.[A-Za-z-]+)?$/.test(category))
+    ? { categories: cats }
+    : undefined;
 }
 
 /** Display hint for a YouTube source card (channel handle / video id). */
@@ -139,12 +140,11 @@ function youtubeSourceHint(source: Source): string | null {
  * let the sidecar surface a `retryable=False` "needs config_json.bridge"
  * error in `sources.last_error`.
  */
-function xConfigFromUrl(url: string): Record<string, unknown> | undefined {
-  const v = url.trim();
-  if (!v) return undefined;
-  const isDirectFeed =
-    /^https?:\/\//i.test(v) && !/(^|\/\/|\.)((x)|(twitter))\.com(\/|$)/i.test(v);
-  return isDirectFeed ? { feed_url: v } : undefined;
+function xConfigFromUrl(url: string): { feed_url: string } | undefined {
+  const parsed = parseHttpUrl(url);
+  return parsed && !/(^|\.)(x|twitter)\.com$/i.test(parsed.hostname)
+    ? { feed_url: url }
+    : undefined;
 }
 
 /** Extract a display handle for an X source card, if one is discoverable
@@ -163,7 +163,7 @@ function xSourceHint(source: Source): string | null {
 }
 
 export function SourcesPage() {
-  const { data: sources, isLoading } = useQuery({
+  const { data: sources, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ["sources"],
     queryFn: () => api.listSources(),
   });
@@ -171,14 +171,20 @@ export function SourcesPage() {
   const qc = useQueryClient();
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteSource(id),
-    onSuccess: () => {
+    onSuccess: (_result, id) => {
+      const state = usePrismStore.getState();
+      if (state.selectedSourceId === id) state.setSelectedSource(null);
       qc.invalidateQueries({ queryKey: ["sources"] });
       qc.invalidateQueries({ queryKey: ["items"] });
+      qc.invalidateQueries({ queryKey: ["item"] });
+      qc.invalidateQueries({ queryKey: ["tags"] });
+      qc.invalidateQueries({ queryKey: ["search-status"] });
     },
   });
   const { t } = useLanguage();
 
   const [addOpen, setAddOpen] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
 
   return (
     <div className="h-full overflow-y-auto p-6">
@@ -187,17 +193,24 @@ export function SourcesPage() {
           <h2 className="text-lg font-semibold">{t("sources.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("sources.description")}</p>
         </div>
-        <Button className="gap-1.5" onClick={() => setAddOpen(true)} data-testid="add-source-button">
+        <Button ref={addButton} className="gap-1.5" onClick={() => setAddOpen(true)} data-testid="add-source-button">
           <Plus className="h-4 w-4" />
           {t("sources.addSource")}
         </Button>
       </div>
+
+      {deleteMut.isError && <p role="alert" className="mb-3 text-sm text-destructive">{t("sources.deleteError")}</p>}
 
       {isLoading ? (
         <div className="grid gap-3 sm:grid-cols-2">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-28 w-full" />
           ))}
+        </div>
+      ) : isLoadingError ? (
+        <div className="space-y-2" role="alert">
+          <p className="text-sm text-destructive">{t("sources.loadError")}</p>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>{t("common.retry")}</Button>
         </div>
       ) : sources?.length === 0 ? (
         <EmptySourcesState />
@@ -216,7 +229,10 @@ export function SourcesPage() {
 
       <AddSourceDialog
         open={addOpen}
-        onOpenChange={setAddOpen}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (!open) addButton.current?.focus();
+        }}
         onCreated={() => {
           qc.invalidateQueries({ queryKey: ["sources"] });
           qc.invalidateQueries({ queryKey: ["items"] });
@@ -237,11 +253,11 @@ function SourceCard({
 }) {
   const qc = useQueryClient();
   const { t } = useLanguage();
+  const sourceUrl = parseHttpUrl(source.url);
+  const toggleLabel = t(source.enabled ? "sources.pause" : "sources.resume");
   const toggleMut = useMutation({
     mutationFn: (next: boolean) => api.patchSource(source.id, { enabled: next }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["sources"] });
-    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["sources"] }),
   });
 
   return (
@@ -253,15 +269,17 @@ function SourceCard({
             <div>
               <CardTitle className="text-sm">{source.name}</CardTitle>
               <CardDescription className="text-xs">
-                <a
-                  href={source.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 hover:underline"
-                >
-                  {safeHostname(source.url)}
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
+                {sourceUrl ? (
+                  <a
+                    href={sourceUrl.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 hover:underline"
+                  >
+                    {sourceUrl.hostname}
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                ) : source.url}
               </CardDescription>
             </div>
           </div>
@@ -322,8 +340,8 @@ function SourceCard({
               className="h-7 w-7 text-muted-foreground hover:text-foreground"
               onClick={() => toggleMut.mutate(!source.enabled)}
               disabled={toggleMut.isPending}
-              title={source.enabled ? "Pause" : "Resume"}
-              aria-label={source.enabled ? "Pause" : "Resume"}
+              title={toggleLabel}
+              aria-label={toggleLabel}
               data-testid="toggle-source"
             >
               <Power className="h-3.5 w-3.5" />
@@ -334,12 +352,14 @@ function SourceCard({
               className="h-7 w-7 text-muted-foreground hover:text-destructive"
               onClick={onDelete}
               disabled={deleting}
-              aria-label="Delete"
+              aria-label={t("sources.delete")}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>
         </div>
+        {toggleMut.isError && <p role="alert" className="mt-2 text-xs text-destructive">{t("sources.toggleError")}</p>}
+        {source.lastError && <p className="mt-2 break-words text-xs text-destructive">{source.lastError}</p>}
       </CardContent>
     </Card>
   );
@@ -376,36 +396,7 @@ function AddSourceDialog({
             : t("sources.addDialog.urlPlaceholder");
 
   const createMut = useMutation({
-    mutationFn: () => {
-      // For bilibili sources, parse the pasted URL (BV url / bare BV
-      // id / mid page) into the `configJson` bag the fetcher actually
-      // reads. Sent as `configJson` — the camelCase alias of the
-      // sidecar's `Source.config_json`; a top-level `bvid` key would
-      // be silently dropped by Pydantic.
-      const configJson =
-        kind === "bilibili"
-          ? bilibiliConfigFromUrl(url)
-          : kind === "youtube"
-            ? youtubeConfigFromUrl(url)
-            : kind === "arxiv"
-              ? arxivConfigFromInput(url)
-              : kind === "x"
-                ? xConfigFromUrl(url)
-                : undefined;
-      // arXiv's "URL" field holds categories, not a link — store a
-      // stable arxiv.org URL so the card's hostname link stays sane.
-      const effectiveUrl =
-        kind === "arxiv" && !/^https?:\/\//i.test(url.trim())
-          ? "https://arxiv.org"
-          : url;
-      return api.createSource({
-        name,
-        kind,
-        url: effectiveUrl,
-        enabled: true,
-        ...(configJson ? { configJson } : {}),
-      });
-    },
+    mutationFn: (input: Parameters<typeof api.createSource>[0]) => api.createSource(input),
     onSuccess: () => {
       setName("");
       setUrl("");
@@ -422,12 +413,49 @@ function AddSourceDialog({
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !url.trim()) {
+    if (createMut.isPending) return;
+    const sourceName = name.trim();
+    const input = url.trim();
+    const parsedUrl = parseHttpUrl(input);
+    let sourceUrl = parsedUrl?.href ?? "";
+    let configJson: Record<string, unknown> | undefined;
+
+    if (kind === "bilibili") {
+      const config = bilibiliConfigFromUrl(input);
+      configJson = config;
+      sourceUrl = config && ("bvid" in config
+        ? `https://www.bilibili.com/video/${config.bvid}`
+        : `https://space.bilibili.com/${config.mid}`) || "";
+    } else if (kind === "youtube") {
+      const config = youtubeConfigFromUrl(input);
+      configJson = config;
+      sourceUrl = config?.video
+        ? `https://www.youtube.com/watch?v=${config.video}`
+        : config?.channel
+          ? `https://www.youtube.com/${config.channel.startsWith("@") ? "" : "channel/"}${encodeURIComponent(config.channel).replace(/^%40/, "@")}`
+          : "";
+    } else if (kind === "arxiv") {
+      configJson = arxivConfigFromInput(input);
+      sourceUrl = !input || configJson || (parsedUrl && /(^|\.)arxiv\.org$/i.test(parsedUrl.hostname))
+        ? (parsedUrl?.href ?? "https://arxiv.org")
+        : "";
+    } else if (kind === "x") {
+      configJson = xConfigFromUrl(input);
+      if (!configJson) sourceUrl = "";
+    }
+
+    if (!sourceName || !sourceUrl) {
       setError(t("sources.addDialog.error"));
       return;
     }
     setError(null);
-    createMut.mutate();
+    createMut.mutate({
+      name: sourceName,
+      kind,
+      url: sourceUrl,
+      enabled: true,
+      ...(configJson ? { configJson } : {}),
+    });
   };
 
   const onClose = () => {
@@ -450,6 +478,9 @@ function AddSourceDialog({
           "animate-in fade-in-0 zoom-in-95",
         )}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) onClose();
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-source-title"
@@ -465,7 +496,8 @@ function AddSourceDialog({
               size="icon"
               className="h-7 w-7"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={t("common.close")}
+              disabled={createMut.isPending}
             >
               <X className="h-4 w-4" />
             </Button>
@@ -481,11 +513,7 @@ function AddSourceDialog({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={
-                  kind === "bilibili"
-                    ? t("sources.addDialog.bilibiliPlaceholder")
-                    : t("sources.addDialog.namePlaceholder")
-                }
+                placeholder={t("sources.addDialog.namePlaceholder")}
                 disabled={createMut.isPending}
                 data-testid="add-source-name"
               />
@@ -506,7 +534,7 @@ function AddSourceDialog({
                   "disabled:cursor-not-allowed disabled:opacity-50",
                 )}
               >
-                {KIND_OPTIONS.map((k) => (
+                {CREATE_SOURCE_KINDS.map((k) => (
                   <option key={k} value={k}>
                     {kindLabel(k, t)}
                   </option>
@@ -567,14 +595,6 @@ function kindLabel(k: SourceKind, t: (key: string) => string): string {
     arxiv: t("sources.addDialog.kindArxiv"),
   };
   return map[k];
-}
-
-function safeHostname(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
 }
 
 function EmptySourcesState() {

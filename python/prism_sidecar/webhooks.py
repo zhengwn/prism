@@ -8,8 +8,8 @@ Security note: an attacker who can register a webhook could otherwise use the
 sidecar as an SSRF proxy into the local network / cloud metadata endpoint.
 ``assert_safe_webhook_url`` blocks non-HTTP(S) schemes and any host that
 resolves to a loopback / private / link-local / reserved / multicast address.
-It runs at registration AND again right before each delivery (re-resolving the
-host) to blunt DNS-rebinding.
+It runs at registration and before each delivery. Delivery connects directly
+to a validated address while retaining the original HTTP and TLS hostname.
 """
 
 from __future__ import annotations
@@ -23,8 +23,7 @@ import logging
 import secrets
 import socket
 import uuid
-from typing import Any, Optional
-from urllib.parse import urlparse
+from typing import Any
 
 import httpx
 
@@ -55,34 +54,29 @@ def generate_secret() -> str:
 
 def _ip_is_unsafe(ip: str) -> bool:
     addr = ipaddress.ip_address(ip)
-    return (
-        addr.is_loopback
-        or addr.is_private
-        or addr.is_link_local  # includes 169.254.169.254 cloud metadata
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-    )
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return not addr.is_global or addr.is_multicast or addr.is_reserved
 
 
-def _parse_webhook_url(url: str) -> tuple[str, Optional[int]]:
-    """Scheme + host validation shared by the sync/async checkers.
-
-    Returns ``(host, port)`` for the resolver step, or raises
-    UnsafeWebhookURL.
-    """
-    parsed = urlparse(url)
+def _parse_webhook_url(url: str) -> httpx.URL:
+    """Validate using the same URL parser as the transport."""
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise UnsafeWebhookURL("invalid webhook URL") from exc
     if parsed.scheme not in ("http", "https"):
         raise UnsafeWebhookURL(
             f"webhook url must be http(s), got scheme {parsed.scheme!r}"
         )
-    host = parsed.hostname
-    if not host:
-        raise UnsafeWebhookURL(f"webhook url has no host: {url!r}")
-    return host, parsed.port
+    if not parsed.raw_host:
+        raise UnsafeWebhookURL("webhook URL has no host")
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise UnsafeWebhookURL("webhook URL has an invalid port")
+    return parsed
 
 
-def _check_resolved_ips(host: str, resolved: set[str]) -> None:
+def _check_resolved_ips(host: str, resolved: list[str]) -> None:
     """Raise UnsafeWebhookURL unless every resolved IP is public."""
     if not resolved:
         raise UnsafeWebhookURL(f"webhook host {host!r} resolved to nothing")
@@ -103,28 +97,31 @@ def assert_safe_webhook_url(url: str) -> None:
     :func:`assert_safe_webhook_url_async` instead, or a slow DNS lookup
     stalls every coroutine in the process.
     """
-    host, port = _parse_webhook_url(url)
+    parsed = _parse_webhook_url(url)
+    host = parsed.raw_host.decode("ascii")
     try:
-        infos = socket.getaddrinfo(host, port or None, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(host, parsed.port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
         raise UnsafeWebhookURL(f"cannot resolve webhook host {host!r}: {exc}") from exc
-    _check_resolved_ips(host, {info[4][0] for info in infos})
+    _check_resolved_ips(host, [info[4][0] for info in infos])
 
 
 async def assert_safe_webhook_url_async(url: str) -> None:
-    """Async variant of :func:`assert_safe_webhook_url`.
+    """Async variant of :func:`assert_safe_webhook_url` for registration."""
+    await _resolve_webhook(_parse_webhook_url(url))
 
-    Resolves via the loop's resolver (thread-pool backed), so DNS never
-    blocks the event loop. Used at registration (MCP tool) and right
-    before each delivery.
-    """
-    host, port = _parse_webhook_url(url)
+
+async def _resolve_webhook(url: httpx.URL) -> list[str]:
+    host = url.raw_host.decode("ascii")
     loop = asyncio.get_running_loop()
     try:
-        infos = await loop.getaddrinfo(host, port or None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror as exc:
+        async with asyncio.timeout(config.WEBHOOK_TIMEOUT_SEC):
+            infos = await loop.getaddrinfo(host, url.port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, TimeoutError) as exc:
         raise UnsafeWebhookURL(f"cannot resolve webhook host {host!r}: {exc}") from exc
-    _check_resolved_ips(host, {info[4][0] for info in infos})
+    addresses = list(dict.fromkeys(info[4][0] for info in infos))
+    _check_resolved_ips(host, addresses)
+    return addresses
 
 
 def sign(secret: str, body: bytes) -> str:
@@ -147,11 +144,10 @@ def _matches(webhook: store.Webhook, item: Any) -> bool:
 
 
 async def _deliver_one(
-    client: httpx.AsyncClient,
     webhook: store.Webhook,
     matched: list[Any],
 ) -> None:
-    """POST matched items to one webhook. Never raises — records the result."""
+    """POST matched items to one webhook and record the result."""
     body = json.dumps(
         {
             "event": "items.new",
@@ -163,34 +159,43 @@ async def _deliver_one(
     ).encode()
     delivery_id = uuid.uuid4().hex
     try:
-        # Re-check the URL right before sending (DNS-rebinding defense).
-        # Async variant: DNS goes through the loop's resolver so a slow
-        # lookup can't stall the whole event loop mid-sync.
-        await assert_safe_webhook_url_async(webhook.url)
-        resp = await client.post(
-            webhook.url,
-            content=body,
-            headers={
-                "Content-Type": "application/json",
-                SIGNATURE_HEADER: sign(webhook.secret, body),
-                DELIVERY_HEADER: delivery_id,
-            },
-        )
-        ok = 200 <= resp.status_code < 300
-        await store.record_webhook_delivery(
-            webhook.id, ok=ok, status=f"HTTP {resp.status_code}",
-            max_fails=config.WEBHOOK_MAX_FAILS,
-        )
+        url = _parse_webhook_url(webhook.url)
+        addresses = await _resolve_webhook(url)
+        headers = {
+            "Host": url.netloc.decode("ascii"),
+            "Content-Type": "application/json",
+            SIGNATURE_HEADER: sign(webhook.secret, body),
+            DELIVERY_HEADER: delivery_id,
+        }
+        # Connect to a checked IP, without an environment proxy or a second
+        # DNS lookup. Preserve the hostname for HTTP and TLS verification.
+        async with httpx.AsyncClient(
+            timeout=config.WEBHOOK_TIMEOUT_SEC, trust_env=False, follow_redirects=False,
+        ) as client:
+            for index, address in enumerate(addresses):
+                try:
+                    async with client.stream(
+                        "POST", url.copy_with(host=address), content=body, headers=headers,
+                        extensions={"sni_hostname": url.raw_host.decode("ascii")},
+                    ) as response:
+                        status_code = response.status_code
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    if index == len(addresses) - 1:
+                        raise
+        ok = 200 <= status_code < 300
+        status = f"HTTP {status_code}"
         if not ok:
             log.warning(
-                "[webhook] %s delivery got HTTP %s", webhook.id, resp.status_code
+                "[webhook] %s delivery got %s", webhook.id, status,
             )
     except Exception as exc:  # noqa: BLE001 — one bad webhook must not break sync
-        await store.record_webhook_delivery(
-            webhook.id, ok=False, status=f"error: {exc}",
-            max_fails=config.WEBHOOK_MAX_FAILS,
-        )
+        ok = False
+        status = f"error: {exc}"
         log.warning("[webhook] %s delivery failed: %s", webhook.id, exc)
+    await store.record_webhook_delivery(
+        webhook.id, ok=ok, status=status, max_fails=config.WEBHOOK_MAX_FAILS,
+    )
 
 
 async def dispatch_for_items(item_ids: list[str]) -> None:
@@ -213,11 +218,12 @@ async def dispatch_for_items(item_ids: list[str]) -> None:
                 items.append(item)
         if not items:
             return
-        timeout = httpx.Timeout(config.WEBHOOK_TIMEOUT_SEC)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            for webhook in webhooks:
-                matched = [it for it in items if _matches(webhook, it)]
-                if matched:
-                    await _deliver_one(client, webhook, matched)
+        for webhook in webhooks:
+            matched = [it for it in items if _matches(webhook, it)]
+            if matched:
+                try:
+                    await _deliver_one(webhook, matched)
+                except Exception:  # noqa: BLE001
+                    log.exception("[webhook] %s could not record delivery", webhook.id)
     except Exception:  # noqa: BLE001 — dispatch is best-effort, never break sync
         log.exception("[webhook] dispatch failed")

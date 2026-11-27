@@ -31,6 +31,12 @@ def main() -> None:
         port=args.port,
         reload=args.reload,
         log_level="info",
+        # EventSource sends the loopback token in the URL. Uvicorn's
+        # access log prints the full request target, including its query.
+        access_log=not bool(os.environ.get("PRISM_API_TOKEN")),
+        # An open SSE request must yield to lifespan cleanup before
+        # the desktop launcher reaches its process-kill deadline.
+        timeout_graceful_shutdown=1,
     )
 
 

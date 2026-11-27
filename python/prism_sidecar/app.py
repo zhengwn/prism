@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import os
 import sys
@@ -22,10 +23,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
 
 from prism_sidecar import __version__, _http, scheduler, search, settings, store
 from prism_sidecar.config import (
@@ -40,11 +40,13 @@ from prism_sidecar.config import (
 from prism_sidecar.data.fixtures import SEED_SOURCES
 from prism_sidecar.db import close_db, init_db
 from prism_sidecar.distillers.registry import get_distiller as _registry_get_distiller
+from prism_sidecar.embeddings import EmbeddingError, EmbeddingsUnavailable
 from prism_sidecar.models import (
     HealthInfo,
     ItemStatusPatch,
     ItemTagCreate,
     KnowledgeItem,
+    RedistillResponse,
     Source,
     SourceCreate,
     SourcePatch,
@@ -53,7 +55,7 @@ from prism_sidecar.models import (
     TagCount,
 )
 from prism_sidecar.pipeline import orchestrator
-from prism_sidecar.pipeline.distill import list_pending_distill_ids, redistill_all_pending
+from prism_sidecar.pipeline.distill import count_pending_distill_items, redistill_all_pending
 from prism_sidecar.progress import progress_store
 
 # ---- Logging -------------------------------------------------------------
@@ -64,6 +66,7 @@ logging.basicConfig(
     stream=sys.stderr,
 )
 log = logging.getLogger("prism-sidecar")
+_MAX_SQLITE_INTEGER = (1 << 63) - 1
 
 
 # ---- Sync-job orchestration ----------------------------------------------
@@ -119,49 +122,39 @@ async def lifespan(app: FastAPI):
     )
 
     await init_db()
-    # Crash recovery: a job row left in 'running' by a killed sidecar
-    # would make is_any_job_running() true forever and 409 every
-    # future sync. No job can be running this early in startup, so
-    # flip the orphans to 'error' before anything else looks at them.
-    await store.fail_orphan_running_jobs()
-    await store.ensure_default_sources(SEED_SOURCES)
-
-    if DAILY_SYNC_ENABLED:
-        scheduler.start_scheduler()
-    else:
-        log.info("[prism-sidecar] daily sync disabled via env")
-
-    orchestrator.is_app_ready = True
-    log.info(
-        "[prism-sidecar] ready on http://%s:%d (daily_sync=%02d:00 %s)",
-        BIND_HOST,
-        BIND_PORT,
-        DAILY_SYNC_HOUR,
-        DAILY_SYNC_TZ,
-    )
-
     try:
+        # A killed sidecar can leave a running row that would block later jobs.
+        await store.fail_orphan_running_jobs()
+        await store.ensure_default_sources(SEED_SOURCES)
+
+        if DAILY_SYNC_ENABLED:
+            scheduler.start_scheduler()
+        else:
+            log.info("[prism-sidecar] daily sync disabled via env")
+
+        orchestrator.is_app_ready = True
+        log.info(
+            "[prism-sidecar] ready on http://%s:%d (daily_sync=%02d:00 %s)",
+            BIND_HOST,
+            BIND_PORT,
+            DAILY_SYNC_HOUR,
+            DAILY_SYNC_TZ,
+        )
         yield
     finally:
         orchestrator.is_app_ready = False
         log.info("[prism-sidecar] shutting down")
-        # Order matters: stop the scheduler first (no NEW jobs), then
-        # drain in-flight sync work (jobs stop at their next per-source
-        # checkpoint and persist partial progress), THEN close the db —
-        # closing it under a mid-write pipeline would corrupt the very
-        # progress we're trying to save. See orchestrator.drain_inflight.
-        scheduler.shutdown_scheduler()
-        await orchestrator.drain_inflight(SHUTDOWN_GRACE_SEC)
-        # v0.5.x: redistill runs as a background task — cancel it before
-        # closing the DB. Each distilled item commits its own write, so
-        # cancellation loses at most the one item currently in flight.
-        if _redistill_task is not None and not _redistill_task.done():
-            _redistill_task.cancel()
-            await asyncio.gather(_redistill_task, return_exceptions=True)
-        await close_db()
-        # Close the shared httpx client last — fetch/distill work above
-        # may still have been flushing requests through it.
-        await _http.aclose_current()
+        try:
+            # Once unready, scheduler ticks skip starting jobs. Drain any
+            # registration already underway before stopping the scheduler.
+            await orchestrator.drain_inflight(SHUTDOWN_GRACE_SEC)
+        finally:
+            scheduler.shutdown_scheduler()
+            if _redistill_task is not None and not _redistill_task.done():
+                _redistill_task.cancel()
+                await asyncio.gather(_redistill_task, return_exceptions=True)
+            await close_db()
+            await _http.aclose_current()
 
 
 # ---- App -----------------------------------------------------------------
@@ -241,7 +234,9 @@ async def _require_api_token(request: Request, call_next):
     token = os.environ.get("PRISM_API_TOKEN")
     if not token or request.method == "OPTIONS" or request.url.path == "/health":
         return await call_next(request)
-    supplied = request.headers.get("x-prism-token") or request.query_params.get("token")
+    supplied = request.headers.get("x-prism-token")
+    if not supplied and request.url.path == "/api/distill/status/stream":
+        supplied = request.query_params.get("token")
     if not supplied or not _token_matches(supplied, token):
         return JSONResponse(
             {"detail": "missing or invalid API token"}, status_code=401
@@ -285,9 +280,6 @@ async def create_source(payload: SourceCreate) -> Source:
 
 @app.patch("/api/sources/{source_id}", response_model=Source, response_model_by_alias=True)
 async def patch_source(source_id: str, payload: SourcePatch) -> Source:
-    existing = await store.get_source(source_id)
-    if not existing:
-        raise HTTPException(404, f"source {source_id} not found")
     updated = await store.patch_source(
         source_id,
         name=payload.name,
@@ -295,7 +287,8 @@ async def patch_source(source_id: str, payload: SourcePatch) -> Source:
         enabled=payload.enabled,
         config_json=payload.config_json,
     )
-    assert updated is not None
+    if updated is None:
+        raise HTTPException(404, f"source {source_id} not found")
     return updated
 
 
@@ -316,7 +309,7 @@ async def list_items(
     q: str | None = None,
     tag: str | None = None,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=_MAX_SQLITE_INTEGER),
 ) -> list[KnowledgeItem]:
     return await store.list_items(
         source_id=source_id, status=status, q=q, tag=tag, limit=limit, offset=offset,
@@ -375,7 +368,12 @@ async def add_item_tag(item_id: str, payload: ItemTagCreate) -> KnowledgeItem:
 
 
 @app.delete(
-    "/api/items/{item_id}/tags/{tag}",
+    "/api/items/{item_id}/tags/{tag:path}",
+    response_model=KnowledgeItem,
+    response_model_by_alias=True,
+)
+@app.delete(
+    "/api/items/{item_id}/tags",
     response_model=KnowledgeItem,
     response_model_by_alias=True,
 )
@@ -419,7 +417,7 @@ async def search_semantic(
     source_id: str | None = None,
     status: str | None = None,
     tag: str | None = None,
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=_MAX_SQLITE_INTEGER),
 ) -> list[KnowledgeItem]:
     """Nearest items to the query by embedding similarity. Empty when
     semantic search is unavailable — the client falls back to FTS.
@@ -433,9 +431,13 @@ async def search_semantic(
     `offset` mirrors `GET /api/items` so both search modes page the same
     way.
     """
-    return await search.semantic_search(
-        q, limit=limit, source_id=source_id, status=status, tag=tag, offset=offset
-    )
+    try:
+        return await search.semantic_search(
+            q, limit=limit, source_id=source_id, status=status, tag=tag, offset=offset
+        )
+    except (EmbeddingError, EmbeddingsUnavailable) as exc:
+        log.warning("[search] query embedding failed: %s", exc)
+        raise HTTPException(503, "semantic search is temporarily unavailable") from exc
 
 
 # ---- Sync ----------------------------------------------------------------
@@ -528,26 +530,10 @@ async def cancel_sync_job(job_id: str) -> dict:
 
 # ---- Distill -------------------------------------------------------------
 
-class RedistillResponse(BaseModel):
-    started_pending: int
-    distilled: int
-    failed: int
-    key_invalid: bool
-    error: Optional[str] = None
-    sample_failures: list[str] = []
-    # v0.5.x: the batch runs as a background task; the POST returns
-    # immediately with started_pending set and everything else zeroed.
-    # Clients watch /api/distill/status (or the SSE stream) for the
-    # live counters and the final outcome (lastError carries
-    # "key_invalid: …" when the provider rejected the key mid-run).
-    background: bool = False
-
-
 @app.get("/api/distill/pending-count", response_model_by_alias=True)
 async def pending_distill_count() -> dict:
     """How many items are waiting to be distilled. Cheap (count only)."""
-    ids = await list_pending_distill_ids()
-    return {"pending": len(ids)}
+    return {"pending": await count_pending_distill_items()}
 
 
 @app.get("/api/distill/status")
@@ -600,19 +586,8 @@ async def distill_status_stream():
     * Real updates: ``data: {"isRunning":true,"distilled":5,"pending":10,...}\\n\\n``
     * Keepalive:    ``: keepalive\\n\\n`` (SSE comment; ignored by EventSource)
     """
-    queue = progress_store.subscribe()
-    # Push the current snapshot immediately so a late-attaching
-    # consumer (e.g. user opens the inbox mid-run) sees live state
-    # without waiting for the next pipeline tick.
-    try:
-        initial = progress_store.snapshot()
-        queue.put_nowait(initial)
-    except Exception:  # pragma: no cover
-        pass
-
     async def event_gen():
-        import json as _json
-
+        queue = progress_store.subscribe()
         last_keepalive = time.monotonic()
         # Whether THIS consumer has seen the run in a running state.
         # We only close the stream on a running→idle transition; the
@@ -620,6 +595,9 @@ async def distill_status_stream():
         # app makes the EventSource reconnect every ~3s forever.
         had_running = False
         try:
+            initial = progress_store.snapshot()
+            had_running = initial["isRunning"]
+            yield f"data: {json.dumps(initial, ensure_ascii=False)}\n\n"
             # Hard timeout safety: if a pipeline run hangs forever
             # (e.g. distiller deadlock), close the connection so
             # the browser sees a clean disconnect and can decide
@@ -641,7 +619,7 @@ async def distill_status_stream():
                     # emit a comment if needed.
                     continue
 
-                yield f"data: {_json.dumps(snap, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
                 if snap.get("isRunning", False):
                     had_running = True
                 elif had_running:
@@ -689,19 +667,19 @@ async def _redistill_background(batch_limit: int) -> None:
             result.distilled, result.failed, result.key_invalid,
         )
     except asyncio.CancelledError:
-        # Sidecar shutdown mid-batch. Each distilled item already
-        # committed its own DB write and the progress store dies with
-        # the process, so there is nothing to persist — just stop.
-        orchestrator.redistill_running = False
+        error = "cancelled"
         raise
     except Exception as exc:  # noqa: BLE001
         log.exception("[redistill-bg] batch crashed")
         error = f"redistill crashed: {exc!r}"
-    orchestrator.redistill_running = False
-    await progress_store.end_run(
-        finished_at_iso=datetime.now(timezone.utc).isoformat(),
-        error=error,
-    )
+    finally:
+        try:
+            await progress_store.end_run(
+                finished_at_iso=datetime.now(timezone.utc).isoformat(),
+                error=error,
+            )
+        finally:
+            orchestrator.redistill_running = False
 
 
 @app.post("/api/distill/redistill", response_model=RedistillResponse, response_model_by_alias=True)
@@ -741,37 +719,34 @@ async def trigger_redistill(batch_limit: int = Query(1000, ge=1, le=5000)) -> Re
     # could be overtaken by a redistill that saw an empty
     # `inflight_jobs`, and then both would run at once.
     await orchestrator.claim_redistill_slot()
+    started_at = datetime.now(timezone.utc).isoformat()
     try:
         # We know the `pending` count up-front for redistill: it's the
         # number of items in the queue right now. Use that to drive a
         # proper determinate progress bar (X / pending) in the UI.
-        pending_ids = await list_pending_distill_ids()
-        capped_pending = min(len(pending_ids), batch_limit)
+        capped_pending = min(await count_pending_distill_items(), batch_limit)
         await progress_store.begin_run(
             pending=capped_pending,
-            started_at_iso=datetime.now(timezone.utc).isoformat(),
+            started_at_iso=started_at,
         )
     except BaseException:
         # Failed before the batch even started — release the slot,
         # close the progress framing we may have opened, and re-raise.
-        orchestrator.redistill_running = False
-        await progress_store.end_run(
-            finished_at_iso=datetime.now(timezone.utc).isoformat(),
-            error="redistill failed to start",
-        )
+        try:
+            await progress_store.end_run(
+                finished_at_iso=datetime.now(timezone.utc).isoformat(),
+                error="redistill failed to start",
+            )
+        finally:
+            orchestrator.redistill_running = False
         raise
 
     global _redistill_task
     _redistill_task = asyncio.create_task(_redistill_background(batch_limit))
 
     return RedistillResponse(
+        started_at=started_at,
         started_pending=capped_pending,
-        distilled=0,
-        failed=0,
-        key_invalid=False,
-        error=None,
-        sample_failures=[],
-        background=True,
     )
 
 
@@ -807,10 +782,22 @@ async def get_llm_config() -> settings.LlmConfig:
     return settings.get_llm_status()
 
 
+async def _reject_llm_api_key(request: Request) -> None:
+    # Run before body validation so a validation error cannot echo a key
+    # provided alongside a missing or invalid configuration field.
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeError, RecursionError):
+        return
+    if isinstance(body, dict) and {"apiKey", "api_key"}.intersection(body):
+        raise HTTPException(400, "api_key not accepted via HTTP, use Tauri command")
+
+
 @app.post(
     "/api/settings/llm",
     response_model=settings.LlmConfig,
     response_model_by_alias=True,
+    dependencies=[Depends(_reject_llm_api_key)],
 )
 async def set_llm_config(payload: settings.LlmConfigUpdate) -> settings.LlmConfig:
     """Switch the active LLM provider.
@@ -828,7 +815,7 @@ async def set_llm_config(payload: settings.LlmConfigUpdate) -> settings.LlmConfi
     # Pydantic's exclude=True keeps api_key OUT of the serialized
     # response, but it still parses it on the way in. Read it back
     # off the model and reject explicitly — keys never transit HTTP.
-    if payload.api_key not in (None, ""):
+    if "api_key" in payload.model_fields_set:
         raise HTTPException(
             400,
             "api_key not accepted via HTTP, use Tauri command",

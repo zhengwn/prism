@@ -7,9 +7,11 @@ literals so the SSRF guard's getaddrinfo is deterministic and never hits DNS
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+import socket
 from datetime import datetime, timezone
 
 import httpx
@@ -110,6 +112,31 @@ async def test_dispatch_posts_signed_payload(initialized):
     got = await store.get_webhook(wh.id)
     assert got.last_status == "HTTP 200"
     assert got.fail_streak == 0
+
+
+@respx.mock
+async def test_dispatch_connects_to_the_resolved_ip_and_keeps_hostname(initialized, monkeypatch):
+    src = await store.create_source("S", "rss", "https://s")
+    item_id = await _seed_item(src, "Hello")
+    await store.create_webhook(url="https://webhook.example.com:8443/hook", secret="k")
+
+    async def resolve(host, port, *, proto):
+        assert (host, port, proto) == ("webhook.example.com", 8443, socket.IPPROTO_TCP)
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, proto, "", ("8.8.8.8", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, proto, "", ("1.1.1.1", port)),
+        ]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    first = respx.post("https://8.8.8.8:8443/hook").mock(side_effect=httpx.ConnectError("down"))
+    second = respx.post("https://1.1.1.1:8443/hook").mock(return_value=httpx.Response(200))
+
+    await webhooks.dispatch_for_items([item_id])
+
+    assert first.call_count == second.call_count == 1
+    request = second.calls.last.request
+    assert request.headers["Host"] == "webhook.example.com:8443"
+    assert request.extensions["sni_hostname"] == "webhook.example.com"
 
 
 @respx.mock

@@ -83,13 +83,13 @@ test("add-source dialog can create an X source with a bridge feed", async ({ pag
 test("settings shows sidecar version and the restart control", async ({ page }) => {
   await page.goto("/settings");
 
-  // Health version from the mock.
-  await expect(page.getByText("0.2.0")).toBeVisible();
+  // Health version from the mock, shown in both the sidebar and Settings.
+  await expect(page.getByRole("main").getByText("0.2.0", { exact: true })).toBeVisible();
 
-  // The v0.2c Apply & Restart Sidecar button is present and enabled.
+  // Only the desktop shell owns a sidecar process it can restart.
   const restart = page.getByRole("button", { name: /Restart Sidecar|重启 Sidecar/ });
   await expect(restart).toBeVisible();
-  await expect(restart).toBeEnabled();
+  await expect(restart).toBeDisabled();
 });
 
 test.describe("command palette (⌘K)", () => {

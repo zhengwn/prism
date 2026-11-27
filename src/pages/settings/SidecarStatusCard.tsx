@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, SIDECAR_BASE } from "@/lib/api";
+import { api, isTauri, SIDECAR_BASE } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,17 +11,21 @@ import { Row } from "./Row";
 export function SidecarStatusCard() {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
-  const { data: health } = useQuery({
+  const desktop = isTauri();
+  const { data: endpoint } = useQuery({
+    queryKey: ["sidecar-endpoint"],
+    queryFn: () => api.sidecarEndpoint(),
+    enabled: desktop,
+    staleTime: Infinity,
+  });
+  const { data: health, isPending, isError } = useQuery({
     queryKey: ["health"],
     queryFn: () => api.health(),
     refetchInterval: 10_000,
   });
+  const healthy = health?.ok && !isError;
 
-  // Manual sidecar restart (Settings → Sidecar card). Picks up a
-  // newly-saved key / hand-edited keystore without relaunching the app.
-  // The Tauri command returns immediately (background respawn), so after
-  // it resolves we wait a beat for the new process to bind, then refetch
-  // health so the version/uptime row reflects the fresh process.
+  // Give the replacement process a moment to bind before refreshing health.
   const restartMut = useMutation({
     mutationFn: () => api.restartSidecar(),
     onSuccess: async () => {
@@ -38,35 +42,35 @@ export function SidecarStatusCard() {
             <Cpu className="h-4 w-4" />
             <CardTitle className="text-base">{t("settings.sidecarTitle")}</CardTitle>
           </div>
-          <Badge variant={health?.ok ? "default" : "destructive"}>
-            {health?.ok ? t("settings.healthy") : t("settings.unreachable")}
+          <Badge variant={isPending ? "secondary" : healthy ? "default" : "destructive"}>
+            {t(isPending ? "sidebar.sidecarChecking" : healthy ? "settings.healthy" : "settings.unreachable")}
           </Badge>
         </div>
         <CardDescription>{t("settings.sidecarDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
-        <Row label={t("settings.endpoint")} value={SIDECAR_BASE} mono />
-        <Row label={t("settings.version")} value={health?.version ?? "—"} mono />
-        <Row label={t("settings.sourcesCount")} value={String(health?.sourcesCount ?? 0)} />
-        <Row label={t("settings.itemsCount")} value={String(health?.itemsCount ?? 0)} />
+        <Row label={t("settings.endpoint")} value={desktop ? (endpoint ?? "—") : SIDECAR_BASE} mono />
+        <Row label={t("settings.version")} value={healthy ? health.version : "—"} mono />
+        <Row label={t("settings.sourcesCount")} value={healthy ? String(health.sourcesCount) : "—"} />
+        <Row label={t("settings.itemsCount")} value={healthy ? String(health.itemsCount) : "—"} />
         <Row
           label={t("settings.uptime")}
           value={
-            health
-              ? `${Math.floor(health.uptimeSec / 60)}m ${health.uptimeSec % 60}s`
+            healthy
+              ? t("settings.uptimeValue", { minutes: Math.floor(health.uptimeSec / 60), seconds: health.uptimeSec % 60 })
               : "—"
           }
         />
         <Separator className="my-1" />
         <div className="flex items-center justify-between gap-3 pt-1">
           <p className="text-xs text-muted-foreground">
-            {t("settings.restartSidecarHint")}
+            {t(desktop ? "settings.restartSidecarHint" : "settings.restartSidecarBrowserHint")}
           </p>
           <Button
             variant="outline"
             size="sm"
             onClick={() => restartMut.mutate()}
-            disabled={restartMut.isPending}
+            disabled={!desktop || restartMut.isPending}
             className="shrink-0"
           >
             {restartMut.isPending ? (

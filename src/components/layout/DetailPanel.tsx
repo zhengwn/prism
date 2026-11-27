@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { X, ExternalLink, Sparkles, Hash, PlayCircle, Star, Archive } from "lucide-react";
 import { usePrismStore } from "@/store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, PrismAPIError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { formatRelativeTime, cn } from "@/lib/utils";
+import { formatRelativeTime, cn, parseHttpUrl } from "@/lib/utils";
 import { useLanguage } from "@/hooks/useLanguage";
 import { parseInline, splitParagraphs } from "@/lib/inline-markdown";
 import type { ItemStatus, KnowledgeItem } from "@/types";
@@ -42,6 +42,27 @@ function pickLocalized(
 export function DetailPanel() {
   const selectedItemId = usePrismStore((s) => s.selectedItemId);
   const setSelectedItem = usePrismStore((s) => s.setSelectedItem);
+  const { t } = useLanguage();
+  if (selectedItemId) {
+    return <SelectedItemPanel key={selectedItemId} itemId={selectedItemId} onClose={() => setSelectedItem(null)} />;
+  }
+
+  return (
+    <aside className="hidden h-full w-80 shrink-0 flex-col border-l bg-card/30 lg:flex">
+      <div className="flex h-full items-center justify-center p-6 text-center">
+        <div className="space-y-2">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full prism-gradient">
+            <Sparkles className="h-5 w-5 text-foreground" />
+          </div>
+          <p className="text-sm font-medium">{t("detail.selectTitle")}</p>
+          <p className="text-xs text-muted-foreground">{t("detail.selectDescription")}</p>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function SelectedItemPanel({ itemId, onClose }: { itemId: string; onClose: () => void }) {
   const { t, language } = useLanguage();
 
   /**
@@ -53,18 +74,19 @@ export function DetailPanel() {
   const activeLang: Lang = overrideLang ?? (language === "en" ? "en" : "zh");
 
   const qc = useQueryClient();
-  const { data: item, isLoading } = useQuery({
-    queryKey: ["item", selectedItemId],
-    queryFn: () => api.getItem(selectedItemId!),
-    enabled: !!selectedItemId,
+  const { data: item, isLoading, error, refetch } = useQuery({
+    queryKey: ["item", itemId],
+    queryFn: () => api.getItem(itemId),
   });
 
   const statusMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: ItemStatus }) =>
       api.updateItemStatus(id, status),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["item", selectedItemId] });
-      qc.invalidateQueries({ queryKey: ["items"] });
+    onSuccess: async (_item, { id }) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["item", id] }),
+        qc.invalidateQueries({ queryKey: ["items"] }),
+      ]);
     },
   });
 
@@ -72,24 +94,26 @@ export function DetailPanel() {
   // chips), the item list (a tag filter may now include/exclude it), and
   // the tag list (the inbox rail's counts).
   const [tagInput, setTagInput] = useState("");
-  const invalidateTags = () => {
-    qc.invalidateQueries({ queryKey: ["item", selectedItemId] });
+  const invalidateTags = (id: string) => {
+    qc.invalidateQueries({ queryKey: ["item", id] });
     qc.invalidateQueries({ queryKey: ["items"] });
     qc.invalidateQueries({ queryKey: ["tags"] });
   };
   const addTagMut = useMutation({
     mutationFn: ({ id, tag }: { id: string; tag: string }) => api.addItemTag(id, tag),
-    onSuccess: invalidateTags,
+    onSuccess: (_item, { id }) => {
+      invalidateTags(id);
+      setTagInput("");
+    },
   });
   const removeTagMut = useMutation({
     mutationFn: ({ id, tag }: { id: string; tag: string }) => api.removeItemTag(id, tag),
-    onSuccess: invalidateTags,
+    onSuccess: (_item, { id }) => invalidateTags(id),
   });
   const submitTag = (id: string) => {
     const tag = tagInput.trim();
-    if (!tag) return;
+    if (!tag || addTagMut.isPending) return;
     addTagMut.mutate({ id, tag });
-    setTagInput("");
   };
 
   // Opening an unread item marks it read — this is what makes the
@@ -102,32 +126,14 @@ export function DetailPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.id, item?.status]);
 
-  if (!selectedItemId) {
-    return (
-      <aside className="hidden h-full w-80 shrink-0 flex-col border-l bg-card/30 lg:flex">
-        <div className="flex h-full items-center justify-center p-6 text-center">
-          <div className="space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full prism-gradient">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <p className="text-sm font-medium">{t("detail.selectTitle")}</p>
-            <p className="text-xs text-muted-foreground">{t("detail.selectDescription")}</p>
-          </div>
-        </div>
-      </aside>
-    );
-  }
-
   const localized = item ? pickLocalized(item, activeLang) : null;
-  const hasBothLanguages = item
-    ? Boolean(item.titleEn) && Boolean(item.titleZh) &&
-      (item.titleEn !== item.titleZh)
-    : false;
   const hasEn = item ? Boolean(item.titleEn) : false;
   const hasZh = item ? Boolean(item.titleZh) : false;
+  const notFound = error instanceof PrismAPIError && error.status === 404;
+  const originalUrl = item ? parseHttpUrl(item.url) : null;
 
   return (
-    <aside className="hidden h-full w-96 shrink-0 flex-col border-l bg-card/30 lg:flex">
+    <aside className="fixed inset-y-0 right-0 z-30 flex h-full w-96 max-w-full shrink-0 flex-col border-l bg-card shadow-lg lg:static lg:z-auto lg:bg-card/30 lg:shadow-none">
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b p-4">
         <div className="min-w-0 flex-1 space-y-1">
@@ -136,16 +142,16 @@ export function DetailPanel() {
               <Skeleton className="h-5 w-3/4" />
               <Skeleton className="h-3 w-1/2" />
             </>
-          ) : (
+          ) : item && localized ? (
             <>
               <h2 className="line-clamp-2 text-base font-semibold leading-tight">
-                {localized?.title}
+                {localized.title}
               </h2>
               <p className="text-xs text-muted-foreground">
-                {item?.sourceName} · {item && formatRelativeTime(item.publishedAt, t)}
+                {item.sourceName} · {formatRelativeTime(item.publishedAt, t)}
               </p>
             </>
-          )}
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {/* Star / archive toggles — the write path behind the inbox
@@ -201,7 +207,7 @@ export function DetailPanel() {
           {(hasEn && hasZh) && (
             <div
               role="group"
-              aria-label="Language"
+              aria-label={t("language.cardTitle")}
               className="inline-flex rounded-md border border-input bg-background p-0.5"
               data-testid="lang-toggle"
             >
@@ -221,8 +227,8 @@ export function DetailPanel() {
             variant="ghost"
             size="icon"
             className="h-7 w-7 shrink-0"
-            onClick={() => setSelectedItem(null)}
-            aria-label="Close"
+            onClick={onClose}
+            aria-label={t("common.close")}
           >
             <X className="h-4 w-4" />
           </Button>
@@ -231,6 +237,9 @@ export function DetailPanel() {
 
       <ScrollArea className="flex-1">
         <div className="space-y-5 p-4">
+          {statusMut.isError && (
+            <p role="alert" className="text-sm text-destructive">{t("detail.statusError")}</p>
+          )}
           {isLoading ? (
             <>
               <Skeleton className="h-20 w-full" />
@@ -395,19 +404,27 @@ export function DetailPanel() {
                   ))}
                   <input
                     value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
+                    onChange={(e) => {
+                      setTagInput(e.target.value);
+                      addTagMut.reset();
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         submitTag(item.id);
                       }
                     }}
                     placeholder={t("detail.addTagPlaceholder")}
+                    aria-label={t("detail.addTagPlaceholder")}
+                    disabled={addTagMut.isPending}
                     maxLength={50}
                     data-testid="add-tag-input"
                     className="h-6 min-w-[6rem] flex-1 rounded border border-input bg-background px-1.5 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 </div>
+                {(addTagMut.isError || removeTagMut.isError) && (
+                  <p role="alert" className="mt-2 text-xs text-destructive">{t("detail.tagError")}</p>
+                )}
               </section>
 
               {/* Pending-distillation hint */}
@@ -425,7 +442,7 @@ export function DetailPanel() {
                 <dl className="space-y-1 text-xs">
                   <div className="flex justify-between">
                     <dt className="text-muted-foreground">{t("detail.type")}</dt>
-                    <dd className="capitalize">{item.contentType}</dd>
+                    <dd>{t(`detail.contentTypes.${item.contentType}`)}</dd>
                   </div>
                   {item.author && (
                     <div className="flex justify-between">
@@ -435,24 +452,27 @@ export function DetailPanel() {
                   )}
                   <div className="flex justify-between">
                     <dt className="text-muted-foreground">{t("detail.status")}</dt>
-                    <dd className="capitalize">{t(`itemStatus.${item.status as "unread" | "read" | "starred" | "archived"}`)}</dd>
+                    <dd>{t(`itemStatus.${item.status}`)}</dd>
                   </div>
                 </dl>
               </section>
-
-              {hasBothLanguages && null}
             </>
-          ) : (
+          ) : notFound ? (
             <p className="text-sm text-muted-foreground">{t("detail.notFound")}</p>
+          ) : (
+            <div className="space-y-2" role="alert">
+              <p className="text-sm text-destructive">{t("detail.loadError")}</p>
+              <Button variant="secondary" size="sm" onClick={() => void refetch()}>{t("common.retry")}</Button>
+            </div>
           )}
         </div>
       </ScrollArea>
 
       {/* Footer */}
-      {item && (
+      {item && originalUrl && (
         <div className="space-y-2 border-t p-3">
           <a
-            href={item.url}
+            href={originalUrl.href}
             target="_blank"
             rel="noreferrer"
             className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-accent hover:text-accent-foreground"
@@ -463,7 +483,7 @@ export function DetailPanel() {
           </a>
           {isBilibiliItem(item) && (
             <a
-              href={item.url}
+              href={originalUrl.href}
               target="_blank"
               rel="noreferrer"
               className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-bilibili/40 bg-bilibili/10 px-3 text-xs font-medium text-bilibili hover:bg-bilibili/20"
@@ -475,7 +495,7 @@ export function DetailPanel() {
           )}
           {isYouTubeItem(item) && (
             <a
-              href={item.url}
+              href={originalUrl.href}
               target="_blank"
               rel="noreferrer"
               className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-youtube/40 bg-youtube/10 px-3 text-xs font-medium text-youtube hover:bg-youtube/20"
@@ -612,7 +632,7 @@ function YouTubePlayer({ videoId, title }: { videoId?: string; title: string }) 
       <div className="relative aspect-video w-full overflow-hidden rounded-md border border-youtube/40 bg-black">
         <iframe
           src={src}
-          title={`YouTube player — ${title}`}
+          title={`${t("inbox.youtubePlayer")} — ${title}`}
           allowFullScreen
           frameBorder="0"
           allow="encrypted-media; picture-in-picture"
@@ -648,11 +668,11 @@ function BilibiliPlayer({ bvid, title }: { bvid?: string; title: string }) {
       <div className="relative aspect-video w-full overflow-hidden rounded-md border border-bilibili/40 bg-black">
         <iframe
           src={src}
-          title={`Bilibili player — ${title}`}
+          title={`${t("inbox.bilibiliPlayer")} — ${title}`}
           allowFullScreen
           scrolling="no"
           frameBorder="0"
-          sandbox="allow-top-navigation allow-same-origin allow-forms allow-scripts allow-popups"
+          sandbox="allow-same-origin allow-forms allow-scripts allow-popups"
           className="absolute inset-0 h-full w-full"
         />
       </div>

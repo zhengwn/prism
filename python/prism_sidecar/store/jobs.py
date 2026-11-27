@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.models import SyncJobStatus, SyncLogEntry, SyncResult
 from prism_sidecar.store._shared import _new_id, _parse_iso
 from prism_sidecar.store._tx import write_transaction
@@ -39,18 +39,20 @@ async def finish_job(
     job_id: str,
     *,
     status: SyncJobStatus,
-    items_new: int = 0,
-    items_distilled: int = 0,
-    sources_total: int = 0,
-    sources_done: int = 0,
+    items_new: int | None = None,
+    items_distilled: int | None = None,
+    sources_total: int | None = None,
+    sources_done: int | None = None,
     error: Optional[str] = None,
 ) -> None:
     async with write_transaction() as tx:
         await tx.execute(
             """
             UPDATE sync_jobs
-            SET status = ?, finished_at = ?, items_new = ?, items_distilled = ?,
-                sources_total = ?, sources_done = ?, error = ?
+            SET status = ?, finished_at = ?, items_new = COALESCE(?, items_new),
+                items_distilled = COALESCE(?, items_distilled),
+                sources_total = COALESCE(?, sources_total),
+                sources_done = COALESCE(?, sources_done), error = ?
             WHERE job_id = ?
             """,
             (
@@ -86,7 +88,7 @@ async def update_job_progress(
 
 
 async def get_job(job_id: str) -> Optional[SyncResult]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         """
         SELECT job_id, source_id, status, started_at, finished_at,
@@ -124,7 +126,7 @@ async def list_recent_jobs(limit: int = 10) -> list[SyncResult]:
     the frontend's new-item notifications key off (one notification per run,
     not one per source).
     """
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         """
         SELECT job_id, source_id, status, started_at, finished_at,
@@ -157,7 +159,7 @@ async def list_recent_jobs(limit: int = 10) -> list[SyncResult]:
 
 async def is_any_job_running() -> bool:
     """True if any sync_jobs row is currently in 'running' state."""
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         "SELECT 1 FROM sync_jobs WHERE status = 'running' LIMIT 1"
     )
@@ -213,7 +215,7 @@ async def write_sync_log(
 
 
 async def list_sync_history(limit: int = 10) -> list[SyncLogEntry]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         """
         SELECT id, source_id, started_at, finished_at, items_new, items_distilled, error

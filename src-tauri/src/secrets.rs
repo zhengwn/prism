@@ -8,15 +8,8 @@
  * so the rest of the Tauri shell — and the frontend's IPC contract — is
  * unchanged.
  *
- * Verified-dead note (v0.2c review): as of this writing, the frontend's
- * only `invoke()` calls are `get_llm_config`, `set_llm_config`, and
- * `reveal_llm_key` (grep `src/` for `invoke(` to confirm). `get_api_key_status`,
- * `set_api_key`, `clear_api_key`, and `get_provider_schema` are registered
- * in `lib.rs`'s `invoke_handler!` and still compile/work, but nothing in
- * the current React app calls them — they're inert back-compat surface,
- * not an active fallback path. Don't trust doc comments below (including
- * ones in this file) that describe them as "what the Settings page uses";
- * re-grep the frontend before relying on that.
+ * The desktop Settings page reads the provider schema over IPC so users
+ * can configure and restart the sidecar while it is unavailable.
  *
  * # v0.2a → v0.2a-providers layout (unchanged contract)
  *
@@ -34,12 +27,10 @@
  *
  * # Migration from the v0.2a OS-keychain layout
  *
- * `keystore::migrate_from_keychain_if_needed` runs once on first
- * startup. If the new keystore file is missing but the OS keychain has
- * entries, it copies them across and deletes the keychain entries. The
- * first call triggers one macOS prompt; after that the keychain is
- * never touched again. Idempotent — once the keystore file exists, the
- * migration is a no-op.
+ * `keystore::migrate_from_keychain_if_needed` checks the native store on
+ * macOS and Windows when the local keystore is missing. It removes imported
+ * slots only after saving the local keystore. An existing local keystore
+ * takes precedence and skips the system keychain.
  *
  * # SECURITY
  *
@@ -61,7 +52,6 @@
  *   commands remain as thin wrappers around the deepseek slot for backwards
  *   compatibility with the v0.2a Settings page.
  */
-
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 
@@ -196,9 +186,19 @@ pub struct LlmConfigInput {
 pub struct ProviderSchema {
     pub id: String,
     pub label: String,
+    pub hint: String,
     pub requires_key: bool,
     pub default_model: String,
-    pub fields: Vec<String>,
+    pub fields: Vec<ProviderField>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderField {
+    pub name: String,
+    pub label: String,
+    pub required: bool,
+    pub default: Option<String>,
+    pub placeholder: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -241,10 +241,7 @@ pub fn write_llm_key<R: Runtime>(
 
 /// Delete the API key for a given provider. Idempotent — deleting a
 /// missing entry is not an error.
-pub fn delete_llm_key<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    provider: &str,
-) -> Result<(), String> {
+pub fn delete_llm_key<R: Runtime>(app: &tauri::AppHandle<R>, provider: &str) -> Result<(), String> {
     keystore::delete_llm_key(app, provider)
 }
 
@@ -298,12 +295,8 @@ pub fn write_active_provider<R: Runtime>(
 // ---------------------------------------------------------------------------
 // v0.2a backward-compat thin wrappers. The v0.2a Settings page used to
 // invoke the `get_api_key_status` / `set_api_key` / `clear_api_key` Tauri
-// commands built on these; the current Settings page does not (it only
-// calls `get_llm_config` / `set_llm_config` / `reveal_llm_key` — see the
-// module doc comment's "Verified-dead note"). Kept for back-compat in case
-// something still links against them; route through the new multi-slot
-// helpers so the keychain layout stays consistent regardless of which API
-// a caller uses.
+// commands built on these. They still route through the multi-slot helpers
+// so callers of the legacy commands access the same stored DeepSeek key.
 // ---------------------------------------------------------------------------
 
 /// Read the DeepSeek API key. Equivalent to `read_llm_key(app, "deepseek")`.
@@ -313,10 +306,7 @@ pub fn read_deepseek_key<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String
 }
 
 /// Write the DeepSeek API key. Equivalent to `write_llm_key(app, "deepseek", key)`.
-pub fn write_deepseek_key<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    key: &str,
-) -> Result<(), String> {
+pub fn write_deepseek_key<R: Runtime>(app: &tauri::AppHandle<R>, key: &str) -> Result<(), String> {
     write_llm_key(app, "deepseek", key)
 }
 
@@ -380,65 +370,22 @@ pub fn default_model_for(provider: &str) -> Option<&'static str> {
     }
 }
 
-/// Build the `LlmConfigResponse` for the current keychain state. Used by
-/// both `get_llm_config` and `set_llm_config` (which returns the
-/// post-write state).
-pub fn build_llm_config_response<R: Runtime>(app: &tauri::AppHandle<R>) -> LlmConfigResponse {
-    let provider = read_active_provider(app).unwrap_or_else(|| "deepseek".to_string());
-    // v0.2a+: both supported providers (DeepSeek, MiniMax) require a
-    // key — `configured` is just "is the keychain slot populated?".
-    let configured = read_llm_key(app, &provider).is_some();
-
-    // Surface the trailing 4 chars of the key so the Settings UI can
-    // render `••••xxxx` and the user knows which key is on disk
-    // without ever exposing the secret value itself. `None` when the
-    // slot is empty (or decryption failed) — UI falls back to an
-    // empty / placeholder state.
-    let key_last4 = key_last4(app, &provider);
-
-    // Also surface the key length so the password input can render
-    // a length-matched mask (one dot per character of the real key)
-    // instead of a fixed placeholder. Same secret-safety story as
-    // `keyLast4`: a length is non-sensitive, and the field is
-    // `type="password"` so the mask is rendered as bullets either way.
-    let key_length = key_length(app, &provider);
-
-    // MiniMax supports a user override (base_url + model) persisted in
-    // the keystore's `custom` blob. Surface the *effective* values —
-    // `sidecar::build_command` injects the same blob into the child's
-    // env, so this is what actually takes effect. This used to always
-    // echo the hard-coded defaults, which made a saved override look
-    // ignored in the Settings UI even though the sidecar was using it.
-    let custom = if provider == "minimax" {
-        read_custom_config(app)
-    } else {
-        None
-    };
-
-    let model = custom
-        .as_ref()
-        .map(|c| c.model.clone())
-        .filter(|m| !m.is_empty())
-        .or_else(|| default_model_for(&provider).map(|s| s.to_string()));
-
-    // Only MiniMax exposes a user-overridable base_url (its OpenAI-
-    // compatible endpoint). DeepSeek uses the canonical API directly.
-    let base_url = if provider == "minimax" {
-        Some(
-            custom
-                .map(|c| c.base_url)
-                .filter(|b| !b.is_empty())
-                .unwrap_or_else(|| DEFAULT_MINIMAX_API_BASE.to_string()),
-        )
-    } else {
-        None
-    };
+/// Build the Settings response from one keystore snapshot.
+pub fn build_llm_config_response<R: Runtime>(_app: &tauri::AppHandle<R>) -> LlmConfigResponse {
+    let config = keystore::read_active_settings_at(&keystore::keystore_root());
+    let key = config.api_key.as_deref();
+    let model = config
+        .model
+        .or_else(|| default_model_for(&config.provider).map(str::to_owned));
+    let base_url = config
+        .base_url
+        .or_else(|| (config.provider == "minimax").then(|| DEFAULT_MINIMAX_API_BASE.to_owned()));
 
     LlmConfigResponse {
-        provider,
-        configured,
-        key_last4,
-        key_length,
+        provider: config.provider,
+        configured: key.is_some(),
+        key_last4: key.and_then(keystore::key_suffix),
+        key_length: key.map(|key| key.chars().count()),
         model,
         base_url,
     }
@@ -450,35 +397,30 @@ pub fn get_llm_config(app: tauri::AppHandle) -> LlmConfigResponse {
     build_llm_config_response(&app)
 }
 
-/// Return the provider schema. This is the static contract — the Python
-/// sidecar has its own copy in `GET /api/settings/providers` and the two
-/// should stay in sync. The intent was for the Settings UI to render the
-/// picker from this command before the sidecar is up; in the current
-/// frontend, `SettingsPage.tsx` unconditionally calls
-/// `api.listProviders()` (the sidecar HTTP endpoint) instead and has no
-/// fallback to this command, so that "renders before the sidecar is up"
-/// behavior does not currently exist — the picker just won't have data
-/// until the sidecar responds. This command is otherwise unused; kept
-/// as a hard-coded reference copy and in case a future revision wires
-/// the fallback up for real.
+/// Return desktop Settings metadata in the same shape as the Python
+/// sidecar's `GET /api/settings/providers` browser endpoint.
 #[tauri::command]
 pub fn get_provider_schema() -> Vec<ProviderSchema> {
-    vec![
-        ProviderSchema {
-            id: "deepseek".to_string(),
-            label: "DeepSeek".to_string(),
-            requires_key: true,
-            default_model: "deepseek-v4-pro".to_string(),
-            fields: vec!["api_key".to_string()],
-        },
-        ProviderSchema {
-            id: "minimax".to_string(),
-            label: "MiniMax".to_string(),
-            requires_key: true,
-            default_model: "MiniMax-M3".to_string(),
-            fields: vec!["api_key".to_string()],
-        },
+    [
+        ("deepseek", "DeepSeek", "中文最强，便宜", "sk-..."),
+        ("minimax", "MiniMax", "M3，百万上下文，OpenAI 兼容", "ey..."),
     ]
+    .into_iter()
+    .map(|(id, label, hint, key_placeholder)| ProviderSchema {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        hint: hint.to_owned(),
+        requires_key: true,
+        default_model: default_model_for(id).expect("known provider").to_owned(),
+        fields: vec![ProviderField {
+            name: "api_key".to_owned(),
+            label: "apiKey".to_owned(),
+            required: true,
+            default: None,
+            placeholder: Some(key_placeholder.to_owned()),
+        }],
+    })
+    .collect()
 }
 
 /// Return the active provider's full API key (decrypted from the

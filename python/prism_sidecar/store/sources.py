@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.models import Source, SourceKind
 from prism_sidecar.store._shared import _new_id, _parse_iso
 from prism_sidecar.store._tx import write_transaction
@@ -43,7 +43,7 @@ def _row_to_source(row: tuple) -> Source:
 
 
 async def list_sources() -> list[Source]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         """
         SELECT s.id, s.name, s.kind, s.url, s.enabled, s.config_json,
@@ -58,7 +58,7 @@ async def list_sources() -> list[Source]:
 
 
 async def get_source(source_id: str) -> Optional[Source]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute(
         """
         SELECT s.id, s.name, s.kind, s.url, s.enabled, s.config_json,
@@ -170,14 +170,15 @@ async def mark_source_error(source_id: str, error: str) -> None:
 # ----- First-run bootstrap ------------------------------------------------
 
 async def ensure_default_sources(seeds: list[dict[str, Any]]) -> None:
-    """Insert the default seed sources if `sources` is empty.
-
-    Idempotent — does nothing if any source already exists.
-    """
+    """Bootstrap empty profiles once without undoing later source deletions."""
     async with write_transaction() as tx:
-        cur = await tx.execute("SELECT COUNT(*) FROM sources")
-        count = (await cur.fetchone())[0]
-        if count > 0:
+        marker = await tx.execute(
+            "INSERT OR IGNORE INTO _meta(key, value) VALUES ('sources_bootstrapped', '1')"
+        )
+        if not marker.rowcount:
+            return
+        cur = await tx.execute("SELECT 1 FROM sources LIMIT 1")
+        if await cur.fetchone():
             return
         for seed in seeds:
             await tx.execute(

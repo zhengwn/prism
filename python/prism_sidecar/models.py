@@ -261,6 +261,19 @@ class SyncLogEntry(_CamelBase):
     error: Optional[str] = None
 
 
+class RedistillResponse(_CamelBase):
+    """The batch is queued. Live counters are available from the progress API."""
+
+    started_at: str
+    started_pending: int
+    distilled: int = 0
+    failed: int = 0
+    key_invalid: bool = False
+    error: Optional[str] = None
+    sample_failures: list[str] = Field(default_factory=list)
+    background: bool = True
+
+
 # ----- Health --------------------------------------------------------------
 
 class HealthInfo(_CamelBase):

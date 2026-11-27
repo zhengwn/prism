@@ -80,7 +80,7 @@ class SyncStats:
         }
 
 
-def _get_distiller() -> Distiller | None:
+def get_configured_distiller() -> Distiller | None:
     """Return a configured distiller, or None if API key missing.
 
     Reads the active provider from ``active_provider.json`` and asks
@@ -220,14 +220,9 @@ async def source_retry_due(source_id: str) -> bool:
 #                                read-only first-sync lookback flag.
 #   * process_fetched_source() — stage 2, everything that writes: dedupe,
 #                                insert, distill, FTS/embedding upkeep,
-#                                cooldown bookkeeping. MUST stay serial:
-#                                every store call shares ONE aiosqlite
-#                                connection, and two tasks interleaving
-#                                multi-statement write sequences would
-#                                cross-commit each other's half-written
-#                                rows (insert_item_from_raw alone is
-#                                INSERT + UPDATE + FTS delete/insert +
-#                                commit).
+#                                cooldown bookkeeping. Runs serially so
+#                                the job reports one source's progress
+#                                and provider result at a time.
 #
 # `run_source_sync` composes the two stages and keeps its original
 # contract, so single-source callers and the existing tests are
@@ -279,18 +274,15 @@ async def fetch_source_data(source: Source) -> FetchOutcome:
 async def process_fetched_source(
     source: Source,
     outcome: FetchOutcome,
-    distiller: Distiller | None = None,
+    distiller: Distiller | None,
 ) -> SyncStats:
     """Stage 2: dedupe + insert + distill + source/cooldown bookkeeping.
 
-    All DB writes live here. The orchestrator calls this strictly
-    serially across sources — see the module comment above for why that
-    is a hard requirement, not a style choice.
+    All DB writes live here. The orchestrator processes one source at a
+    time and carries the distiller state between them.
     """
     stats = SyncStats()
     stats.lookback_days = outcome.lookback_days
-    distiller = distiller if distiller is not None else _get_distiller()
-
     if outcome.unexpected_error is not None:
         exc = outcome.unexpected_error
         stats.error = f"fetch: {exc!r}"
@@ -326,7 +318,10 @@ async def process_fetched_source(
                 )
                 try:
                     distilled: DistilledItem = await distiller.distill(raw)
-                    await update_item_distilled(item_id, distilled)
+                    if not await update_item_distilled(item_id, distilled):
+                        stats.failed_distill += 1
+                        await progress_store.item_failed()
+                        continue
                     # Best-effort semantic-index update (no-op when
                     # embeddings / sqlite-vec aren't available).
                     from prism_sidecar import search
@@ -425,7 +420,7 @@ async def run_source_sync(source: Source, distiller: Distiller | None = None) ->
         stats.error = "source disabled"
         return stats
 
-    distiller = distiller if distiller is not None else _get_distiller()
+    distiller = distiller if distiller is not None else get_configured_distiller()
     outcome = await fetch_source_data(source)
     return await process_fetched_source(source, outcome, distiller)
 

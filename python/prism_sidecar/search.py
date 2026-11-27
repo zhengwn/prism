@@ -63,8 +63,7 @@ async def embed_item(item_id: str) -> bool:
         if not text:
             return False
         [vec] = await _emb.embed_texts([text], kind="db")
-        await _store.upsert_item_vector(item_id, vec)
-        return True
+        return await _store.upsert_item_vector(item_id, vec)
     except Exception as e:  # pragma: no cover - network dependent
         log.warning("[prism-sidecar] embed_item(%s) failed: %s", item_id, e)
         return False
@@ -107,8 +106,8 @@ async def reindex_missing(batch_limit: int | None = None) -> dict:
 
     for item_id, vec in zip(ids, vectors, strict=True):
         try:
-            await _store.upsert_item_vector(item_id, vec)
-            indexed += 1
+            if await _store.upsert_item_vector(item_id, vec):
+                indexed += 1
         except Exception as e:  # pragma: no cover
             log.warning("[prism-sidecar] upsert vector for %s failed: %s", item_id, e)
             failed += 1

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import random
 import time
 from typing import Any, Awaitable, Callable, TypeVar
@@ -56,10 +57,13 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     if not raw:
         return None
     try:
-        return min(float(raw), RETRY_AFTER_CAP_SEC)
+        seconds = float(raw)
     except ValueError:
         # HTTP-date form — not worth parsing here; fall back to backoff.
         return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, RETRY_AFTER_CAP_SEC)
 
 
 async def retry_async(

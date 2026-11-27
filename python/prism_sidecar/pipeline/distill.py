@@ -18,7 +18,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.distillers.base import (
     DistilledItem,
     Distiller,
@@ -53,11 +53,19 @@ class RedistillResult:
     sample_failures: list[str] = field(default_factory=list)
 
 
-async def list_pending_distill_ids() -> list[str]:
-    """Return IDs of all items that have not been distilled yet."""
-    db = get_db()
+async def count_pending_distill_items() -> int:
+    db = get_read_db()
+    async with db.execute("SELECT COUNT(*) FROM items WHERE distilled_at IS NULL") as cur:
+        row = await cur.fetchone()
+    return row[0]
+
+
+async def list_pending_distill_ids(limit: int = -1) -> list[str]:
+    """Return the oldest pending items, with an optional batch cap."""
+    db = get_read_db()
     cur = await db.execute(
-        "SELECT id FROM items WHERE distilled_at IS NULL ORDER BY fetched_at ASC"
+        "SELECT id FROM items WHERE distilled_at IS NULL ORDER BY fetched_at, id LIMIT ?",
+        (limit,),
     )
     rows = await cur.fetchall()
     return [r[0] for r in rows]
@@ -104,12 +112,8 @@ async def redistill_all_pending(
         result.error = "distiller_not_configured"
         return result
 
-    pending_ids = await list_pending_distill_ids()
-    result.started_pending = min(len(pending_ids), batch_limit)
-    if not pending_ids:
-        return result
-
-    pending_ids = pending_ids[:batch_limit]
+    pending_ids = await list_pending_distill_ids(limit=max(0, batch_limit))
+    result.started_pending = len(pending_ids)
 
     for item_id in pending_ids:
         item = await get_item(item_id)
@@ -164,7 +168,10 @@ async def redistill_all_pending(
             continue
 
         try:
-            await update_item_distilled(item.id, distilled)
+            if not await update_item_distilled(item.id, distilled):
+                result.failed += 1
+                await progress_store.item_failed()
+                continue
             # Keep the semantic index fresh (best-effort; no-op when the
             # MiniMax key / sqlite-vec aren't available).
             from prism_sidecar import search
@@ -183,6 +190,7 @@ async def redistill_all_pending(
 
 __all__ = [
     "RedistillResult",
+    "count_pending_distill_items",
     "list_pending_distill_ids",
     "redistill_all_pending",
 ]

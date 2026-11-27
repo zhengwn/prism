@@ -4,11 +4,14 @@ version = "0.5.0"
 description = "Prism — AI news & knowledge distiller"
 authors = ["Prism Team"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.95"
 
 [lib]
 name = "prism_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+bundled-sidecar = []
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }
@@ -30,22 +33,15 @@ rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "5"
-# `keyring` is only used for the one-shot legacy migration in
-# `keystore::migrate_from_keychain_if_needed`. After that single
-# read+delete cycle, the OS keychain is never touched again. Default
-# features are enabled because the migration genuinely needs the
-# platform credential store (Keychain Access / Credential Manager /
-# libsecret); without them `get_password` would always return an
-# error. The link surface is small in practice and the dependency only
-# lives for the lifetime of the migration.
-keyring = "3"
+# The legacy migration reads the same native stores as tauri-plugin-keyring.
+# keyring has no default backend features and would otherwise use a mock.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
 
 [dev-dependencies]
-# Real-keychain roundtrips in the migration test use a unique per-run
-# service name so they don't pollute the user's `com.prism.desktop`
-# entry set. Same feature set as the dependency above so the build is
-# reproducible.
-keyring = "3"
 # Used by `tests/keystore_smoke.rs` to give each test an isolated
 # keystore root directory.
 tempfile = "3"

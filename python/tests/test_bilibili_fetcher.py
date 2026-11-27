@@ -485,6 +485,14 @@ async def test_no_subtitle_returns_title_only(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_single_video_missing_metadata_is_a_source_failure(monkeypatch):
+    _install_fake_bilibili(monkeypatch)
+
+    with pytest.raises(FetchError, match="video metadata fetch failed"):
+        await BilibiliFetcher().fetch(_make_source(bvid="BVmissing"))
+
+
+@pytest.mark.asyncio
 async def test_missing_config_raises_non_retryable(monkeypatch):
     """没有 mid / bvid / keyword → FetchError(retryable=False)（v0.2c 契约:
     配置错误属于整源失败,且重试也修不好）。"""

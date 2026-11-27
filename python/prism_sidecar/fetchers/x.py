@@ -43,7 +43,7 @@ import logging
 import re
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from prism_sidecar.fetchers.base import FetchError, RawItem
 from prism_sidecar.fetchers.rss import RSSFetcher
@@ -85,10 +85,13 @@ def extract_handle(raw: str) -> str | None:
     # URL form — pull the first path segment.
     if "//" not in s:
         s = "//" + s  # let urlsplit see a host even without a scheme
-    parts = urlsplit(s)
+    try:
+        parts = urlsplit(s)
+    except ValueError:
+        return None
     host = (parts.hostname or "").lower()
     if host and not (
-        "x.com" in host or "twitter.com" in host or "nitter" in host
+        _is_x_host(host) or "nitter" in host
     ):
         # Not an X/twitter/nitter URL — caller decides whether to treat
         # the whole thing as a direct feed URL.
@@ -102,14 +105,20 @@ def extract_handle(raw: str) -> str | None:
     return None
 
 
-def _looks_like_direct_feed(url: str) -> bool:
-    """True if `url` is a full http(s) URL whose host isn't X/twitter —
-    i.e. a bridge/Nitter/RSSHub feed we can fetch as-is."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        return False
-    host = parts.hostname.lower()
-    return not ("x.com" in host or "twitter.com" in host)
+def _is_x_host(host: str) -> bool:
+    host = host.rstrip(".")
+    return host in ("x.com", "twitter.com") or host.endswith((".x.com", ".twitter.com"))
+
+
+def _split_http_url(url: str) -> SplitResult | None:
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or port == 0:
+        return None
+    return parts
 
 
 def resolve_feed_url(source: Source) -> str:
@@ -124,10 +133,14 @@ def resolve_feed_url(source: Source) -> str:
 
     feed_url = cfg.get("feed_url")
     if isinstance(feed_url, str) and feed_url.strip():
-        return feed_url.strip()
+        url = feed_url.strip()
+        if _split_http_url(url) is None:
+            raise FetchError("config_json.feed_url must be an HTTP(S) URL", retryable=False)
+        return url
 
     url = (source.url or "").strip()
-    if url and _looks_like_direct_feed(url):
+    parts = _split_http_url(url)
+    if parts is not None and not _is_x_host(parts.hostname or ""):
         return url
 
     handle = extract_handle(url)
@@ -142,13 +155,16 @@ def resolve_feed_url(source: Source) -> str:
     if not (isinstance(bridge, str) and bridge.strip()):
         raise FetchError(
             f"X source {source.id} ({handle}): needs config_json.bridge "
-            "(a self-hosted RSSHub/Nitter base URL, e.g. https://rsshub.example.com) "
+            "(an RSSHub base URL, e.g. https://rsshub.example.com) "
             "or a direct config_json.feed_url — no-auth X timeline scraping isn't "
             "reliable enough to hardcode a default",
             retryable=False,
         )
 
     base = bridge.strip().rstrip("/")
+    parts = _split_http_url(base)
+    if parts is None or parts.query or parts.fragment:
+        raise FetchError("config_json.bridge must be an HTTP(S) base URL", retryable=False)
     return f"{base}/twitter/user/{handle}"
 
 

@@ -4,14 +4,8 @@
  * Two transport layers:
  *   - HTTP: hits the Python sidecar at `SIDECAR_BASE` (loopback only).
  *   - Tauri invoke: for things the webview can't/shouldn't do via HTTP.
- *     Currently the only consumer is the OS-keychain-backed LLM config
- *     store, which is implemented as Tauri commands in `src-tauri/`.
- *
- * In dev (pure Vite, no Tauri shell) the invoke calls will fail with
- * `__TAURI_INTERNALS__ is undefined`. The callers (Settings page) treat
- * that as a soft failure rather than crashing — the UI degrades to a
- * "HTTP-only" mode where the sidecar's in-memory provider state is
- * updated but the keychain slot is left alone.
+ *     The desktop shell provides the sidecar connection and keystore
+ *     commands. Browser dev uses the configured HTTP endpoint.
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -49,27 +43,27 @@ class PrismAPIError extends Error {
  * on the manually-started sidecar, so both sides degrade to "no auth"
  * together.
  */
-type SidecarInfo = { url: string; port: number; host: string; token?: string | null };
-let sidecarTokenPromise: Promise<string | null> | null = null;
-function getSidecarToken(): Promise<string | null> {
-  if (!isTauri()) return Promise.resolve(null);
-  if (!sidecarTokenPromise) {
-    sidecarTokenPromise = invoke<SidecarInfo>("get_sidecar_url")
-      .then((info) => info.token ?? null)
-      .catch(() => null);
+type SidecarConnection = { url: string; token?: string };
+let sidecarConnection: Promise<SidecarConnection> | undefined;
+function getSidecarConnection(): Promise<SidecarConnection> {
+  if (!isTauri()) return Promise.resolve({ url: SIDECAR_BASE });
+  if (!sidecarConnection) {
+    sidecarConnection = invoke<SidecarConnection>("get_sidecar_url").catch((error) => {
+      sidecarConnection = undefined;
+      throw error;
+    });
   }
-  return sidecarTokenPromise;
+  return sidecarConnection;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = await getSidecarToken();
-  const res = await fetch(`${SIDECAR_BASE}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { "X-Prism-Token": token } : {}),
-      ...(init?.headers ?? {}),
-    },
+  const { url, token } = await getSidecarConnection();
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (token) headers.set("X-Prism-Token", token);
+  const res = await fetch(`${url}${path}`, {
     ...init,
+    headers,
   });
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
@@ -91,6 +85,7 @@ export function isTauri(): boolean {
 export const api = {
   // ----- Health -----
   health: () => request<PrismHealth>("/health"),
+  sidecarEndpoint: async () => (await getSidecarConnection()).url,
 
   // ----- Sources -----
   listSources: () => request<Source[]>("/api/sources"),
@@ -128,12 +123,8 @@ export const api = {
    * GET /api/items — server-side filtering. The query string keys MUST
    * match the FastAPI parameter names exactly (`source_id`, `status`,
    * `q`, `limit`, `offset`) — FastAPI does not camelCase-alias query
-   * params, so `?sourceId=` would silently be ignored and the caller
-   * would get an unfiltered page back. `limit` defaults to the
-   * backend's max (200) since the UI doesn't yet have pagination /
-   * "load more"; without it the backend's own default (50) would
-   * silently truncate the list before the source/status filters below
-   * even apply.
+   * params. The inbox and knowledge base pass a page size and offset
+   * to load additional results.
    */
   listItems: (params?: {
     sourceId?: string;
@@ -176,7 +167,7 @@ export const api = {
   /** DELETE /api/items/{id}/tags/{tag} — remove a user tag (idempotent). */
   removeItemTag: (id: string, tag: string) =>
     request<KnowledgeItem>(
-      `/api/items/${id}/tags/${encodeURIComponent(tag)}`,
+      `/api/items/${id}/tags?${new URLSearchParams({ tag })}`,
       { method: "DELETE" },
     ),
 
@@ -218,10 +209,8 @@ export const api = {
 
   // ----- Sync -----
   /**
-   * POST /api/sync — runs the full pipeline. v0.2a is synchronous: the
-   * call returns only after every enabled source has been fetched and
-   * distilled (or attempted). The toast uses the `itemsNew` /
-   * `itemsDistilled` counters to summarise what happened.
+   * POST /api/sync starts a background job. Poll it by job id for the
+   * final status and counters.
    */
   syncAll: () => request<SyncResult>("/api/sync", { method: "POST" }),
   /** POST /api/sync/{sourceId} — sync a single source. */
@@ -233,8 +222,7 @@ export const api = {
    * POST /api/sync/{jobId}/cancel — ask the sidecar to stop a
    * running sync at the next source boundary. The endpoint is
    * best-effort: it sets a flag, the pipeline observes it
-   * between sources and bails. The original /api/sync POST
-   * that started the run will return with status="cancelled"
+   * between sources and bails. The job status becomes "cancelled"
    * once the flag is picked up. Returns 404 if the job id
    * doesn't exist, 409 if the job has already finished.
    */
@@ -276,6 +264,7 @@ export const api = {
   redistill: () =>
     request<{
       startedPending: number;
+      startedAt: string;
       distilled: number;
       failed: number;
       keyInvalid: boolean;
@@ -295,18 +284,17 @@ export const api = {
 
   // ----- LLM provider settings (v0.2a) -----
   /**
-   * GET /api/settings/providers — list of every supported provider with
-   * the fields the UI should render and the default model. Mirrors the
-   * `get_provider_schema` Tauri command, but the Tauri version is
-   * preferred so the UI can be sure the schema matches the bundled
-   * sidecar (no version skew).
+   * The desktop provider picker uses the shell's schema so it works
+   * while the sidecar is stopped or restarting.
    */
-  listProviders: () => request<ProviderSchema[]>("/api/settings/providers"),
+  listProviders: () => isTauri()
+    ? invoke<ProviderSchema[]>("get_provider_schema")
+    : request<ProviderSchema[]>("/api/settings/providers"),
   /**
    * GET /api/settings/llm — current active provider and whether an API
    * key is configured. The key itself is NEVER returned. In the Tauri
    * build this hits the `get_llm_config` command which reads the
-   * keychain slot; in pure Vite dev it falls back to the sidecar HTTP
+   * keystore; in pure Vite dev it falls back to the sidecar HTTP
    * endpoint.
    */
   getLlmConfig: async (): Promise<LlmConfig> => {
@@ -316,11 +304,8 @@ export const api = {
   /**
    * Manually restart the Python sidecar (Tauri only).
    *
-   * The Tauri command fires a background kill+respawn and returns
-   * immediately; callers should poll `health()` (version/uptime reset)
-   * to detect the new process. Outside the Tauri shell there is no
-   * child process to restart, so this is a no-op that resolves — the
-   * sidecar is managed externally (`npm run sidecar:dev`) in that case.
+   * The Tauri command resolves after the replacement process spawns.
+   * Browser dev runs the sidecar as a separate process.
    */
   restartSidecar: async (): Promise<void> => {
     if (isTauri()) {
@@ -337,15 +322,15 @@ export const api = {
    *
    * Two paths:
    *   - Tauri: invokes `set_llm_config` which writes the key into the
-   *     OS keychain and asks Tauri to restart the sidecar (so the new
+   *     local keystore and asks Tauri to restart the sidecar (so the new
    *     env vars take effect). This is the only path that persists the
    *     API key.
    *   - Vite dev: POST to the sidecar HTTP endpoint. The sidecar updates
    *     its in-memory active provider; the key is NOT persisted
-   *     anywhere (the keychain isn't accessible from the webview
+   *     anywhere (the keystore isn't accessible from the browser
    *     outside of Tauri). Good enough for UI iteration.
    */
-   setLlmConfig: (update: LlmConfigUpdate): Promise<LlmConfig> => {
+  setLlmConfig: (update: LlmConfigUpdate): Promise<LlmConfig> => {
     if (isTauri()) {
       return invoke<LlmConfig>("set_llm_config", { config: update });
     }
@@ -392,10 +377,10 @@ export const api = {
     // resolves; `closed` covers an unmount racing that resolution.
     let es: EventSource | null = null;
     let closed = false;
-    void getSidecarToken().then((token) => {
+    void getSidecarConnection().then(({ url, token }) => {
       if (closed) return;
       const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-      es = new EventSource(`${SIDECAR_BASE}/api/distill/status/stream${qs}`);
+      es = new EventSource(`${url}/api/distill/status/stream${qs}`);
       es.onmessage = (ev) => {
         try {
           const snap = JSON.parse(ev.data) as DistillProgress;
@@ -410,6 +395,8 @@ export const api = {
         // enough to make a stuck stream debuggable.
         console.warn("[prism] distill progress stream error; EventSource will retry");
       };
+    }).catch((error) => {
+      if (!closed) console.error("[prism] could not open distill progress stream:", error);
     });
     return () => {
       closed = true;

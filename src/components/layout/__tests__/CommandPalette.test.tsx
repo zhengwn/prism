@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { CommandPalette } from "../CommandPalette";
+import { TopBar } from "../TopBar";
 import { usePrismStore } from "@/store";
 import * as api from "@/lib/api";
 import type { KnowledgeItem, Source } from "@/types";
@@ -53,6 +54,7 @@ function renderPalette({ open = false }: { open?: boolean } = {}) {
   return render(
     <MemoryRouter initialEntries={["/inbox"]}>
       <QueryClientProvider client={qc}>
+        <TopBar />
         <CommandPalette />
         <LocationProbe />
       </QueryClientProvider>
@@ -161,11 +163,7 @@ describe("CommandPalette", () => {
   });
 
   it("applies a theme change that survives the palette closing", async () => {
-    // Regression: the palette runs an entry then closes on the same tick, so
-    // it unmounts immediately. Theme must apply via the synchronous global
-    // helpers (DOM class + storage), not a component-scoped useEffect that
-    // the unmount would discard.
-    renderPalette({ open: true });
+    const view = renderPalette({ open: true });
     await screen.findByTestId("command-palette");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
 
@@ -176,6 +174,26 @@ describe("CommandPalette", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(localStorage.getItem("prism-theme")).toBe("dark");
     await waitFor(() => expect(screen.queryByTestId("command-palette")).toBeNull());
+
+    const themeButton = screen.getByRole("button", { name: "theme.cycleDark" });
+    fireEvent.click(themeButton);
+    expect(screen.getByRole("button", { name: "theme.cycleSystem" })).toBeInTheDocument();
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(localStorage.getItem("prism-theme")).toBe("system");
+    view.unmount();
+  });
+
+  it("drops stale item entries immediately when the input changes", async () => {
+    renderPalette({ open: true });
+    const input = screen.getByTestId("command-palette-input");
+    fireEvent.change(input, { target: { value: "distilled" } });
+    await screen.findByRole("button", { name: /A distilled headline/ });
+
+    fireEvent.change(input, { target: { value: "different" } });
+    expect(screen.queryByRole("button", { name: /A distilled headline/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(usePrismStore.getState().selectedItemId).toBeNull();
+    expect(screen.getByTestId("command-palette")).toBeInTheDocument();
   });
 
   it("jumps to a source filter when a source entry is chosen", async () => {

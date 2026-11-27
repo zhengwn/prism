@@ -69,6 +69,8 @@ Prism 是一个 **AI 资讯聚合 + 知识提炼** 桌面应用，把分散在 R
 
 ## Quick Start
 
+构建 Tauri 桌面端需要 Rust 1.95 或更新版本。CI 使用 Rust 1.95.0 验证锁定的依赖。
+
 ```bash
 # 1. JS 依赖
 npm install
@@ -113,9 +115,8 @@ npm run package:mac
 #   src-tauri/target/release/bundle/macos/Prism.app
 ```
 
-`package:mac` = `scripts/build-sidecar-bin.sh`（PyInstaller 冻结 sidecar，~77MB，
-含解释器 + 全部依赖）+ `tauri build`（把二进制作为 `externalBin` 打进 `.app`）。冻结
-慢（几分钟），首次跑请耐心。
+`package:mac` 先用 PyInstaller 冻结 sidecar，再通过 Tauri 的打包配置将二进制作为
+`externalBin` 加入 `.app`。冻结后的 sidecar 包含解释器和依赖，体积约 77 MB。
 
 **当前包未签名**（还没有 Apple Developer ID）。你自己本地构建的 `.app` 不带 quarantine，
 直接双击能开；**分发给别人**时对方首次打开会被 Gatekeeper 拦。注意 **macOS 15 Sequoia 起

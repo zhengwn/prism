@@ -53,10 +53,10 @@ export function InboxPage() {
   // and the list flickers. The 200ms is small enough to feel
   // instant but long enough to coalesce most typing bursts.
   const searchQuery = usePrismStore((s) => s.searchQuery);
-  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(() => searchQuery.trim());
   useEffect(() => {
     const handle = window.setTimeout(() => {
-      setDebouncedQuery(searchQuery);
+      setDebouncedQuery(searchQuery.trim());
     }, 200);
     return () => window.clearTimeout(handle);
   }, [searchQuery]);
@@ -72,7 +72,7 @@ export function InboxPage() {
   const setTagFilter = usePrismStore((s) => s.setTagFilter);
   const searchMode = usePrismStore((s) => s.searchMode);
   const setSearchMode = usePrismStore((s) => s.setSearchMode);
-  const setLastManualJobId = usePrismStore((s) => s.setLastManualJobId);
+  const recordManualJob = usePrismStore((s) => s.recordManualJob);
   const { t, language } = useLanguage();
   const preferEn = language === "en";
 
@@ -104,9 +104,13 @@ export function InboxPage() {
   const {
     data: itemPages,
     isLoading,
+    isLoadingError,
+    isFetchNextPageError,
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     fetchNextPage,
+    refetch,
   } = useInfiniteQuery({
     queryKey: [
       "items",
@@ -176,6 +180,8 @@ export function InboxPage() {
   // /api/sync call returns. Needed by handleCancel to call
   // POST /api/sync/{jobId}/cancel. Null when no sync is running.
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const activeJobRef = useRef<string | null>(null);
+  const [cancelPending, setCancelPending] = useState(false);
 
   // Live distill progress — drives the progress bar under the inbox
   // header. We use this for both the determinate "X / Y" state
@@ -183,8 +189,17 @@ export function InboxPage() {
   // indeterminate spinner (sync, where `pending` is 0 until each
   // source is fetched).
   const distill = useDistillProgress();
+  const finishedAt = distill.finishedAt;
+  useEffect(() => {
+    if (!finishedAt) return;
+    qc.invalidateQueries({ queryKey: ["items"] });
+    qc.invalidateQueries({ queryKey: ["item"] });
+    qc.invalidateQueries({ queryKey: ["sources"] });
+    qc.invalidateQueries({ queryKey: ["search-status"] });
+  }, [finishedAt, qc]);
 
   useEffect(() => {
+    aliveRef.current = true;
     return () => {
       aliveRef.current = false;
       if (resetTimer.current !== null) {
@@ -195,8 +210,14 @@ export function InboxPage() {
 
   const handleSync = async () => {
     if (syncState === "running") return;
+    if (resetTimer.current !== null) {
+      window.clearTimeout(resetTimer.current);
+      resetTimer.current = null;
+    }
     setSyncState("running");
     setToast(null);
+    setActiveJobId(null);
+    setCancelPending(false);
     try {
       // v0.2b: /api/sync returns immediately with status=running
       // and the pipeline runs in the background. We poll
@@ -208,17 +229,16 @@ export function InboxPage() {
       // many items, slow LLM).
       const initial = await api.syncAll();
       const jobId = initial.jobId;
+      recordManualJob(jobId);
+      if (!aliveRef.current) return;
+      activeJobRef.current = jobId;
       setActiveJobId(jobId);
-      // Tell the notification hook this run is user-initiated, so it doesn't
-      // also fire an OS notification on top of the in-app toast below.
-      setLastManualJobId(jobId);
 
       const POLL_MS = 250;
-      const POLL_TIMEOUT_MS = 5 * 60 * 1000; // 5 min — anything longer = bug
-      const deadline = Date.now() + POLL_TIMEOUT_MS;
       let final = initial;
-      while (final.status === "running" && Date.now() < deadline && aliveRef.current) {
+      while ((final.status === "running" || final.status === "pending") && aliveRef.current) {
         await new Promise<void>((r) => window.setTimeout(r, POLL_MS));
+        if (!aliveRef.current) return;
         final = await api.getSyncStatus(jobId);
       }
       // Unmounted mid-poll: skip every state update below (they'd be
@@ -226,28 +246,20 @@ export function InboxPage() {
       if (!aliveRef.current) return;
 
       // Now flip the button state to match the final status.
-      // 'done' and 'cancelled' both count as "not an error" —
-      // the user cancelled deliberately, not because the
-      // pipeline broke. A job still 'running' after the poll
-      // deadline is neither: tell the user it's still going in
-      // the background instead of showing a bogus success toast.
-      if (final.status === "running") {
-        setToast({ kind: "info", text: t("inbox.syncStillRunning") });
-      } else if (final.status === "cancelled") {
+      if (final.status === "cancelled") {
+        setSyncState("idle");
         setToast({
           kind: "info",
           text: t("inbox.syncResultCancelled", {
-            distilled: final.itemsDistilled,
+            done: final.sourcesDone,
             total: final.sourcesTotal,
           }),
         });
       } else if (final.status === "error") {
         setSyncState("error");
         setToast({ kind: "error", text: t("inbox.syncError") });
-        qc.invalidateQueries({ queryKey: ["items"] });
-        qc.invalidateQueries({ queryKey: ["sources"] });
-        return;
       } else {
+        setSyncState("success");
         setToast({
           kind: "success",
           text: t("inbox.syncResult", {
@@ -257,13 +269,16 @@ export function InboxPage() {
         });
       }
       qc.invalidateQueries({ queryKey: ["items"] });
+      qc.invalidateQueries({ queryKey: ["item"] });
       qc.invalidateQueries({ queryKey: ["sources"] });
-      setSyncState("success");
+      qc.invalidateQueries({ queryKey: ["search-status"] });
     } catch (e) {
+      if (!aliveRef.current) return;
       console.error("[prism] sync failed:", e);
       setSyncState("error");
       setToast({ kind: "error", text: t("inbox.syncError") });
     } finally {
+      activeJobRef.current = null;
       // After a brief feedback window, drop back to idle. This lets the
       // success/error state be visible without persisting forever.
       // Skipped when unmounted — nothing left to reset, and the timer
@@ -279,19 +294,17 @@ export function InboxPage() {
     }
   };
 
-  // Fire-and-forget cancel: the sidecar sets a flag and the
-  // pipeline picks it up at the next source boundary. The
-  // /api/sync POST that started the run is still blocked on
-  // the network — it will return with status="cancelled" once
-  // the flag is observed. We don't try to "speed up" the
-  // cancel by closing the connection; the user just sees
-  // "Sync cancelled" once the in-flight source finishes.
+  // The job poll observes cancellation after the current source stops.
   const handleCancel = async () => {
-    if (!activeJobId) return;
+    if (!activeJobId || cancelPending) return;
+    setCancelPending(true);
     try {
       await api.cancelSync(activeJobId);
     } catch (e) {
       console.error("[prism] cancel failed:", e);
+      if (activeJobRef.current !== activeJobId || !aliveRef.current) return;
+      setCancelPending(false);
+      setToast({ kind: "error", text: t("inbox.syncCancelError") });
     }
   };
 
@@ -391,7 +404,7 @@ export function InboxPage() {
         </div>
 
         {/* User tags — only shown once the user has tagged something. */}
-        {tags && tags.length > 0 && (
+        {(tagFilter !== null || (tags?.length ?? 0) > 0) && (
           <>
             <h3 className="mt-4 mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("inbox.tags")}
@@ -408,7 +421,7 @@ export function InboxPage() {
                   {t("inbox.clearTagFilter")}
                 </Button>
               )}
-              {tags.map((tg) => (
+              {tags?.map((tg) => (
                 <Button
                   key={tg.tag}
                   variant={tagFilter === tg.tag ? "secondary" : "ghost"}
@@ -445,6 +458,7 @@ export function InboxPage() {
             <SyncButton
               state={syncState}
               onClick={syncState === "running" ? handleCancel : handleSync}
+              disabled={syncState === "running" && (activeJobId === null || cancelPending)}
             />
             {toast && (
               <span
@@ -482,8 +496,13 @@ export function InboxPage() {
                 <Skeleton key={i} className="h-24 w-full" />
               ))}
             </div>
+          ) : isLoadingError ? (
+            <div className="space-y-2 p-4" role="alert">
+              <p className="text-sm text-destructive">{t("inbox.loadError")}</p>
+              <Button variant="secondary" size="sm" onClick={() => void refetch()}>{t("common.retry")}</Button>
+            </div>
           ) : filteredItems.length === 0 ? (
-            <EmptyState />
+            <EmptyState filtered={Boolean(debouncedQuery || selectedSourceId || tagFilter || statusFilter !== "all")} />
           ) : (
             <div className="space-y-2 p-4">
               {filteredItems.map((item) => (
@@ -498,12 +517,15 @@ export function InboxPage() {
               {/* "Load more" — the list used to stop at a hard 200-item
                   ceiling with no way to reach anything older. */}
               {hasNextPage && (
-                <div className="flex justify-center pt-2">
+                <div className="flex flex-col items-center gap-2 pt-2">
+                  {isFetchNextPageError && (
+                    <p role="alert" className="text-sm text-destructive">{t("inbox.loadMoreError")}</p>
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => void fetchNextPage()}
-                    disabled={isFetchingNextPage}
+                    disabled={isFetching}
                     data-testid="load-more"
                   >
                     {isFetchingNextPage ? t("inbox.loadingMore") : t("inbox.loadMore")}
@@ -518,7 +540,7 @@ export function InboxPage() {
   );
 }
 
-function SyncButton({ state, onClick }: { state: SyncUiState; onClick: () => void }) {
+function SyncButton({ state, onClick, disabled }: { state: SyncUiState; onClick: () => void; disabled: boolean }) {
   const { t } = useLanguage();
   // v0.2b: when the sync is running, this same button acts as
   // "Cancel" instead of being disabled. The parent wires the
@@ -552,6 +574,7 @@ function SyncButton({ state, onClick }: { state: SyncUiState; onClick: () => voi
               : "default"
       }
       onClick={onClick}
+      disabled={disabled}
       className="gap-1.5"
       data-testid="sync-now-button"
       data-sync-state={state}
@@ -579,10 +602,18 @@ function ItemRow({
   return (
     <Card
       className={cn(
-        "cursor-pointer transition-colors hover:bg-accent/40",
+        "cursor-pointer transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected && "border-primary/50 bg-accent/50",
       )}
       onClick={onClick}
+      role="button"
+      aria-pressed={selected}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onClick();
+      }}
     >
       <CardContent className="p-3">
         <div className="flex items-start gap-3">
@@ -610,7 +641,7 @@ function ItemRow({
   );
 }
 
-function EmptyState() {
+function EmptyState({ filtered }: { filtered: boolean }) {
   const { t } = useLanguage();
   return (
     <div className="flex h-full items-center justify-center p-12">
@@ -618,8 +649,8 @@ function EmptyState() {
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl prism-gradient">
           <InboxIcon className="h-6 w-6 text-white" />
         </div>
-        <h3 className="text-sm font-semibold">{t("inbox.emptyTitle")}</h3>
-        <p className="text-xs text-muted-foreground">{t("inbox.emptyDescription")}</p>
+        <h3 className="text-sm font-semibold">{t(filtered ? "inbox.noMatches" : "inbox.emptyTitle")}</h3>
+        {!filtered && <p className="text-xs text-muted-foreground">{t("inbox.emptyDescription")}</p>}
       </div>
     </div>
   );
@@ -659,8 +690,6 @@ function DistillProgressBar({ progress }: { progress: DistillProgress }) {
     kind: "ok" | "fail";
     text: string;
   } | null>(null);
-  const summaryTimer = useRef<number | null>(null);
-
   // Drive the strip's state machine from the live progress.
   useEffect(() => {
     if (progress.isRunning) {
@@ -670,7 +699,7 @@ function DistillProgressBar({ progress }: { progress: DistillProgress }) {
     }
     // Just ended. If anything happened, show a one-shot summary.
     const total = progress.distilled + progress.failed;
-    if (total > 0) {
+    if (total > 0 || progress.lastError) {
       const text = progress.failed > 0
         ? t("inbox.distillProgressDone", {
             distilled: progress.distilled,
@@ -680,33 +709,26 @@ function DistillProgressBar({ progress }: { progress: DistillProgress }) {
             distilled: progress.distilled,
           });
       setSummary({
-        kind: progress.failed > 0 ? "fail" : "ok",
+        kind: progress.failed > 0 || progress.lastError ? "fail" : "ok",
         text: progress.lastError
           ? t("inbox.distillProgressError", { error: progress.lastError })
           : text,
       });
       setUiState("summary");
-      if (summaryTimer.current !== null) window.clearTimeout(summaryTimer.current);
-      summaryTimer.current = window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
         setUiState("idle");
         setSummary(null);
       }, 6_000);
-    } else {
-      setUiState("idle");
-      setSummary(null);
+      return () => window.clearTimeout(timer);
     }
+    setUiState("idle");
+    setSummary(null);
   }, [progress.isRunning, progress.distilled, progress.failed, progress.lastError, t]);
-
-  useEffect(() => {
-    return () => {
-      if (summaryTimer.current !== null) window.clearTimeout(summaryTimer.current);
-    };
-  }, []);
 
   if (uiState === "running") {
     const isDeterminate = progress.pending > 0;
     const percent = isDeterminate
-      ? Math.min(100, Math.round((progress.distilled / progress.pending) * 100))
+      ? Math.min(100, Math.round(((progress.distilled + progress.failed) / progress.pending) * 100))
       : 0;
     return (
       <div
@@ -720,6 +742,7 @@ function DistillProgressBar({ progress }: { progress: DistillProgress }) {
             {isDeterminate
               ? t("inbox.distillProgressRunning", {
                   distilled: progress.distilled,
+                  processed: progress.distilled + progress.failed,
                   pending: progress.pending,
                 })
               : t("inbox.distillProgressRunningIndeterminate", {

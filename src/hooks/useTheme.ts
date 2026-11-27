@@ -1,65 +1,46 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  type ResolvedTheme,
-  type Theme,
-  applyTheme,
-  getStoredTheme,
-  getSystemTheme,
-  resolveTheme,
-  setStoredTheme,
-} from "@/lib/theme";
+import { useEffect, useSyncExternalStore } from "react";
+import { applyTheme, getStoredTheme, getSystemTheme, resolveTheme, setStoredTheme, type Theme } from "@/lib/theme";
 
-/**
- * useTheme — read and change the current theme mode.
- *
- *   const { theme, setTheme, resolvedTheme } = useTheme();
- *
- * - `theme` is the user-chosen mode ("light" | "dark" | "system").
- * - `resolvedTheme` is what's actually applied to the DOM right now
- *   ("light" | "dark") — for "system", it tracks the OS preference and
- *   updates live when the user toggles macOS / Windows dark mode.
- * - `setTheme` persists the choice and reapplies the class.
- *
- * The initial state is read from localStorage on first mount. The very first
- * paint is already correct because index.html runs a synchronous inline
- * script that applies the theme before React loads.
- */
+let theme = getStoredTheme() ?? "system";
+const themeListeners = new Set<() => void>();
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
+
+function getTheme() {
+  return theme;
+}
+
+function setTheme(next: Theme) {
+  theme = next;
+  setStoredTheme(next);
+  applyTheme(resolveTheme(next));
+  themeListeners.forEach((listener) => listener());
+}
+
+function subscribeSystemTheme(listener: () => void) {
+  const query = window.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!query) return () => {};
+  if (query.addEventListener) {
+    query.addEventListener("change", listener);
+    return () => query.removeEventListener("change", listener);
+  }
+  query.addListener(listener);
+  return () => query.removeListener(listener);
+}
+
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>(() => getStoredTheme() ?? "system");
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
-    resolveTheme(getStoredTheme() ?? "system"),
-  );
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  const systemTheme = useSyncExternalStore(subscribeSystemTheme, getSystemTheme);
+  const resolvedTheme = theme === "system" ? systemTheme : theme;
 
-  // Re-apply class + re-resolve on every theme change.
   useEffect(() => {
-    const resolved = resolveTheme(theme);
-    setResolvedTheme(resolved);
-    applyTheme(resolved);
-    setStoredTheme(theme);
-  }, [theme]);
-
-  // When the user is on "system", follow the OS live. `matchMedia.addEventListener`
-  // is the modern API; the older addListener fallback covers very old WebKits
-  // (Tauri 2 on older macOS may still ship one).
-  useEffect(() => {
-    if (theme !== "system") return;
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = () => {
-      const resolved = getSystemTheme();
-      setResolvedTheme(resolved);
-      applyTheme(resolved);
-    };
-    if (mql.addEventListener) {
-      mql.addEventListener("change", handler);
-      return () => mql.removeEventListener("change", handler);
-    }
-    mql.addListener(handler);
-    return () => mql.removeListener(handler);
-  }, [theme]);
-
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-  }, []);
+    applyTheme(resolvedTheme);
+  }, [resolvedTheme]);
 
   return { theme, setTheme, resolvedTheme };
 }

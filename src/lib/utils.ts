@@ -5,6 +5,15 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function parseHttpUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Minimal shape of react-i18next's `t()` — avoids pulling an i18next
  * dependency into this module just for a type. */
 type Translate = (key: string, opts?: Record<string, unknown>) => string;

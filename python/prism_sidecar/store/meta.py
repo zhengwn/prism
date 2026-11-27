@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Optional
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 from prism_sidecar.store._tx import write_transaction
 
 
 async def get_meta(key: str) -> Optional[str]:
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute("SELECT value FROM _meta WHERE key = ?", (key,))
     row = await cur.fetchone()
     return row[0] if row else None

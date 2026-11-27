@@ -53,7 +53,7 @@ export function useDistillProgress(): DistillProgress {
 
   useEffect(() => {
     let alive = true;
-    let unsubscribe: (() => void) | null = null;
+    let receivedLiveUpdate = false;
 
     // Best-effort seed: if the sidecar is up, grab the current
     // snapshot synchronously so the user doesn't see a flash of
@@ -62,19 +62,20 @@ export function useDistillProgress(): DistillProgress {
     api
       .getDistillStatus()
       .then((initial) => {
-        if (alive) setSnap(initial);
+        if (alive && !receivedLiveUpdate) setSnap(initial);
       })
       .catch(() => {
         /* sidecar not ready yet — SSE will catch up */
       });
 
-    unsubscribe = api.subscribeDistillProgress((next) => {
+    const unsubscribe = api.subscribeDistillProgress((next) => {
+      receivedLiveUpdate = true;
       if (alive) setSnap(next);
     });
 
     return () => {
       alive = false;
-      unsubscribe?.();
+      unsubscribe();
     };
   }, []);
 

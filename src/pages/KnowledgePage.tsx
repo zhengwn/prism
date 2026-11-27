@@ -1,13 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Library, Search } from "lucide-react";
 import { usePrismStore } from "@/store";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLanguage } from "@/hooks/useLanguage";
 import type { KnowledgeItem } from "@/types";
+
+const PAGE_SIZE = 50;
 
 function pickTitle(item: KnowledgeItem, preferEn: boolean): string {
   if (preferEn) return item.titleEn || item.title;
@@ -26,38 +29,44 @@ function pickTags(item: KnowledgeItem): string[] {
 }
 
 export function KnowledgePage() {
-  const { data: items, isLoading } = useQuery({ queryKey: ["items"], queryFn: () => api.listItems() });
   const searchQuery = usePrismStore((s) => s.searchQuery);
+  const [query, setQuery] = useState(() => searchQuery.trim());
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setQuery(searchQuery.trim()), 200);
+    return () => window.clearTimeout(timeout);
+  }, [searchQuery]);
+
+  const {
+    data,
+    isPending,
+    isLoadingError,
+    isFetchNextPageError,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey: ["items", "knowledge", query],
+    queryFn: ({ pageParam }) => api.listItems({ q: query || undefined, limit: PAGE_SIZE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      lastPage.length === PAGE_SIZE ? lastOffset + lastPage.length : undefined,
+  });
+
   const { t, language } = useLanguage();
   const preferEn = language === "en";
 
-  const filtered = useMemo(() => {
-    if (!items) return [];
-    if (!searchQuery) return items;
-    const q = searchQuery.toLowerCase();
-    return items.filter((it) => {
-      const hay = [
-        it.titleEn,
-        it.titleZh ?? "",
-        it.summaryEn ?? "",
-        it.summaryZh ?? "",
-        (it.tagsZh ?? []).join(" "),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [items, searchQuery]);
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, KnowledgeItem[]>();
-    filtered.forEach((it) => {
-      const key = it.sourceName;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(it);
-    });
-    return Array.from(map.entries());
-  }, [filtered]);
+  const { grouped, count } = useMemo(() => {
+    const items = data?.pages.flat() ?? [];
+    const map = new Map<string, { name: string; items: KnowledgeItem[] }>();
+    for (const item of items) {
+      const group = map.get(item.sourceId);
+      if (group) group.items.push(item);
+      else map.set(item.sourceId, { name: item.sourceName, items: [item] });
+    }
+    return { grouped: Array.from(map.entries()), count: items.length };
+  }, [data]);
 
   return (
     <div className="h-full overflow-y-auto p-6">
@@ -66,34 +75,43 @@ export function KnowledgePage() {
           <h2 className="text-lg font-semibold">{t("knowledge.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("knowledge.description")}</p>
         </div>
-        <Badge variant="secondary" className="gap-1">
-          <Library className="h-3 w-3" />
-          {t("knowledge.entries", { count: items?.length ?? 0 })}
-        </Badge>
+        {data && (
+          <Badge variant="secondary" className="gap-1">
+            <Library className="h-3 w-3" />
+            {t(hasNextPage ? "knowledge.entriesLoaded" : "knowledge.entries", { count })}
+          </Badge>
+        )}
       </div>
 
-      {isLoading ? (
+      {isPending ? (
         <div className="space-y-3">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-28 w-full" />
           ))}
+        </div>
+      ) : isLoadingError ? (
+        <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed">
+          <p role="alert" className="text-sm text-destructive">{t("knowledge.loadError")}</p>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+            {t("knowledge.retry")}
+          </Button>
         </div>
       ) : grouped.length === 0 ? (
         <div className="flex h-64 items-center justify-center rounded-lg border border-dashed">
           <div className="text-center space-y-2">
             <Search className="mx-auto h-8 w-8 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
-              {searchQuery ? t("knowledge.noMatches") : t("knowledge.noKnowledge")}
+              {query ? t("knowledge.noMatches") : t("knowledge.noKnowledge")}
             </p>
           </div>
         </div>
       ) : (
         <div className="space-y-6">
-          {grouped.map(([sourceName, list]) => (
-            <section key={sourceName}>
-              <h3 className="mb-2 text-sm font-semibold">{sourceName}</h3>
+          {grouped.map(([sourceId, group]) => (
+            <section key={sourceId}>
+              <h3 className="mb-2 text-sm font-semibold">{group.name}</h3>
               <div className="grid gap-3 sm:grid-cols-2">
-                {list.map((item) => {
+                {group.items.map((item) => {
                   const tags = pickTags(item);
                   const title = pickTitle(item, preferEn);
                   const summary = pickSummary(item, preferEn);
@@ -122,6 +140,21 @@ export function KnowledgePage() {
               </div>
             </section>
           ))}
+          {hasNextPage && (
+            <div className="flex flex-col items-center gap-2">
+              {isFetchNextPageError && (
+                <p role="alert" className="text-sm text-destructive">{t("knowledge.loadMoreError")}</p>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetching}
+              >
+                {t(isFetchingNextPage ? "inbox.loadingMore" : "inbox.loadMore")}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

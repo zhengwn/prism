@@ -16,7 +16,7 @@ import {
 import { api } from "@/lib/api";
 import { usePrismStore } from "@/store";
 import { useLanguage } from "@/hooks/useLanguage";
-import { applyTheme, resolveTheme, setStoredTheme, type Theme } from "@/lib/theme";
+import { useTheme } from "@/hooks/useTheme";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import type { KnowledgeItem } from "@/types";
@@ -87,17 +87,7 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const preferEn = language === "en";
 
-  // Apply the theme through the global lib/theme helpers rather than the
-  // useTheme hook: the hook applies the change inside a useEffect, but this
-  // overlay unmounts on the same tick the entry runs (run → onClose), so
-  // that effect would never commit and the change would be lost. These
-  // helpers touch the DOM class + localStorage synchronously, so the switch
-  // sticks regardless of unmount. (setLanguage is already synchronous —
-  // i18n.changeLanguage fires immediately, not via an effect.)
-  const setTheme = (next: Theme) => {
-    setStoredTheme(next);
-    applyTheme(resolveTheme(next));
-  };
+  const { setTheme } = useTheme();
 
   const setSelectedSource = usePrismStore((s) => s.setSelectedSource);
   const setSelectedItem = usePrismStore((s) => s.setSelectedItem);
@@ -128,7 +118,7 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
   // Item search only fires with a real query, and is capped small — the
   // palette is a jump list, not a browser. Reuses the sidecar FTS5 index.
   const { data: items, isFetching: itemsFetching } = useQuery({
-    queryKey: ["palette-items", debounced],
+    queryKey: ["items", "palette", debounced],
     queryFn: () => api.listItems({ q: debounced, limit: 8 }),
     enabled: debounced.length > 0,
   });
@@ -171,7 +161,8 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
             },
           }));
 
-  const itemEntries: Entry[] = (items ?? []).map((it) => ({
+  const waitingForQuery = query.trim() !== debounced;
+  const itemEntries: Entry[] = (waitingForQuery ? [] : (items ?? [])).map((it) => ({
     id: `item-${it.id}`,
     section: "items" as const,
     label: itemTitle(it, preferEn),
@@ -188,19 +179,12 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
   // Flat list, in section order — the index that keyboard nav walks.
   const entries: Entry[] = [...navEntries, ...actionEntries, ...sourceEntries, ...itemEntries];
 
-  // Reset the highlight to the top whenever the query changes so Enter never
-  // fires a stale selection from a previous result set.
-  useEffect(() => {
-    setActive(0);
-  }, [query]);
-
+  const clampedActive = Math.min(active, Math.max(0, entries.length - 1));
   // Keep the highlighted row in view as the user arrows through.
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
     el?.scrollIntoView({ block: "nearest" });
-  }, [active]);
-
-  const clampedActive = Math.min(active, Math.max(0, entries.length - 1));
+  }, [clampedActive]);
 
   const runEntry = (e: Entry) => {
     e.run();
@@ -208,12 +192,13 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, entries.length - 1));
+      setActive(Math.min(clampedActive + 1, Math.max(0, entries.length - 1)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((a) => Math.max(a - 1, 0));
+      setActive(Math.max(clampedActive - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
       const sel = entries[clampedActive];
@@ -254,7 +239,10 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
           <Input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
             onKeyDown={onKeyDown}
             placeholder={t("commandPalette.placeholder")}
             className="h-11 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
@@ -266,7 +254,7 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
         <div ref={listRef} className="max-h-[50vh] overflow-y-auto p-2">
           {entries.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground" data-testid="command-palette-empty">
-              {itemsFetching && debounced
+              {waitingForQuery || itemsFetching
                 ? t("commandPalette.searching")
                 : t("commandPalette.empty", { query: query.trim() })}
             </div>

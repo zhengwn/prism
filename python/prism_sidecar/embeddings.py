@@ -18,7 +18,6 @@ key, `embeddings_available()` is False and callers fall back to FTS5.
 
 from __future__ import annotations
 
-import logging
 import os
 from typing import Literal
 
@@ -27,12 +26,11 @@ import httpx
 from prism_sidecar import _http
 from prism_sidecar import settings as _settings
 
-log = logging.getLogger(__name__)
-
 EMBED_MODEL = "embo-01"
 # embo-01 returns fixed-width 1536-dim vectors. The vec0 table is created
 # with this width, so it must match what the API returns.
 EMBED_DIM = 1536
+_FLOAT32_MAX = 3.4028234663852886e38
 _DEFAULT_BASE = "https://api.minimaxi.com/v1"
 # Cap texts per request. MiniMax accepts a batch; keep it modest so one
 # failure doesn't sink a huge reindex and payloads stay small.
@@ -55,7 +53,9 @@ def embeddings_available() -> bool:
 
 
 def _base_url() -> str:
-    return _settings.resolve_base_url("minimax") or _DEFAULT_BASE
+    active = _settings.load_active_provider()
+    override = active.get("base_url") if active["provider"] == "minimax" else None
+    return _settings.resolve_base_url("minimax", override) or _DEFAULT_BASE
 
 
 async def embed_texts(texts: list[str], *, kind: EmbedKind) -> list[list[float]]:
@@ -70,7 +70,7 @@ async def embed_texts(texts: list[str], *, kind: EmbedKind) -> list[list[float]]
     if not texts:
         return []
 
-    url = f"{_base_url()}/embeddings"
+    url = f"{_base_url().rstrip('/')}/embeddings"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     out: list[list[float]] = []
     # Shared per-loop client (prism_sidecar._http) — embed_item runs once
@@ -88,16 +88,35 @@ async def embed_texts(texts: list[str], *, kind: EmbedKind) -> list[list[float]]
             )
             resp.raise_for_status()
             body = resp.json()
-        except httpx.HTTPError as e:
-            raise EmbeddingError(f"MiniMax embeddings request failed: {e}") from e
+        except httpx.HTTPStatusError as exc:
+            raise EmbeddingError(
+                f"MiniMax embeddings request failed (HTTP {exc.response.status_code})"
+            ) from None
+        except (httpx.RequestError, httpx.InvalidURL, ValueError) as exc:
+            raise EmbeddingError(
+                f"MiniMax embeddings request failed ({type(exc).__name__})"
+            ) from None
 
-        status = (body.get("base_resp") or {}).get("status_code")
+        if not isinstance(body, dict):
+            raise EmbeddingError("MiniMax embeddings returned an unexpected shape")
+        base_resp = body.get("base_resp")
+        if base_resp is None:
+            base_resp = {}
+        if not isinstance(base_resp, dict):
+            raise EmbeddingError("MiniMax embeddings returned an unexpected status")
+        status = base_resp.get("status_code")
         if status not in (0, None):
-            msg = (body.get("base_resp") or {}).get("status_msg", "unknown")
-            raise EmbeddingError(f"MiniMax embeddings error {status}: {msg}")
+            detail = f"{status}: {base_resp.get('status_msg', 'unknown')}".replace(key, "[redacted]")
+            raise EmbeddingError(f"MiniMax embeddings error {detail}")
         vectors = body.get("vectors")
         if not isinstance(vectors, list) or len(vectors) != len(batch):
             raise EmbeddingError("MiniMax embeddings returned an unexpected shape")
+        for vector in vectors:
+            if not isinstance(vector, list) or len(vector) != EMBED_DIM or any(
+                type(value) not in (int, float) or not -_FLOAT32_MAX <= value <= _FLOAT32_MAX
+                for value in vector
+            ):
+                raise EmbeddingError("MiniMax embeddings returned an invalid vector")
         out.extend(vectors)
     return out
 

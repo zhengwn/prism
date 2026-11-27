@@ -16,7 +16,7 @@ vi.mock("@/lib/api", () => ({
 // Keep the real getStored/setStored (the store imports them); stub notify.
 vi.mock("@/lib/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/notifications")>();
-  return { ...actual, notify: vi.fn() };
+  return { ...actual, notify: vi.fn().mockResolvedValue(undefined) };
 });
 
 function job(jobId: string, itemsNew: number, status: SyncResult["status"] = "done"): SyncResult {
@@ -50,7 +50,7 @@ async function refetch() {
 describe("useSyncNotifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    usePrismStore.setState({ notificationsEnabled: true, lastManualJobId: null });
+    usePrismStore.setState({ notificationsEnabled: true, manualJobIds: [] });
   });
 
   it("seeds on first data without notifying", async () => {
@@ -82,11 +82,27 @@ describe("useSyncNotifications", () => {
     renderHarness();
     await waitFor(() => expect(qc.getQueryData(["sync-jobs-notify"])).toEqual([j1]));
 
-    act(() => usePrismStore.setState({ lastManualJobId: "j2" }));
+    act(() => usePrismStore.getState().recordManualJob("j2"));
     current = [job("j2", 5)];
     await refetch();
     await waitFor(() => expect(api.api.getSyncJobs).toHaveBeenCalledTimes(2));
     expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it("notifies when the first running job finishes after an initially empty history", async () => {
+    let current: SyncResult[] = [];
+    vi.mocked(api.api.getSyncJobs).mockImplementation(async () => current);
+    renderHarness();
+    await waitFor(() => expect(qc.getQueryData(["sync-jobs-notify"])).toEqual([]));
+
+    current = [job("j1", 0, "running")];
+    await refetch();
+    await waitFor(() => expect(qc.getQueryData(["sync-jobs-notify"])).toEqual(current));
+    expect(notifications.notify).not.toHaveBeenCalled();
+
+    current = [job("j1", 3)];
+    await refetch();
+    await waitFor(() => expect(notifications.notify).toHaveBeenCalledTimes(1));
   });
 
   it("does not notify when the newest job brought no new items", async () => {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from prism_sidecar.db import get_db
+from prism_sidecar.db import get_read_db
 
 _started_at: datetime = datetime.now(timezone.utc)
 
@@ -15,7 +15,7 @@ async def health_snapshot() -> dict:
     from prism_sidecar import settings as _settings
     PRISM_DB_PATH = _cfg.PRISM_DB_PATH
 
-    db = get_db()
+    db = get_read_db()
     cur = await db.execute("SELECT COUNT(*) FROM sources")
     sources_count = (await cur.fetchone())[0]
     cur = await db.execute("SELECT COUNT(*) FROM items")

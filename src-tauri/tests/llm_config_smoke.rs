@@ -54,7 +54,10 @@ fn is_known_provider_recognises_canonical_ids() {
 
 #[test]
 fn default_model_per_provider() {
-    assert_eq!(secrets::default_model_for("deepseek"), Some("deepseek-v4-pro"));
+    assert_eq!(
+        secrets::default_model_for("deepseek"),
+        Some("deepseek-v4-pro")
+    );
     assert_eq!(secrets::default_model_for("minimax"), Some("MiniMax-M3"));
     assert_eq!(secrets::default_model_for("nope"), None);
 }
@@ -81,8 +84,7 @@ fn custom_llm_config_json_roundtrip() {
     assert!(json.contains("api.example.com"));
     assert!(json.contains("my-finetune-v3"));
 
-    let parsed: secrets::CustomLlmConfig =
-        serde_json::from_str(&json).expect("deserialize");
+    let parsed: secrets::CustomLlmConfig = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(parsed, cfg);
 }
 
@@ -92,8 +94,7 @@ fn custom_llm_config_tolerates_extra_fields() {
     // `temperature` or `timeout`. Older builds reading new JSON should
     // not panic; they just ignore the extras (serde default behavior).
     let raw = r#"{"base_url":"https://x","model":"y","temperature":0.7}"#;
-    let cfg: secrets::CustomLlmConfig =
-        serde_json::from_str(raw).expect("deserialize with extras");
+    let cfg: secrets::CustomLlmConfig = serde_json::from_str(raw).expect("deserialize with extras");
     assert_eq!(cfg.base_url, "https://x");
     assert_eq!(cfg.model, "y");
 }
@@ -106,7 +107,10 @@ fn legacy_v0_2a_username_does_not_collide_with_v0_2a_providers() {
     // the new `llm-key:deepseek` slot. This test just guards against
     // accidental renames of the legacy constant.
     assert_eq!(secrets::USERNAME_DEEPSEEK_LEGACY, "deepseek-api-key");
-    assert_ne!(secrets::USERNAME_DEEPSEEK_LEGACY, secrets::llm_key_username("deepseek"));
+    assert_ne!(
+        secrets::USERNAME_DEEPSEEK_LEGACY,
+        secrets::llm_key_username("deepseek")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +181,10 @@ fn llm_config_input_deserialises_camel_case() {
     assert_eq!(input.provider, "minimax");
     assert_eq!(input.api_key.as_deref(), Some("ey-test-camelcase"));
     assert_eq!(input.model.as_deref(), Some("MiniMax-M3"));
-    assert_eq!(input.base_url.as_deref(), Some("https://api.minimaxi.com/v1"));
+    assert_eq!(
+        input.base_url.as_deref(),
+        Some("https://api.minimaxi.com/v1")
+    );
 
     // Sanity: a snake_case payload DOES technically deserialise (because
     // `#[serde(default)]` lets unknown fields be silently dropped) — but
@@ -229,5 +236,17 @@ fn provider_schema_serialises_camel_case() {
     assert!(
         !json.contains("\"default_model\""),
         "snake_case default_model leaked into IPC payload: {json}"
+    );
+    let schema: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(schema["hint"].is_string());
+    assert_eq!(
+        schema["fields"],
+        serde_json::json!([{
+            "name": "api_key",
+            "label": "apiKey",
+            "required": true,
+            "default": null,
+            "placeholder": "sk-..."
+        }])
     );
 }

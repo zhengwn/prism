@@ -309,13 +309,15 @@ async def test_distill_raises_KeyInvalid_on_401_no_retry(monkeypatch):
 
     async def fake_acompletion(*args: Any, **kwargs: Any):
         call_count["n"] += 1
-        raise _FakeAuthError("status 401 unauthorized: invalid api key")
+        raise _FakeAuthError("status 401 unauthorized: invalid api key sk-dead")
 
     fake_litellm = type("L", (), {"acompletion": staticmethod(fake_acompletion)})
     monkeypatch.setitem(__import__("sys").modules, "litellm", fake_litellm)
 
     d = DeepSeekDistiller(api_key="sk-dead", max_retries=3)  # 3 retries, but should not be used
-    with pytest.raises(DistillerKeyInvalid):
+    with pytest.raises(DistillerKeyInvalid) as error:
         await d.distill(SAMPLE_RAW)
+    assert "sk-dead" not in str(error.value)
+    assert error.value.__suppress_context__
     # No retries on auth errors — the provider already said "no".
     assert call_count["n"] == 1

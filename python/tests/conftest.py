@@ -9,13 +9,6 @@ from typing import AsyncIterator
 import pytest
 import pytest_asyncio
 
-# ----- Env defaults — must be set BEFORE app import ---------------------
-
-_DEFAULT_ENV = {
-    "PRISM_DATA_DIR": "/tmp/prism-pytest-default",
-    "PRISM_DAILY_SYNC_DISABLED": "1",
-}
-
 
 @pytest_asyncio.fixture(autouse=True)
 async def isolated_data_dir(monkeypatch, tmp_path: Path) -> AsyncIterator[Path]:
@@ -27,14 +20,14 @@ async def isolated_data_dir(monkeypatch, tmp_path: Path) -> AsyncIterator[Path]:
     """
     # Close any cached connection from a previous test.
     from prism_sidecar import db as dbmod
+    from prism_sidecar import settings
     await dbmod.close_db()
 
     data_dir = tmp_path / "prism-data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
     # Patch env so future reads see the tmp path.
-    for k, v in _DEFAULT_ENV.items():
-        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("PRISM_DAILY_SYNC_DISABLED", "1")
     monkeypatch.setenv("PRISM_DATA_DIR", str(data_dir))
 
     # Patch the module-level constants in case anything imported them
@@ -50,8 +43,13 @@ async def isolated_data_dir(monkeypatch, tmp_path: Path) -> AsyncIterator[Path]:
     monkeypatch.setattr(dbmod2, "PRISM_DATA_DIR", data_dir)
     monkeypatch.setattr(dbmod2, "PRISM_DB_PATH", data_dir / "data.db")
     monkeypatch.setattr(cfg, "DAILY_SYNC_ENABLED", False)
+    monkeypatch.setattr(settings, "ACTIVE_PROVIDER_PATH", data_dir / "active_provider.json")
+    monkeypatch.setattr("prism_sidecar.app.DAILY_SYNC_ENABLED", False)
 
-    # No DEEPSEEK key by default; individual tests can override.
+    # Provider credentials and active config are opt-in per test.
+    for key in ("DEEPSEEK_API_KEY", "MINIMAX_API_KEY", "MINIMAX_API_BASE",
+                "PRISM_ACTIVE_PROVIDER", "PRISM_API_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(cfg, "DEEPSEEK_API_KEY", None)
     monkeypatch.setattr(cfg, "is_distiller_configured", lambda: False)
 

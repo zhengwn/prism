@@ -584,14 +584,10 @@ def test_truncate_segment_list_samples_when_over_cap():
 
 
 def test_truncate_segment_list_respects_char_budget():
-    """After sampling, the kept content must fit within the char budget
-    (allowing a small overshoot for the safety net loop)."""
-    segs = ["x" * 100 for _ in range(1000)]  # 100k chars total
-    kept, _, _ = truncate_segment_list(
-        segs, max_chars=5000, head_count=20, middle_count=20, tail_count=10,
-    )
-    # Worst case: every kept segment is 100 chars → 50 * 100 = 5000. Tight.
-    assert sum(len(s) for s in kept) <= 5000 + 200  # safety margin
+    kept, kept_n, omitted = truncate_segment_list(["x" * 1000] * 4, max_chars=2100)
+    assert [len(line) for line in kept] == [1000, 1000, 100]
+    assert kept_n == 3
+    assert omitted == 1
 
 
 def test_truncate_segment_list_empty():
