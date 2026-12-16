@@ -1,0 +1,132 @@
+name: Desktop trial
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-trial.yml'
+      - 'scripts/*smoke.py'
+      - 'scripts/check_install.py'
+      - 'scripts/freeze_sidecar.py'
+      - 'scripts/release-checksums.mjs'
+      - 'scripts/release-page.mjs'
+      - 'scripts/build_reference.py'
+      - 'scripts/check_licenses.py'
+      - 'LICENSE'
+      - 'THIRD_PARTY_*'
+      - 'src-tauri/tauri.conf.json'
+      - 'src/pages/GuidePage.tsx'
+      - 'docs/MANUAL.md'
+      - 'docs/PRIVACY.md'
+      - 'docs/TERMS.md'
+      - 'docs/REFERENCE.md'
+      - 'docs/RELEASE.md'
+      - 'docs/TRIAL.md'
+      - 'python/packaging/**'
+      - 'src-tauri/tauri.bundle.conf.json'
+      - 'src-tauri/tests/native/**'
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+  CI: 'true'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: mac
+            binary: installed/Prism.app/Contents/MacOS/prism-sidecar
+            artifact: dmg
+          - os: windows-2022
+            target: windows
+            binary: installed/prism-sidecar.exe
+            artifact: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.target == 'mac' && '3.13.13' || '3.13' }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # The macOS runner's system Python may omit SQLite extension loading.
+      - if: runner.os == 'macOS'
+        run: echo 'UV_MANAGED_PYTHON=1' >> "$GITHUB_ENV"
+      - run: uv sync --project python --locked
+      - run: npm run package:${{ matrix.target }}
+      - name: Validate offline download page and bundled documentation
+        run: |
+          npx playwright install chromium
+          npm run test:download
+      - name: Verify checksum and install in a temporary directory
+        run: uv run --project python --frozen python scripts/check_install.py installed
+      - name: Start and quit the installed production shell
+        run: uv run --project python --frozen python scripts/launch_smoke.py --binary "${{ matrix.binary }}"
+      - name: Exercise frozen runtime and create a synthetic migration archive
+        run: npm run test:package -- --binary "${{ matrix.binary }}" --output "exchange/${{ matrix.target }}.json"
+      - name: Exercise desktop IPC in the native WebView
+        run: npm run test:native -- --binary "${{ matrix.binary }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-${{ matrix.target }}
+          path: |
+            src-tauri/target/release/bundle/${{ matrix.artifact }}/*.dmg
+            src-tauri/target/release/bundle/${{ matrix.artifact }}/*-setup.exe
+            src-tauri/target/release/bundle/${{ matrix.artifact }}/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-${{ matrix.target }}
+          path: exchange/*.json
+          if-no-files-found: error
+          retention-days: 2
+
+  cross-restore:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: mac
+            other: windows
+            artifact: dmg
+            binary: installed/Prism.app/Contents/MacOS/prism-sidecar
+          - os: windows-2022
+            target: windows
+            other: mac
+            artifact: nsis
+            binary: installed/prism-sidecar.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: trial-${{ matrix.target }}
+          path: src-tauri/target/release/bundle/${{ matrix.artifact }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-${{ matrix.other }}
+          path: exchange
+      - run: python scripts/check_install.py installed
+      - name: Restore the opposite platform's backup and compare every exported table
+        run: python scripts/package_smoke.py --binary "${{ matrix.binary }}" --incoming "exchange/${{ matrix.other }}.json"

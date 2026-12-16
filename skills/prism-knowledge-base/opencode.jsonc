@@ -1,0 +1,24 @@
+// OpenCode integration for the Prism knowledge base.
+//
+// Example for a source checkout. Register the stdio command below and
+// point instructions at the local SKILL.md. Adjust both paths for your
+// environment. Only connect trusted clients to your personal database.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "prism": {
+      "type": "local",
+      "command": [
+        "uv",
+        "--directory",
+        "/path/to/prism/python",
+        "run",
+        "prism-mcp"
+      ],
+      "enabled": true
+    }
+  },
+  "instructions": [
+    "./skills/prism-knowledge-base/SKILL.md"
+  ]
+}
