@@ -1,5 +1,13 @@
 # Prism 构建与验收记录
 
+## 1.0.0 · 15 项常规依赖升级的本机复验
+
+2026-12-17，macOS ARM64 本地试用包 `Prism_1.0.0_aarch64.dmg`，159,147,996 字节，SHA-256 为 `4fb14ee9f3dde099fce334dd5ff5df81994c66ec31cc7ed3233be77efeefbcd6`。未公开发布。
+
+- 逐项核对 npm、Python、Rust 各 5 组更新。React 与 React DOM 均为 19.3.1，Tauri 通知插件两端均为 2.8.1，LiteLLM 为 1.113.4。
+- Python 3.11 和 3.13 各通过 483 项，Rust 26 项、前端 97 项、Chromium 34 项通过。使用 Node.js 24.14.0 全新安装并构建，检查锁文件、第三方许可及离线下载页。
+- 安装包校验、临时安装、正式壳启停、原生 WebView、隔离密钥库和 MCP 通过。用上一批 macOS 试用包生成合成备份，在新版恢复并比对 18 张表。冻结服务通过本机模拟的 MiniMax 兼容接口提炼 2 篇合成文章。未调用付费模型，未复验 Windows 和 Linux。
+
 ## 1.0.0 · 中低危依赖修补的本机复验
 
 2026-12-17，macOS ARM64 本地试用包 `Prism_1.0.0_aarch64.dmg`，111,209,165 字节，SHA-256 为 `7a7ce08b046750febae499a5df71a3f6015563a5d6e83c4ca95c2a1446d83c5e`。未公开发布。

@@ -11,6 +11,10 @@
 - Project-scoped MCP connections, task context and proposed edits. 按项目授权，分别审核入库和确认结论。
 - Chinese and English walkthroughs with synthetic examples. 新增中英文介绍和示例截图。
 
+### Changed · 调整
+
+- Updated React and React DOM to 19.3.1, Vitest to 5.1.2 and LiteLLM to 1.113.4. 同步更新翻译、采集、桌面通知与打包依赖。源码开发请使用 Node.js 22.12 及以上的 22.x、24.x 或 26 及以上版本。
+
 ### Security · 安全
 
 - Updated Tauri and the GTK dependency chain to use a patched GLib binding. Refreshed cookie handling, Python packaging and frontend tooling. 升级 Tauri 与 GTK 依赖链，更新 cookie、multidict、setuptools、i18next 及前端开发工具，修复中低危依赖告警。

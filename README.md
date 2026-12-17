@@ -12,7 +12,7 @@
 
 ## Quick Start
 
-准备 Node.js 22+、Python 3.11.5+、uv、Rust 1.95+ 和对应平台的 [Tauri 2 构建环境](https://v2.tauri.app/start/prerequisites/)。在仓库根目录运行以下命令。
+准备 Node.js（22.x 至少 22.12、24.x 或 26 及以上）、Python 3.11.5+、uv、Rust 1.95+ 和对应平台的 [Tauri 2 构建环境](https://v2.tauri.app/start/prerequisites/)。在仓库根目录运行以下命令。
 
 ```sh
 npm ci
