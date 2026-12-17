@@ -539,7 +539,7 @@ Cargo | zvariant | 5.13.0 | MIT | a0e7d0739e03 | https://crates.io/crates/zvaria
 Cargo | zvariant_derive | 5.13.0 | MIT | a0e7d0739e03 | https://crates.io/crates/zvariant_derive/5.13.0
 Cargo | zvariant_utils | 3.5.0 | MIT | 30fefc3a7d6a | https://crates.io/crates/zvariant_utils/3.5.0
 PyPI | aiohappyeyeballs | 2.6.2 | PSF-2.0 | 0e700f6605c5 | https://pypi.org/project/aiohappyeyeballs/2.6.2/
-PyPI | aiohttp | 3.14.0 | Apache-2.0 AND MIT | 4740998d0284,785f753671a8 | https://pypi.org/project/aiohttp/3.14.0/
+PyPI | aiohttp | 3.14.5 | Apache-2.0 AND MIT | 4740998d0284,785f753671a8 | https://pypi.org/project/aiohttp/3.14.5/
 PyPI | aiosignal | 1.4.0 | Apache 2.0 | f581021f7847 | https://pypi.org/project/aiosignal/1.4.0/
 PyPI | aiosqlite | 0.22.1 | MIT License | 40192e1dbe2b | https://pypi.org/project/aiosqlite/0.22.1/
 PyPI | altgraph | 0.17.5 | MIT | 6aedd24b2bb1 | https://pypi.org/project/altgraph/0.17.5/
@@ -557,15 +557,15 @@ PyPI | cffi | 2.1.0 | MIT-0 | 15259fd6530a | https://pypi.org/project/cffi/2.1.0
 PyPI | charset-normalizer | 3.4.7 | MIT | 4867fa6c6a50 | https://pypi.org/project/charset-normalizer/3.4.7/
 PyPI | click | 8.4.1 | BSD-3-Clause | ddab6a3a953e | https://pypi.org/project/click/8.4.1/
 PyPI | colorama | 0.4.6 | BSD License | 77f8a85bf994 | https://pypi.org/project/colorama/0.4.6/
-PyPI | cryptography | 49.0.0 | Apache-2.0 OR BSD-3-Clause | 0131a9b49fad,a48a5e0eb7ba,d25f2af9b444 | https://pypi.org/project/cryptography/49.0.0/
+PyPI | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | 0131a9b49fad,a48a5e0eb7ba,d25f2af9b444 | https://pypi.org/project/cryptography/50.0.2/
 PyPI | distro | 1.9.0 | Apache License, Version 2.0 | 6dc0e068dcf3 | https://pypi.org/project/distro/1.9.0/
 PyPI | fastapi | 0.136.3 | MIT | 4fdd12f6fa91 | https://pypi.org/project/fastapi/0.136.3/
 PyPI | fastuuid | 0.14.0 | BSD License | 2c060fc7973c | https://pypi.org/project/fastuuid/0.14.0/
 PyPI | feedparser | 6.0.14 | BSD-2-Clause | fb060d63e326 | https://pypi.org/project/feedparser/6.0.14/
 PyPI | feedparser-sgmllib | 2.1.0 | PSF-2.0 | 8cb1adb54549 | https://pypi.org/project/feedparser-sgmllib/2.1.0/
-PyPI | filelock | 3.29.1 | MIT | ddadcd70a64d | https://pypi.org/project/filelock/3.29.1/
+PyPI | filelock | 4.6.1 | MIT | ddadcd70a64d | https://pypi.org/project/filelock/4.6.1/
 PyPI | frozenlist | 1.8.0 | Apache-2.0 | f581021f7847 | https://pypi.org/project/frozenlist/1.8.0/
-PyPI | fsspec | 2026.4.0 | BSD-3-Clause | c03b1c97bf1e | https://pypi.org/project/fsspec/2026.4.0/
+PyPI | fsspec | 2026.9.0 | BSD-3-Clause | c03b1c97bf1e | https://pypi.org/project/fsspec/2026.9.0/
 PyPI | h11 | 0.16.0 | MIT | 48f8b5c76770 | https://pypi.org/project/h11/0.16.0/
 PyPI | hf-xet | 1.5.0 | Apache-2.0 | 43070e2d4e53 | https://pypi.org/project/hf-xet/1.5.0/
 PyPI | httpcore | 1.0.9 | BSD-3-Clause | c9f9a11bf419 | https://pypi.org/project/httpcore/1.0.9/
@@ -580,12 +580,12 @@ PyPI | jinja2 | 3.1.6 | BSD License | 3b2c26786192 | https://pypi.org/project/ji
 PyPI | jiter | 0.15.0 | MIT | 1df9b09b4224 | https://pypi.org/project/jiter/0.15.0/
 PyPI | jsonschema | 4.26.0 | MIT | 4683b70b9c48 | https://pypi.org/project/jsonschema/4.26.0/
 PyPI | jsonschema-specifications | 2025.9.1 | MIT | 11164ad14a83 | https://pypi.org/project/jsonschema-specifications/2025.9.1/
-PyPI | litellm | 1.87.1 | MIT | 4700ccb12a3c | https://pypi.org/project/litellm/1.87.1/
+PyPI | litellm | 1.95.1 | MIT | 4700ccb12a3c | https://pypi.org/project/litellm/1.95.1/
 PyPI | lxml | 6.1.1 | BSD-3-Clause | 4ada41c0de3b,4fca82098ab2 | https://pypi.org/project/lxml/6.1.1/
 PyPI | macholib | 1.16.4 | MIT | 5584285723ba | https://pypi.org/project/macholib/1.16.4/
 PyPI | markdown-it-py | 4.2.0 | MIT License | 0ba435672405,9fc15c73fe40 | https://pypi.org/project/markdown-it-py/4.2.0/
 PyPI | markupsafe | 3.0.3 | BSD-3-Clause | 6baf29b91ec1 | https://pypi.org/project/markupsafe/3.0.3/
-PyPI | mcp | 1.28.1 | MIT | 8694aa57bec3 | https://pypi.org/project/mcp/1.28.1/
+PyPI | mcp | 1.30.0 | MIT | 8694aa57bec3 | https://pypi.org/project/mcp/1.30.0/
 PyPI | mdurl | 0.1.2 | MIT License | a2cb3b36aa43 | https://pypi.org/project/mdurl/0.1.2/
 PyPI | multidict | 6.7.1 | Apache License 2.0 | 160c969336a8 | https://pypi.org/project/multidict/6.7.1/
 PyPI | openai | 2.41.0 | Apache-2.0 | fe1e1287b46e | https://pypi.org/project/openai/2.41.0/
@@ -624,10 +624,10 @@ PyPI | setuptools | 83.0.0 | MIT | 1c95948d001a,35bd7407ee25,59899c6091b5,65a93b
 PyPI | shellingham | 1.5.4 | ISC License | a9302b181642 | https://pypi.org/project/shellingham/1.5.4/
 PyPI | six | 1.17.0 | MIT | 0a088cc4562b | https://pypi.org/project/six/1.17.0/
 PyPI | sniffio | 1.3.1 | MIT OR Apache-2.0 | 34c2402bc2c1,43070e2d4e53,e0d047cdba60 | https://pypi.org/project/sniffio/1.3.1/
-PyPI | soupsieve | 2.8.4 | MIT | 13d942afc8f2 | https://pypi.org/project/soupsieve/2.8.4/
+PyPI | soupsieve | 4.1.5 | MIT | 13d942afc8f2 | https://pypi.org/project/soupsieve/4.1.5/
 PyPI | sqlite-vec | 0.1.9 | MIT License, Apache License, Version 2.0 | 43070e2d4e53,6707baa83c08 | https://pypi.org/project/sqlite-vec/0.1.9/
 PyPI | sse-starlette | 3.4.5 | BSD-3-Clause | 2264dbd1c52a,e8ab223dc95d | https://pypi.org/project/sse-starlette/3.4.5/
-PyPI | starlette | 1.2.1 | BSD-3-Clause | 9ff10c70ada8 | https://pypi.org/project/starlette/1.2.1/
+PyPI | starlette | 1.10.0 | BSD-3-Clause | 9ff10c70ada8 | https://pypi.org/project/starlette/1.10.0/
 PyPI | tiktoken | 0.13.0 | MIT | d197968207e8 | https://pypi.org/project/tiktoken/0.13.0/
 PyPI | tokenizers | 0.23.1 | Apache Software License | 43070e2d4e53 | https://pypi.org/project/tokenizers/0.23.1/
 PyPI | tqdm | 4.67.3 | MPL-2.0 AND MIT | c56d57b2d50f | https://pypi.org/project/tqdm/4.67.3/
@@ -636,16 +636,15 @@ PyPI | typing-extensions | 4.16.0 | PSF-2.0 | 0e700f6605c5 | https://pypi.org/pr
 PyPI | typing-inspection | 0.4.2 | MIT | 0f6507c2474c | https://pypi.org/project/typing-inspection/0.4.2/
 PyPI | tzdata | 2026.2 | Apache-2.0 | 43070e2d4e53,cd6a56aa134c | https://pypi.org/project/tzdata/2026.2/
 PyPI | tzlocal | 5.3.1 | MIT | b013febaa6a3 | https://pypi.org/project/tzlocal/5.3.1/
-PyPI | urllib3 | 2.7.0 | MIT | 10ab1c6afed6 | https://pypi.org/project/urllib3/2.7.0/
+PyPI | urllib3 | 2.8.1 | MIT | 10ab1c6afed6 | https://pypi.org/project/urllib3/2.8.1/
 PyPI | uvicorn | 0.49.0 | BSD-3-Clause | 14bf3f378eba | https://pypi.org/project/uvicorn/0.49.0/
 PyPI | uvloop | 0.22.1 | MIT License | 5cb0b69e4d41,8a64ed9070ce | https://pypi.org/project/uvloop/0.22.1/
 PyPI | watchfiles | 1.2.0 | MIT | a8ac6a4f13b2 | https://pypi.org/project/watchfiles/1.2.0/
 PyPI | websockets | 16.0 | BSD-3-Clause | b4802610e021 | https://pypi.org/project/websockets/16.0/
-PyPI | yarl | 1.24.2 | Apache-2.0 | 02d1e0aac3f0,43070e2d4e53 | https://pypi.org/project/yarl/1.24.2/
+PyPI | yarl | 1.25.1 | Apache-2.0 | 02d1e0aac3f0,43070e2d4e53 | https://pypi.org/project/yarl/1.25.1/
 PyPI | yt-dlp | 2026.7.4 | Unlicense | ca2abdf69588 | https://pypi.org/project/yt-dlp/2026.7.4/
 PyPI | zipp | 4.1.0 | MIT | 65a93b2a7c8b | https://pypi.org/project/zipp/4.1.0/
 npm | @babel/runtime | 7.29.7 | MIT | 8f08c824b2bb | https://www.npmjs.com/package/@babel/runtime/v/7.29.7
-npm | @remix-run/router | 1.23.3 | MIT | 9bd42e9ab2f8 | https://www.npmjs.com/package/@remix-run/router/v/1.23.3
 npm | @tanstack/query-core | 5.101.0 | MIT | 277d2a8e4597 | https://www.npmjs.com/package/@tanstack/query-core/v/5.101.0
 npm | @tanstack/react-query | 5.101.0 | MIT | 277d2a8e4597 | https://www.npmjs.com/package/@tanstack/react-query/v/5.101.0
 npm | @tauri-apps/api | 2.11.0 | Apache-2.0 OR MIT | 59899c6091b5,89ff9689dcf9 | https://www.npmjs.com/package/@tauri-apps/api/v/2.11.0
@@ -657,6 +656,7 @@ npm | @types/prop-types | 15.7.15 | MIT | d9a1b1e30d63 | https://www.npmjs.com/p
 npm | @types/react | 18.3.30 | MIT | d9a1b1e30d63 | https://www.npmjs.com/package/@types/react/v/18.3.30
 npm | class-variance-authority | 0.7.1 | Apache-2.0 | 61267b6201e0 | https://www.npmjs.com/package/class-variance-authority/v/0.7.1
 npm | clsx | 2.1.1 | MIT | 3d5b63706380 | https://www.npmjs.com/package/clsx/v/2.1.1
+npm | cookie | 1.1.1 | MIT | b970cfe4a7f3 | https://www.npmjs.com/package/cookie/v/1.1.1
 npm | csstype | 3.2.3 | MIT | 6a972b33787e | https://www.npmjs.com/package/csstype/v/3.2.3
 npm | html-parse-stringify | 3.0.1 | MIT | 4cfbc1e02d75 | https://www.npmjs.com/package/html-parse-stringify/v/3.0.1
 npm | i18next | 26.3.1 | MIT | 95745ba564f1 | https://www.npmjs.com/package/i18next/v/26.3.1
@@ -666,9 +666,10 @@ npm | lucide-react | 0.460.0 | ISC | 092a9de2ea14 | https://www.npmjs.com/packag
 npm | react | 18.3.1 | MIT | a80c79b8f80e | https://www.npmjs.com/package/react/v/18.3.1
 npm | react-dom | 18.3.1 | MIT | a80c79b8f80e | https://www.npmjs.com/package/react-dom/v/18.3.1
 npm | react-i18next | 17.0.8 | MIT | a7748879aa4d | https://www.npmjs.com/package/react-i18next/v/17.0.8
-npm | react-router | 6.30.4 | MIT | 9bd42e9ab2f8 | https://www.npmjs.com/package/react-router/v/6.30.4
-npm | react-router-dom | 6.30.4 | MIT | 9bd42e9ab2f8 | https://www.npmjs.com/package/react-router-dom/v/6.30.4
+npm | react-router | 7.18.8 | MIT | 9bd42e9ab2f8 | https://www.npmjs.com/package/react-router/v/7.18.8
+npm | react-router-dom | 7.18.8 | MIT | 9bd42e9ab2f8 | https://www.npmjs.com/package/react-router-dom/v/7.18.8
 npm | scheduler | 0.23.2 | MIT | a80c79b8f80e | https://www.npmjs.com/package/scheduler/v/0.23.2
+npm | set-cookie-parser | 2.7.3 | MIT | 1798ebfcb7e5 | https://www.npmjs.com/package/set-cookie-parser/v/2.7.3
 npm | tailwind-merge | 2.6.1 | MIT | b25c1d68b353 | https://www.npmjs.com/package/tailwind-merge/v/2.6.1
 npm | typescript | 5.9.3 | Apache-2.0 | d446a8c73d7b | https://www.npmjs.com/package/typescript/v/5.9.3
 npm | use-sync-external-store | 1.6.0 | MIT | cf9b17822d1f | https://www.npmjs.com/package/use-sync-external-store/v/1.6.0
@@ -26118,3 +26119,53 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+===== b970cfe4a7f3 =====
+
+(The MIT License)
+
+Copyright (c) 2012-2014 Roman Shtylman <shtylman@gmail.com>
+Copyright (c) 2015 Douglas Christopher Wilson <doug@somethingdoug.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+===== 1798ebfcb7e5 =====
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Nathan Friedly <nathan@nfriedly.com> (http://nfriedly.com/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
