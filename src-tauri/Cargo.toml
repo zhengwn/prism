@@ -19,7 +19,7 @@ native-smoke = ["bundled-sidecar", "tauri/custom-protocol"]
 tauri-build = { version = "2.0", features = [] }
 
 [dependencies]
-tauri = { version = "2.1", features = [] }
+tauri = { version = "2.13.1", features = [] }
 tauri-plugin-shell = "2.0"
 # v0.5: OS notifications when a background sync brings in new items. The
 # JS side (@tauri-apps/plugin-notification) drives it; this registers the

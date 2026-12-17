@@ -13,6 +13,8 @@
 
 ### Security · 安全
 
+- Updated Tauri and the GTK dependency chain to use a patched GLib binding. Refreshed cookie handling, Python packaging and frontend tooling. 升级 Tauri 与 GTK 依赖链，更新 cookie、multidict、setuptools、i18next 及前端开发工具，修复中低危依赖告警。
+
 - Patched high-severity advisories in Python services, React Router and frontend build dependencies. Source installs require Python 3.11.5 or newer for Soup Sieve 4. 更新 Python 服务、React Router 和前端构建工具的高危依赖。源码安装最低要求为 Python 3.11.5，桌面安装包仍自带运行时。
 
 - Updated the locked Python runtime and frontend toolchain dependencies affected by critical advisories. 升级 AnyIO、Brotli、Certifi、Pillow 和 PyJWT，更新 Vite、Vitest 与 concurrently，移除旧测试线程池依赖。已安装的旧版桌面包需要重新构建或更新才能获得修复。
