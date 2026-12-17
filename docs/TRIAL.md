@@ -69,6 +69,7 @@ Windows 若选择了其他安装位置，替换命令路径。若指定其他数
 从仓库根目录安装已有依赖，按本机平台运行 `npm run package:mac` 或 `npm run package:windows`。构建脚本按 Rust 主机架构冻结程序。Windows 需要 x64 Python 和 MSVC Rust 工具链，构建阶段需要获取 NSIS 和 WebView2 安装资源。输出安装包旁的 SHA-256 文件由构建脚本生成。
 
 - `npm run test:package` 验证冻结程序。默认使用 v0.5.0 的 Schema v6 测试结构。传入 `-- --legacy "/path/to/old/prism-sidecar"` 可让真实旧版程序生成隔离样本。
+- `npm run test:package -- --providers` 额外使用本机 RSS 和模拟模型接口，分别验证冻结程序中的 DeepSeek、MiniMax 提炼路径。测试只使用临时凭据和合成文章。
 - `npm run test:native` 构建独立调试壳并用原生 WebView 执行探针，使用临时配置、合成密钥和本机 RSS，不调用付费模型。测试会产生一条本机通知。通知插件接受请求仍需人工观察系统横幅。
 - Desktop trial 工作流在两个平台分别制作、校验、安装并启动正式程序，运行原生探针和 MCP 检查，再交换合成备份进行双向恢复比对。它只保留短期构建产物，不创建 GitHub Release。Windows 自动安装和正式程序启动脚本仅用于一次性托管运行器。
 - 真正的干净机器验收还需在两台未安装开发工具的目标设备上完成启动、同步、浏览简报、打开引用、退出及 MCP 接入。限制子进程 PATH 的测试不能替代该步骤。
