@@ -545,14 +545,14 @@ PyPI | aiosqlite | 0.22.1 | MIT License | 40192e1dbe2b | https://pypi.org/projec
 PyPI | altgraph | 0.17.5 | MIT | 6aedd24b2bb1 | https://pypi.org/project/altgraph/0.17.5/
 PyPI | annotated-doc | 0.0.4 | MIT | 0da972615f05 | https://pypi.org/project/annotated-doc/0.0.4/
 PyPI | annotated-types | 0.7.0 | MIT License | 619f08e5fe77 | https://pypi.org/project/annotated-types/0.7.0/
-PyPI | anyio | 4.13.0 | MIT | 727146bee6c9 | https://pypi.org/project/anyio/4.13.0/
+PyPI | anyio | 4.16.0 | MIT | 727146bee6c9 | https://pypi.org/project/anyio/4.16.0/
 PyPI | apscheduler | 3.11.2 | MIT | e5746ced22f7 | https://pypi.org/project/apscheduler/3.11.2/
 PyPI | asgi-lifespan | 2.1.0 | MIT | 20bbf78089ce | https://pypi.org/project/asgi-lifespan/2.1.0/
 PyPI | attrs | 26.1.0 | MIT | dcddd92aa99c | https://pypi.org/project/attrs/26.1.0/
 PyPI | beautifulsoup4 | 4.15.0 | MIT License | 2822fa98fd27,d00b78b78a53 | https://pypi.org/project/beautifulsoup4/4.15.0/
 PyPI | bilibili-api-python | 17.4.1 | GPL-3.0-or-later | 8b1ba204bb69 | https://pypi.org/project/bilibili-api-python/17.4.1/
-PyPI | brotli | 1.2.0 | MIT | 2a57418d6b10 | https://pypi.org/project/brotli/1.2.0/
-PyPI | certifi | 2026.5.20 | MPL-2.0 | b5ca961ec84f | https://pypi.org/project/certifi/2026.5.20/
+PyPI | brotli | 1.2.1 | MIT | 2a57418d6b10 | https://pypi.org/project/brotli/1.2.1/
+PyPI | certifi | 2026.11.20 | MPL-2.0 | b5ca961ec84f | https://pypi.org/project/certifi/2026.11.20/
 PyPI | cffi | 2.1.0 | MIT-0 | 15259fd6530a | https://pypi.org/project/cffi/2.1.0/
 PyPI | charset-normalizer | 3.4.7 | MIT | 4867fa6c6a50 | https://pypi.org/project/charset-normalizer/3.4.7/
 PyPI | click | 8.4.1 | BSD-3-Clause | ddab6a3a953e | https://pypi.org/project/click/8.4.1/
@@ -591,7 +591,7 @@ PyPI | multidict | 6.7.1 | Apache License 2.0 | 160c969336a8 | https://pypi.org/
 PyPI | openai | 2.41.0 | Apache-2.0 | fe1e1287b46e | https://pypi.org/project/openai/2.41.0/
 PyPI | packaging | 26.2 | Apache-2.0 OR BSD-2-Clause | 59899c6091b5,afceb0fbc62b,e4dce5f35b25 | https://pypi.org/project/packaging/26.2/
 PyPI | pefile | 2024.8.26 | MIT | d79c2b7f75de | https://pypi.org/project/pefile/2024.8.26/
-PyPI | pillow | 12.2.0 | MIT-CMU | 240a5e5a60a0 | https://pypi.org/project/pillow/12.2.0/
+PyPI | pillow | 13.0.0 | MIT-CMU | 62b280c1bcf9 | https://pypi.org/project/pillow/13.0.0/
 PyPI | pluggy | 1.6.0 | MIT | 8360099724c6 | https://pypi.org/project/pluggy/1.6.0/
 PyPI | propcache | 0.5.2 | Apache-2.0 | 02d1e0aac3f0,43070e2d4e53 | https://pypi.org/project/propcache/0.5.2/
 PyPI | pycparser | 3.0 | BSD-3-Clause | 7e984d06cb3a | https://pypi.org/project/pycparser/3.0/
@@ -602,7 +602,7 @@ PyPI | pydantic-settings | 2.14.2 | MIT | 320581dcd3d3 | https://pypi.org/projec
 PyPI | pygments | 2.20.0 | BSD-2-Clause | 9e5f831c2d82,e0a04358a9a9 | https://pypi.org/project/pygments/2.20.0/
 PyPI | pyinstaller | 6.21.0 | GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones) | fd1ffa8eb114 | https://pypi.org/project/pyinstaller/6.21.0/
 PyPI | pyinstaller-hooks-contrib | 2026.6 | Apache Software License, GNU General Public License v2 (GPLv2) | e0f26791e2ae | https://pypi.org/project/pyinstaller-hooks-contrib/2026.6/
-PyPI | pyjwt | 2.13.0 | MIT | 040d4219e942,52ed20e3145e | https://pypi.org/project/pyjwt/2.13.0/
+PyPI | pyjwt | 2.15.1 | MIT | 040d4219e942,52ed20e3145e | https://pypi.org/project/pyjwt/2.15.1/
 PyPI | pytest | 9.0.3 | MIT | f62c36bc71fe | https://pypi.org/project/pytest/9.0.3/
 PyPI | pytest-asyncio | 1.4.0 | Apache-2.0 | 6dc0e068dcf3 | https://pypi.org/project/pytest-asyncio/1.4.0/
 PyPI | python-dateutil | 2.9.0.post0 | Dual License | ba00f51a0d92 | https://pypi.org/project/python-dateutil/2.9.0.post0/
@@ -632,7 +632,7 @@ PyPI | tiktoken | 0.13.0 | MIT | d197968207e8 | https://pypi.org/project/tiktoke
 PyPI | tokenizers | 0.23.1 | Apache Software License | 43070e2d4e53 | https://pypi.org/project/tokenizers/0.23.1/
 PyPI | tqdm | 4.67.3 | MPL-2.0 AND MIT | c56d57b2d50f | https://pypi.org/project/tqdm/4.67.3/
 PyPI | typer | 0.25.1 | MIT | 2bc9b40bd7b1 | https://pypi.org/project/typer/0.25.1/
-PyPI | typing-extensions | 4.15.0 | PSF-2.0 | 0e700f6605c5 | https://pypi.org/project/typing-extensions/4.15.0/
+PyPI | typing-extensions | 4.16.0 | PSF-2.0 | 0e700f6605c5 | https://pypi.org/project/typing-extensions/4.16.0/
 PyPI | typing-inspection | 0.4.2 | MIT | 0f6507c2474c | https://pypi.org/project/typing-inspection/0.4.2/
 PyPI | tzdata | 2026.2 | Apache-2.0 | 43070e2d4e53,cd6a56aa134c | https://pypi.org/project/tzdata/2026.2/
 PyPI | tzlocal | 5.3.1 | MIT | b013febaa6a3 | https://pypi.org/project/tzlocal/5.3.1/
@@ -2509,7 +2509,7 @@ Vaibhav Mule <vaibhavmule135@gmail.com>
 issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 
-===== 240a5e5a60a0 =====
+===== 62b280c1bcf9 =====
 
 The Python Imaging Library (PIL) is
 
@@ -3871,6 +3871,57 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+----
+
+TCL_TK
+
+This software is copyrighted by the Regents of the University
+of California, Sun Microsystems, Inc., Scriptics Corporation,
+and other parties. The following terms apply to all files
+associated with the software unless explicitly disclaimed in
+individual files.
+
+The authors hereby grant permission to use, copy, modify,
+distribute, and license this software and its documentation
+for any purpose, provided that existing copyright notices are
+retained in all copies and that this notice is included
+verbatim in any distributions. No written agreement, license,
+or royalty fee is required for any of the authorized uses.
+Modifications to this software may be copyrighted by their
+authors and need not follow the licensing terms described
+here, provided that the new terms are clearly indicated on
+the first page of each file where they apply.
+
+IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO
+ANY PARTY FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR
+CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OF THIS
+SOFTWARE, ITS DOCUMENTATION, OR ANY DERIVATIVES THEREOF, EVEN
+IF THE AUTHORS HAVE BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, AND NON-INFRINGEMENT. THIS SOFTWARE IS PROVIDED ON
+AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE NO
+OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES,
+ENHANCEMENTS, OR MODIFICATIONS.
+
+GOVERNMENT USE: If you are acquiring this software on behalf
+of the U.S. government, the Government shall have only
+"Restricted Rights" in the software and related documentation
+as defined in the Federal Acquisition Regulations (FARs) in
+Clause 52.227.19 (c) (2). If you are acquiring the software
+on behalf of the Department of Defense, the software shall be
+classified as "Commercial Computer Software" and the
+Government shall have only "Restricted Rights" as defined in
+Clause 252.227-7013 (c) (1) of DFARs. Notwithstanding the
+foregoing, the authors grant the U.S. Government and others
+acting in its behalf permission to use and distribute the
+software in accordance with the terms specified in this
+license
 
 
 ----

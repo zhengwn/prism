@@ -13,6 +13,8 @@
 
 ### Security · 安全
 
+- Updated the locked Python runtime and frontend toolchain dependencies affected by critical advisories. 升级 AnyIO、Brotli、Certifi、Pillow 和 PyJWT，更新 Vite、Vitest 与 concurrently，移除旧测试线程池依赖。已安装的旧版桌面包需要重新构建或更新才能获得修复。
+
 - Restrict desktop content sources, require a click before loading an external player and validate loopback hosts and browser origins. 桌面窗口限制脚本与网络来源，外部播放器改为点击后加载，本机接口检查主机与网页来源。
 - Updated feedparser to 6.0.14 and replaced the legacy SGML dependency. 依赖许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
