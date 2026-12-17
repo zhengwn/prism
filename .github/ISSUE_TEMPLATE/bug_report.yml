@@ -1,0 +1,32 @@
+name: Bug report · 问题反馈
+description: Report a reproducible problem with synthetic data / 使用虚构数据描述问题
+body:
+  - type: markdown
+    attributes:
+      value: "For security issues use SECURITY.md. 安全问题请私下报告。请勿上传日志原件、令牌、客户端配置、数据库或备份。"
+  - type: input
+    id: version
+    attributes:
+      label: Build and platform · 版本、系统和架构
+      placeholder: "1.0.0, macOS arm64, commit or SHA-256"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps with synthetic data · 用虚构数据复现
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results · 预期与实际结果
+    validations:
+      required: true
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Privacy · 隐私
+      options:
+        - label: I removed secrets and personal information. 已移除凭据和个人资料。
+          required: true

@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/prism-sidecar"],
+    "resources": {
+      "../python/build/reference/": "docs/",
+      "resources/mcp.macos.json": "mcp/macos.json",
+      "resources/mcp.windows.json": "mcp/windows.json",
+      "../skills/prism-knowledge-base/SKILL.md": "mcp/prism-knowledge-base/SKILL.md"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller" },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

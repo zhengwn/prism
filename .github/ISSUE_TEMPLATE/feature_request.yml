@@ -1,0 +1,20 @@
+name: Feature request · 功能建议
+description: Describe a workflow and how to verify it / 描述使用场景与验收方法
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do? · 你想完成什么？
+      description: Use an example without private data. 请使用虚构示例。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like? · 怎样判断问题已解决？
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Offline use, permissions or migration · 离线、权限或迁移要求

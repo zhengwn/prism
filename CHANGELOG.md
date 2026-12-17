@@ -1,0 +1,21 @@
+# Changelog · 版本变化
+
+## Unreleased · 1.0.0 开发中
+
+尚未正式发布。历史试用包请按[验收记录](docs/ACCEPTANCE.md)中的日期与校验值区分。
+
+### Added · 新增
+
+- Offline Markdown notes, optional supporting material and revision history. 随手记无需标题、来源或模型密钥。
+- Article-backed knowledge units with exact passages and versioned comparisons. 引文可定位到原文，修订后可重新核验。
+- Project-scoped MCP connections, task context and proposed edits. 按项目授权，分别审核入库和确认结论。
+- Chinese and English walkthroughs with synthetic examples. 新增中英文介绍和示例截图。
+
+### Security · 安全
+
+- Restrict desktop content sources, require a click before loading an external player and validate loopback hosts and browser origins. 桌面窗口限制脚本与网络来源，外部播放器改为点击后加载，本机接口检查主机与网页来源。
+- Updated feedparser to 6.0.14 and replaced the legacy SGML dependency. 依赖许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+### Migration · 升级
+
+Schema v15 and backup format v8. Keep a cold copy before upgrading. A restore replaces current data and revokes project connections. Older backup formats omit newer record types. 备份含明文资料，请先阅读[升级与恢复指南](docs/TRIAL.md)。
