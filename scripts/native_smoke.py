@@ -57,6 +57,11 @@ def run(binary: Path) -> None:
             WEBVIEW2_USER_DATA_FOLDER=str(root / "webview"),
         )
         if WIN:
+            # The hosted desktop can be occluded while the probe is running.
+            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+                "--disable-background-timer-throttling --disable-renderer-backgrounding "
+                "--disable-backgrounding-occluded-windows"
+            )
             for folder, relative in (("LOCALAPPDATA", "Local"), ("APPDATA", "Roaming")):
                 path = root / relative
                 path.mkdir()
@@ -78,6 +83,11 @@ def run(binary: Path) -> None:
             )
             try:
                 code = proc.wait(timeout=330)
+            except subprocess.TimeoutExpired as exc:
+                progress = data / "native-phase.txt"
+                phase = progress.read_text(encoding="utf-8") if progress.is_file() else "before startup"
+                finished = (data / "native-result.json").is_file()
+                raise TimeoutError(f"WebView timeout in {phase}, result recorded={finished}") from exc
             finally:
                 stop(proc)
         diagnostics = log.read_text(encoding="utf-8", errors="replace")
