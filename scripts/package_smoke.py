@@ -54,6 +54,10 @@ def isolated_env(home: Path) -> dict[str, str]:
     env = {
         key: os.environ[key]
         for key in (
+            # Windows expands %SystemDrive% when locating the shared shell
+            # cache. An unresolved path becomes relative to the probe's cwd.
+            "SYSTEMDRIVE",
+            "PROGRAMDATA",
             "SYSTEMROOT",
             "WINDIR",
             "TEMP",

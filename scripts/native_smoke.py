@@ -93,7 +93,9 @@ def run(binary: Path) -> None:
         assert (data / "keystore.key").stat().st_size == 32
         assert (data / "data.db").is_file()
         assert len(list((data / "backups").glob("prism-*.json"))) == 1
-        print("Isolated keystore, native shell exit and Sidecar port cleanup OK")
+        if WIN:
+            assert not (root / "%SystemDrive%").exists(), "unexpanded Windows cache path"
+    print("Isolated keystore, native shell exit, profile and Sidecar port cleanup OK")
 
 
 if __name__ == "__main__":
