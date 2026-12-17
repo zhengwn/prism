@@ -8,7 +8,7 @@ Suppose a checkout request timed out. Can you retry it without creating a second
 
 ![A retry policy linked to the highlighted paragraph in its source](docs/screenshots/knowledge-en.png)
 
-**1.0.0 is in development.** There is no stable release yet. Local desktop testing has focused on Apple Silicon Macs. The current Windows build and clean-machine migration still need verification. [Build history in Chinese](docs/ACCEPTANCE.md)
+**1.0.0 is in development.** There is no stable release yet. Hosted macOS ARM64 and Windows x64 runners passed installation and two-way backup restoration. Upgrading older Windows installations and testing on clean devices are still pending. [Build history in Chinese](docs/ACCEPTANCE.md)
 
 ## Run from source
 
@@ -37,6 +37,8 @@ Both screenshots show the application with synthetic data.
 
 ## Connect an agent
 
+[Try the two-client walkthrough](docs/PROJECT_EXAMPLE.md#english-walkthrough). Save a packaging failure in one client and retrieve the tested fix and its limits in another.
+
 For project access, open **Settings → Integrations → Project connections** in the desktop app. Select a project and grant read-only access, submission with review or direct additions. Store the one-time configuration privately. Create a separate connection for each client.
 
 Use `prism_get_context` to find relevant records and `prism_get_knowledge` to verify the revision. Authorized writers can use `prism_capture` or `prism_save_experience`. With explicit permission, `prism_update_knowledge` proposes a correction for human review. Revocation applies to the next call.
@@ -44,6 +46,14 @@ Use `prism_get_context` to find relevant records and `prism_get_knowledge` to ve
 The separate **general connection** can read articles and cited knowledge units and manage subscriptions and webhooks. Omit it if you only want project access. See the [MCP guide](skills/prism-knowledge-base/README.md) and [tool reference in Chinese](docs/REFERENCE.md).
 
 ## Data and network use
+
+| Operation | Requirements |
+| --- | --- |
+| Notes, keyword search, citations, revisions, backups and project MCP tools | Work offline without a model key. An external MCP client may use its own paid service. |
+| Feed sync, links and video players | Contact the chosen hosts. Private feeds may require their own credentials. |
+| Online summaries and generated answers | Require a configured provider and permission. Provider charges may apply. |
+| Embeddings and semantic search | Require MiniMax credentials and the local vector extension. Embeddings may incur charges. |
+| Webhooks | Contact an enabled endpoint. No model key required. |
 
 - The local SQLite database defaults to `~/.prism/data.db`. The database and JSON backups contain plaintext. The desktop app encrypts model credentials separately. Restoring a backup replaces library data and revokes project connections.
 - A new profile includes sample subscriptions. Syncing contacts feed hosts. Embedded video players connect only when explicitly loaded. A connected agent may forward results to its own provider.

@@ -8,6 +8,7 @@
 | --- | --- |
 | 安装、更新、迁移或回退 | [试用指南](TRIAL.md) · [验收记录](ACCEPTANCE.md) |
 | 阅读 AI 资讯、保存经验、核对出处 | [使用手册](MANUAL.md) · [知识提炼与验收](KNOWLEDGE.md) |
+| 在两个客户端间复用经验 | [中文实例与英文步骤](PROJECT_EXAMPLE.md) |
 | 让 Agent 查证已有知识 | [MCP 接入](TRIAL.md#接入-agent) · [接口参考](REFERENCE.md) · [Skill 安装](../skills/prism-knowledge-base/README.md) |
 | 了解哪些数据会离开设备 | [隐私说明](PRIVACY.md) · [服务条款草案](TERMS.md) |
 | 了解这次构建与上次的差异 | [开发版说明](RELEASE.md) · [本地实测](../README.md#本地验证结果) |

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="name desc">
+  <title id="name">Prism</title>
+  <desc id="desc">A local-first knowledge base for people and AI agents. A white beam splits into five rays.</desc>
+  <defs>
+    <radialGradient id="night" cx="74%" cy="48%" r="68%">
+      <stop stop-color="#282054"/><stop offset=".66" stop-color="#10152E"/><stop offset="1" stop-color="#0B1020"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" x2=".9" y1="0" y2="1">
+      <stop stop-color="#EAF8FF" stop-opacity=".33"/><stop offset=".5" stop-color="#8097FF" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#8B6ED8" stop-opacity=".35"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#BABCF9" opacity=".18"/>
+    </pattern>
+    <filter id="glow" x="-60%" width="220%" y="-60%" height="220%">
+      <feGaussianBlur stdDeviation="13"/>
+    </filter>
+    <g id="spectrum" fill="none" stroke-width="6" stroke-linecap="round">
+      <path d="M1005 320L1182 108" stroke="#A855F7"/>
+      <path d="M1005 320L1182 214" stroke="#3B82F6"/>
+      <path d="M1005 320H1182" stroke="#10B981"/>
+      <path d="M1005 320L1182 426" stroke="#F59E0B"/>
+      <path d="M1005 320L1182 532" stroke="#EF4444"/>
+    </g>
+  </defs>
+  <rect width="1280" height="640" fill="url(#night)"/>
+  <rect x="625" width="655" height="640" fill="url(#grid)"/>
+  <g font-family="Helvetica Neue, Arial, sans-serif">
+    <text x="87" y="259" font-size="142" font-weight="700" letter-spacing="-7" fill="white">Prism</text>
+    <g fill="#E1E6FA" font-size="39" letter-spacing="-.7">
+      <text x="92" y="342">A local-first knowledge base</text>
+      <text x="92" y="396">for people and AI agents.</text>
+    </g>
+    <text x="94" y="505" font-size="19" font-weight="500" letter-spacing="3.2" fill="#A9B3DC">DESKTOP  ·  MARKDOWN  ·  MCP</text>
+  </g>
+  <use href="#spectrum" filter="url(#glow)"/>
+  <use href="#spectrum"/>
+  <path d="M650 203L825 320H1005" stroke="#CBEFFF" stroke-width="10" filter="url(#glow)" fill="none"/>
+  <path d="M650 203L825 320H1005" stroke="white" stroke-width="5" fill="none" stroke-linejoin="round"/>
+  <circle cx="650" cy="203" r="7" fill="white"/>
+  <path d="M755 124L1005 320L755 516Z" stroke="#F6FAFF" stroke-width="7" fill="url(#glass)" stroke-linejoin="round"/>
+  <path d="M755 124L825 320L755 516M825 320L1005 320" fill="none" stroke="#F6FAFF" stroke-width="2" opacity=".44"/>
+  <circle cx="1005" cy="320" r="8" fill="white"/>
+  <circle cx="1182" cy="108" r="9" fill="#A855F7"/><circle cx="1182" cy="214" r="9" fill="#3B82F6"/>
+  <circle cx="1182" cy="320" r="9" fill="#10B981"/><circle cx="1182" cy="426" r="9" fill="#F59E0B"/>
+  <circle cx="1182" cy="532" r="9" fill="#EF4444"/>
+</svg>
