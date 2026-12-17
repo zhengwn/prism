@@ -12,7 +12,7 @@ Suppose a checkout request timed out. Can you retry it without creating a second
 
 ## Run from source
 
-Install Node.js 22+, Python 3.11.5+, uv, Rust 1.95+ and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. From the repository root, run
+Install Node.js (22.x starting at 22.12, 24.x or 26+), Python 3.11.5+, uv, Rust 1.95+ and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. From the repository root, run
 
 ```sh
 npm ci

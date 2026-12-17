@@ -66,7 +66,7 @@ pub fn api_token() -> &'static str {
         use base64::Engine as _;
         use rand::RngCore;
         let mut bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut bytes);
+        rand::rng().fill_bytes(&mut bytes);
         // URL_SAFE_NO_PAD keeps it header- and query-string-safe.
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     })

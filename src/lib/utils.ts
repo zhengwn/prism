@@ -17,7 +17,10 @@ export function parseHttpUrl(value: string, allowCredentials = false): URL | nul
 
 /** Minimal shape of react-i18next's `t()` — avoids pulling an i18next
  * dependency into this module just for a type. */
-type Translate = (key: string, opts?: Record<string, unknown>) => string;
+type Translate = {
+  (key: string): string;
+  (key: string, opts: { count: number }): string;
+};
 
 /**
  * Format a date as a human-readable relative time string.
