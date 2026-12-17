@@ -1,6 +1,6 @@
 # Prism Sidecar
 
-Python 3.11+ 后端负责采集、提炼、知识单元、问答、备份和 MCP。HTTP 与 stdio 是两个进程，共享 SQLite。产品方向见[定位](../docs/PRODUCT.md)，已实现行为见[架构](../docs/ARCHITECTURE.md)。
+Python 3.11.5+ 后端负责采集、提炼、知识单元、问答、备份和 MCP。HTTP 与 stdio 是两个进程，共享 SQLite。产品方向见[定位](../docs/PRODUCT.md)，已实现行为见[架构](../docs/ARCHITECTURE.md)。
 
 ## 跑起来
 

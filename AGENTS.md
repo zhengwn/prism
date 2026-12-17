@@ -16,7 +16,7 @@ Prism 是本地优先的个人知识底座，人通过日常应用使用，Agent
 - **Rust 只负责三类工作。** Tauri 2 桌面壳、Sidecar 生命周期与环境注入、密钥存储与相关 IPC。不要用 Tauri 命令或新 Rust crate 包装可由 Sidecar 完成的业务。确需超出这三类职责时先征得用户同意。
 - **前端**负责交互和展示。通过 `src/lib/api.ts` 调用 Sidecar。共享字段同时更新 Python Pydantic 模型与 `src/types/index.ts`，保持 camelCase 响应和现有查询参数兼容。
 - **数据变更**沿用 `db.py` 的迁移机制和 `store/_tx.py` 的写事务。验证新库初始化与旧库升级，保留用户数据。修改同步时区分抓取、入库和提炼失败，检查部分成功、重试去重和首次回溯窗口。
-- Python 3.11+ 使用类型注解和 Pydantic v2 数据模型。Rust 使用 edition 2021、Rust 1.95+ 和现有 `tauri::Builder` 模式。
+- Python 3.11.5+ 使用类型注解和 Pydantic v2 数据模型。Rust 使用 edition 2021、Rust 1.95+ 和现有 `tauri::Builder` 模式。
 
 ## 前端约定
 
