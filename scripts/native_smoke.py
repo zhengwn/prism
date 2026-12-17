@@ -9,6 +9,9 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from package_smoke import (
@@ -38,6 +41,28 @@ def build_probe() -> None:
     )
 
 
+@contextmanager
+def probe_profile() -> Iterator[Path]:
+    # WebView2's browser process may briefly own metrics files after the
+    # Tauri window exits. Retry only transient Windows filesystem errors.
+    profile = tempfile.TemporaryDirectory(prefix="Prism WebView ")
+    root = Path(profile.name).resolve()
+    try:
+        yield root
+    finally:
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                profile.cleanup()
+                if root.exists():
+                    raise RuntimeError("WebView test profile was not removed")
+                break
+            except OSError as exc:
+                if not WIN or getattr(exc, "winerror", None) not in (5, 32, 33, 145) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+
+
 def run(binary: Path) -> None:
     name = "prism.exe" if WIN else "prism"
     probe = ROOT / "src-tauri/target/debug" / name
@@ -49,8 +74,7 @@ def run(binary: Path) -> None:
         if not WIN:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", PROBE_PORT))  # Never reuse another app's listener.
-    with tempfile.TemporaryDirectory(prefix="Prism WebView ") as tmp, fixture() as port:
-        root = Path(tmp).resolve()
+    with probe_profile() as root, fixture() as port:
         env = isolated_env(root)
         env.update(
             PRISM_FIXTURE_PORT=str(port),
