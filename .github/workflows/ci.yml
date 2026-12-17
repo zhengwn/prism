@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # concurrently@10 requires node >=22 (see package.json engines);
           # everything else is satisfied by 18+, so 22 is the floor.
@@ -93,7 +93,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # concurrently@10 requires node >=22 (see package.json engines);
           # everything else is satisfied by 18+, so 22 is the floor.
