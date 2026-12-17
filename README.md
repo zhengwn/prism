@@ -8,7 +8,7 @@
 
 ![Prism 知识库中的重试方法、适用条件与高亮原文](docs/screenshots/knowledge-zh.png)
 
-**1.0.0 开发中，尚未正式发布。** 目前支持从源码运行。macOS Apple Silicon 已完成多轮本机试用，当前 Windows 构建和干净系统间迁移仍待验证。[版本变化](CHANGELOG.md) · [验收记录](docs/ACCEPTANCE.md)
+**1.0.0 开发中，尚未正式发布。** 可以从源码运行。macOS ARM64、Windows x64 已通过托管环境安装和双向备份恢复测试，真实旧版 Windows 升级和干净设备迁移仍待验收。[版本变化](CHANGELOG.md) · [验收记录](docs/ACCEPTANCE.md)
 
 ## Quick Start
 
@@ -39,12 +39,22 @@ npm run tauri:dev
 
 ## 隐私与备份
 
+| 操作 | 网络与费用 |
+| --- | --- |
+| 随手记、本地关键词检索、引文核对、修订、备份、项目 MCP 工具 | 可离线执行，Prism 不调用模型。外部客户端可能另行联网计费 |
+| 同步、打开原文或加载视频 | 访问来源站点，无需模型密钥。私有来源可能要求自己的凭据 |
+| 在线摘要和生成回答 | 需要已配置的模型供应商及授权，按供应商规则计费 |
+| 向量索引与语义搜索 | 需要 MiniMax 密钥与本地向量扩展，生成向量可能收费 |
+| Webhook | 配置并启用后向接收端发送数据，无需模型密钥 |
+
 - 默认资料库为 `~/.prism/data.db`。数据库和 JSON 备份含明文资料。模型密钥由桌面端单独加密保存。请勿上传个人数据库、备份、密钥或客户端令牌。
 - 首次启动会预置订阅。抓取会访问来源站点。视频播放器只在点击加载后连接第三方网站。在线提炼、向量化、生成问答和 Webhook 可在「设置 → 数据外发控制」分别关闭。
 - 关闭语义检索和生成回答即可仅用本地关键词核对已有资料。已配置的模型可能按调用收费。具体外发范围见[隐私说明](docs/PRIVACY.md)。
 - 在「设置 → 本地备份」导出 JSON。恢复会替换资料库、保存自动备份并撤销项目连接。新设备需重新授权。详见[备份范围](docs/ARCHITECTURE.md#本地备份)。
 
 ## Agent 接入（MCP）
+
+[跟着示例试一次](docs/PROJECT_EXAMPLE.md) · 让客户端 A 记录打包故障，客户端 B 按任务查到方法与未测平台。你可以审阅建议、纠正记录，再撤销连接。
 
 **项目连接**　在桌面「设置 → 集成 → 项目连接」选择项目和只读、审核后入库或直接新增权限。将仅显示一次的配置保存到可信客户端。在「知识库 → Agent 记录」刷新，查看作者、任务、验证范围和限制，分别操作入库与确认。另一个获授权的客户端可以用 `prism_get_context` 查找同项目的经验，用 `prism_get_knowledge` 核对指定版本。勾选「允许提出修改建议」后，连接可以用 `prism_update_knowledge` 提交建议，由人决定是否采纳。撤销对下一次调用生效。详见[使用手册](docs/MANUAL.md#项目连接)。
 
@@ -69,9 +79,9 @@ claude mcp add prism -- uv --directory /path/to/prism/python run prism-mcp
 | 目标 | 命令 | 产物目录 | 本轮状态 |
 | --- | --- | --- | --- |
 | macOS ARM64 | `npm run package:mac` | `src-tauri/target/release/bundle/dmg/` | 1.0.0 本机试用构建 |
-| Windows x64 | `npm run package:windows` | `src-tauri/target/release/bundle/nsis/` | RC1 托管环境已通过，1.0.0 待验收 |
+| Windows x64 | `npm run package:windows` | `src-tauri/target/release/bundle/nsis/` | 托管环境已通过，旧版升级待验收 |
 
-[Desktop trial 工作流](./.github/workflows/desktop-trial.yml)包含安装、正式壳启动、原生 WebView、独立 MCP 和双向备份迁移测试。它与浏览器模拟测试分开执行。RC1 运行的四项任务全部通过，安装包仅供试用。
+[Desktop trial 工作流](./.github/workflows/desktop-trial.yml)包含安装、正式壳启动、原生 WebView、独立 MCP 和双向备份迁移测试。它与浏览器模拟测试分开执行。安装包仅供试用。
 
 ---
 
@@ -101,33 +111,7 @@ React 与 TypeScript 负责桌面交互。Tauri 2 负责窗口、进程和密钥
 
 ## 本地验证结果
 
-2026-12-16，开源准备批次（macOS ARM64，SHA-256 前八位 `24844a6c`）通过 **640 项测试**，包括 Python 483 项、前端 97 项、Rust 26 项、Chromium 34 项。另行复验了正式壳启停和独立原生 WebView 的内容安全策略、引导、授权与重启。仅限本机验证，详见[验收记录](docs/ACCEPTANCE.md)。
-
-2026-12-16，1.0.0 三阶段 macOS ARM64 本地试用包（SHA-256 前八位 `2e09d96b`）通过 **622 项**自动化测试，包括 Python 471 项、前端 94 项、Rust 26 项、Chromium 31 项。另行验证了正式壳启停、原生 WebView、两个项目 MCP 进程、18 张表恢复、旧库升级和冷备回退。详情与未验证项见[构建与验收记录](docs/ACCEPTANCE.md)。尚未公开发布。
-
-以下为此前 **1.0.0 开发构建（2026-12-16）** 的本机实测快照。下表命令从仓库根目录执行。后续提交的检查项见 [CI 工作流](./.github/workflows/ci.yml)。
-
-| 范围 | 复验命令 | 通过数 |
-| --- | --- | ---: |
-| Python Sidecar | `(cd python && uv run pytest -q)` | 465 |
-| React 与前端逻辑 | `npm test` | 93 |
-| Rust 单元与集成测试 | `(cd src-tauri && cargo test --locked)` | 26 |
-| Playwright 浏览器测试 | `npm run test:e2e` | 28 |
-| **合计** | | **612** |
-
-类型检查、Vite 生产构建、ESLint、Ruff 和 Rust 全目标检查均通过。Playwright 使用模拟后端，覆盖启动与恢复、异常通知、按源和按任务重试、跳过提示、知识单元核对、引文定位、冲突对照、修订恢复和问答纠错。原生 WebView 探针另行执行，不计入表中，具体版本见验收记录。此前的[RC1 双平台自动验收](./docs/ACCEPTANCE.md)不代表 1.0.0 的 Windows 构建结果。
-
-详细工程规范（i18n 强制、theme tokens、commit 规范、安全模型等）见 [`AGENTS.md`](./AGENTS.md)。
-
----
-
-## 品牌 & 文案
-
-- 完整品牌指南：[`BRAND.md`](./BRAND.md)
-- 主 slogan：`Refract the noise. Illuminate the signal.`
-- 中文 slogan：`把 AI 世界，折射给你`
-
----
+2026-12-16 的 macOS ARM64 安全加固批次（SHA-256 前八位 `24844a6c`）通过 **640 项测试**，包括 Python 483 项、前端 97 项、Rust 26 项、Chromium 34 项。正式壳启停、原生 WebView、MCP 与迁移另行验证。历史构建与 GitHub Actions 结果见[验收记录](docs/ACCEPTANCE.md)。
 
 ## License
 

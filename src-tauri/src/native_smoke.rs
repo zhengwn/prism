@@ -25,6 +25,15 @@ pub fn attach(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         use tauri::Manager;
         let app = view.app_handle().clone();
         let path = dir.join("native-result.json");
+        // Only the isolated debug probe uses this file. Never persist arbitrary
+        // browser events, request arguments, or client configuration here.
+        let progress = dir.join("native-phase.txt");
+        view.listen("prism-native-phase", move |event| {
+            let name = event.payload().trim_matches('"');
+            if name.len() <= 32 && name.bytes().all(|c| c.is_ascii_lowercase() || c == b'-') {
+                let _ = std::fs::write(&progress, name);
+            }
+        });
         view.once("prism-native-result", move |event| {
             std::fs::write(path, event.payload()).expect("cannot record test result");
             app.exit(0);

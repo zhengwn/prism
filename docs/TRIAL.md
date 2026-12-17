@@ -15,7 +15,7 @@ hdiutil verify Prism_1.0.0_aarch64.dmg
 
 确认校验通过后挂载 DMG，将 Prism 拖到「应用程序」再启动。若系统提示无法验证开发者，先核实来源，再决定是否在系统设置的「隐私与安全性」中允许本次打开。首次启动需要解包内置运行时。请勿同时启动第二个实例或另一个占用 8765 端口的服务。
 
-Windows 构建完成后，可用 PowerShell 在下载目录校验。以下步骤待 Windows 实机验证。
+Windows 构建完成后，可用 PowerShell 在下载目录校验。Windows 托管环境已验证临时安装，独立用户设备仍待验收。
 
 ```powershell
 $file = 'Prism_1.0.0_x64-setup.exe'

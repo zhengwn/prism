@@ -5,9 +5,15 @@
   const invoke = (name, params) => window.__TAURI_INTERNALS__.invoke(name, params);
   const steps = [];
   let phase = "startup";
+  const enter = async (name) => {
+    phase = name;
+    await invoke("plugin:event|emit", { event: "prism-native-phase", payload: name });
+  };
   const check = (value) => { if (!value) throw Error(phase); };
   const wait = async (probe) => {
-    for (let i = 0; i < 450; ++i) {
+    // A background WebView may coalesce timers. Bound each wait by elapsed time.
+    const deadline = performance.now() + 90_000;
+    while (performance.now() < deadline) {
       try { const result = await probe(); if (result) return result; } catch { /* still starting */ }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
@@ -17,6 +23,7 @@
     event: "prism-native-result", payload: { ok, phase, steps },
   });
   try {
+    await enter("startup");
     const connection = await invoke("get_sidecar_url");
     check(connection.mcpCommand && connection.token && connection.port === 18765);
     await wait(() => document.querySelector('[data-testid="startup"]') || document.querySelector('[href="/briefs"]'));
@@ -48,7 +55,7 @@
     const fill = (id, value) => setValue(document.querySelector(`[data-testid="${id}"]`), value);
     const button = (pattern, scope = document) => wait(() =>
       [...scope.querySelectorAll("button:not(:disabled)")].find(el => pattern.test(el.textContent.trim())));
-    phase = "content-policy";
+    await enter("content-policy");
     // The debug probe runs via native eval. A new inline script must remain blocked.
     const blocked = document.createElement("script");
     blocked.textContent = "window.__prismUnexpectedInline = true";
@@ -56,7 +63,7 @@
     blocked.remove();
     check(!window.__prismUnexpectedInline);
     steps.push(phase);
-    phase = "offline-capture";
+    await enter("offline-capture");
     check((await api("/api/items")).length === 0);
     (await button(/^(Quick note|随手记)$/)).click();
     const initial = "OfflineFixture · 干净环境复验";
@@ -66,7 +73,7 @@
     const note = (await api("/api/notes?q=OfflineFixture"))[0];
     check(note.body === initial && note.revision === 1);
     steps.push(phase);
-    phase = "offline-restart";
+    await enter("offline-restart");
     await invoke("restart_sidecar");
     await wait(async () => (await api("/api/notes?q=OfflineFixture"))[0]?.id === note.id);
     check(!(await api("/health")).distillerConfigured);
@@ -95,7 +102,7 @@
     check(versions[1].conditions === "CleanSystemFixture" && versions[2].revision === 1);
     setValue(search, "");
     steps.push(phase);
-    phase = "guide";
+    await enter("guide");
     document.querySelector('[href="/start"]').click();
     await click("guide-add");
     await wait(() => document.querySelector('[data-testid="add-source-name"]'));
@@ -111,18 +118,18 @@
     await click("guide-backup");
     await click("guide-finish");
     steps.push(phase);
-    phase = "evidence";
+    await enter("evidence");
     const answer = await api("/api/qa", { question: "PrismFixture", semantic: false, generate: false });
     check(answer.evidence.length === 2);
     steps.push(phase);
-    phase = "brief";
+    await enter("brief");
     document.querySelector('[href="/briefs"]').click();
     const card = await wait(() => document.querySelector('[data-testid="event-card"]'));
     check(card.querySelectorAll('a[href^="https://example.org/orion/"]').length === 2);
     card.querySelector("li button").click();
     await wait(() => document.querySelector("aside details")?.textContent.includes("PrismFixture"));
     steps.push(phase);
-    phase = "knowledge-unit";
+    await enter("knowledge-unit");
     await click("unit-create");
     await wait(() => document.querySelector('[data-testid="unit-title"]'));
     fill("unit-problem", "How do I reuse this method?");
@@ -135,7 +142,7 @@
     await click("unit-locate");
     await wait(() => document.querySelector("aside mark")?.textContent === "PrismFixture");
     steps.push(phase);
-    phase = "unit-revision";
+    await enter("unit-revision");
     await click("unit-edit");
     await wait(() => document.querySelector('[data-testid="unit-title"]'));
     fill("unit-title", "Revised fixture");
@@ -148,7 +155,7 @@
     await click("unit-restore-confirm");
     await wait(() => document.querySelector("article h3")?.textContent === "Fixture lesson");
     steps.push(phase);
-    phase = "unit-evidence";
+    await enter("unit-evidence");
     document.querySelector('[href="/ask"]').click();
     await wait(() => document.querySelector('[data-testid="qa-question"]'));
     fill("qa-question", "How do I reuse this method?");
@@ -157,14 +164,14 @@
     const verified = await api("/api/qa", { question: "How do I reuse this method?", generate: false, semantic: false });
     check(verified.status === "insufficient" && !verified.unitEvidence[0].usable && verified.unitEvidence[0].revision === 3);
     steps.push(phase);
-    phase = "mcp-config";
+    await enter("mcp-config");
     document.querySelector('[href="/settings"]').click();
     const configNode = await wait(() => document.querySelector('[data-testid="mcp-config"]'));
     const mcp = JSON.parse(configNode.textContent).mcpServers.prism;
     check(mcp.command === connection.mcpCommand && mcp.args[0] === "mcp");
     check(!configNode.textContent.includes(connection.token));
     steps.push(phase);
-    phase = "project-authorization";
+    await enter("project-authorization");
     const issue = await wait(() => [...document.querySelectorAll("fieldset:not(:disabled)")]
       .find(el => el.querySelector("option[value=direct]")));
     const inputs = issue.querySelectorAll("input");
@@ -185,7 +192,7 @@
     (await button(/^(Revoke|撤销授权)$/)).click();
     await wait(async () => !(await api("/api/agents")).grants.length && !node.isConnected);
     steps.push(phase);
-    phase = "keystore";
+    await enter("keystore");
     const config = await invoke("set_llm_config", { config: {
       provider: "deepseek", apiKey: "prism-native-test-only-4391",
     } });
@@ -193,7 +200,7 @@
     await wait(async () => (await api("/health")).distillerConfigured);
     check((await invoke("get_llm_config")).keyLast4 === "4391");
     steps.push(phase);
-    phase = "restart";
+    await enter("restart");
     await invoke("restart_sidecar");
     await wait(async () => (await api("/health")).distillerConfigured);
     check((await api("/api/items?q=PrismFixture")).length === 2);
@@ -202,13 +209,14 @@
     const problems = await api("/api/units/problems");
     check(problems[0].problem === "How do I reuse this method?" && problems[0].candidates === 1);
     steps.push(phase);
-    phase = "notification";
+    await enter("notification");
     if (await invoke("plugin:notification|is_permission_granted")) {
       await invoke("plugin:notification|notify", { options: { title: "Prism", body: "Prism · Native smoke test" } });
       steps.push("notification-request");
     } else {
       steps.push("notification-permission-unavailable");
     }
+    await enter("exit");
     await finish(true);
   } catch (err) {
     console.error("Native smoke failed", phase, err);
