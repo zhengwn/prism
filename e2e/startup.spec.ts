@@ -29,6 +29,28 @@ test("does not show a disconnected workspace during a slow start, even after ski
   await expect(page.getByText("Local service connected")).toBeVisible();
 });
 
+for (const delay of [6500, 31000]) {
+  test(`continues startup while hidden when the service becomes ready after ${delay}ms`, async ({ page }) => {
+    let ready = false;
+    await page.route("**/health", (route) =>
+      route.fulfill({ json: { ...HEALTH, ok: ready, itemsCount: 0 } }));
+    await page.clock.install();
+    const firstCheck = page.waitForResponse("**/health");
+    await page.goto("/");
+    await firstCheck;
+    await expect(page.getByTestId("startup")).toBeVisible();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.clock.fastForward(delay);
+    await expect(page.getByRole("navigation")).toHaveCount(0);
+    ready = true;
+    await expect(page.getByTestId("guide")).toBeVisible({ timeout: 7000 });
+    expect(await page.evaluate(() => document.visibilityState)).toBe("hidden");
+  });
+}
+
 test("times out, permits retry and recovers automatically if the service starts later", async ({ page }) => {
   let ready = false;
   await page.clock.install();
