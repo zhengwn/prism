@@ -551,6 +551,8 @@ PyPI | asgi-lifespan | 2.1.0 | MIT | 20bbf78089ce | https://pypi.org/project/asg
 PyPI | attrs | 26.1.0 | MIT | dcddd92aa99c | https://pypi.org/project/attrs/26.1.0/
 PyPI | beautifulsoup4 | 4.15.0 | MIT License | 2822fa98fd27,d00b78b78a53 | https://pypi.org/project/beautifulsoup4/4.15.0/
 PyPI | bilibili-api-python | 17.4.1 | GPL-3.0-or-later | 8b1ba204bb69 | https://pypi.org/project/bilibili-api-python/17.4.1/
+PyPI | boto3 | 1.45.2 | Apache-2.0 | 59899c6091b5,e794c3fb48a8 | https://pypi.org/project/boto3/1.45.2/
+PyPI | botocore | 1.45.2 | Apache-2.0 | 59899c6091b5,d0ff48d08686 | https://pypi.org/project/botocore/1.45.2/
 PyPI | brotli | 1.2.1 | MIT | 2a57418d6b10 | https://pypi.org/project/brotli/1.2.1/
 PyPI | certifi | 2026.11.20 | MPL-2.0 | b5ca961ec84f | https://pypi.org/project/certifi/2026.11.20/
 PyPI | cffi | 2.1.0 | MIT-0 | 15259fd6530a | https://pypi.org/project/cffi/2.1.0/
@@ -578,9 +580,10 @@ PyPI | importlib-metadata | 8.9.0 | Apache-2.0 | 36368470ab75 | https://pypi.org
 PyPI | iniconfig | 2.3.0 | MIT | b25ef321fa3d | https://pypi.org/project/iniconfig/2.3.0/
 PyPI | jinja2 | 3.1.6 | BSD License | 3b2c26786192 | https://pypi.org/project/jinja2/3.1.6/
 PyPI | jiter | 0.15.0 | MIT | 1df9b09b4224 | https://pypi.org/project/jiter/0.15.0/
+PyPI | jmespath | 1.1.0 | MIT | c7aa69edb3ba | https://pypi.org/project/jmespath/1.1.0/
 PyPI | jsonschema | 4.26.0 | MIT | 4683b70b9c48 | https://pypi.org/project/jsonschema/4.26.0/
 PyPI | jsonschema-specifications | 2025.9.1 | MIT | 11164ad14a83 | https://pypi.org/project/jsonschema-specifications/2025.9.1/
-PyPI | litellm | 1.95.1 | MIT | 4700ccb12a3c | https://pypi.org/project/litellm/1.95.1/
+PyPI | litellm | 1.100.4 | MIT | 4700ccb12a3c | https://pypi.org/project/litellm/1.100.4/
 PyPI | lxml | 6.1.1 | BSD-3-Clause | 4ada41c0de3b,4fca82098ab2 | https://pypi.org/project/lxml/6.1.1/
 PyPI | macholib | 1.16.4 | MIT | 5584285723ba | https://pypi.org/project/macholib/1.16.4/
 PyPI | markdown-it-py | 4.2.0 | MIT License | 0ba435672405,9fc15c73fe40 | https://pypi.org/project/markdown-it-py/4.2.0/
@@ -620,6 +623,7 @@ PyPI | respx | 0.23.1 | BSD-3-Clause | ff553858d50d | https://pypi.org/project/r
 PyPI | rich | 15.0.0 | MIT | 9037f8a0420e | https://pypi.org/project/rich/15.0.0/
 PyPI | rpds-py | 2026.5.1 | MIT | f49e5093851b | https://pypi.org/project/rpds-py/2026.5.1/
 PyPI | ruff | 0.15.22 | MIT | aaa18222a108 | https://pypi.org/project/ruff/0.15.22/
+PyPI | s3transfer | 0.19.4 | Apache License 2.0 | 33fe1cef41fd,43070e2d4e53 | https://pypi.org/project/s3transfer/0.19.4/
 PyPI | setuptools | 83.0.0 | MIT | 1c95948d001a,35bd7407ee25,59899c6091b5,65a93b2a7c8b,6eaddaadd659,80911c1a87dc,a20cda4e7de9,afceb0fbc62b,bea8ef662527,cfbd94ea9bfe,dc0589ce4ab3,e4dce5f35b25 | https://pypi.org/project/setuptools/83.0.0/
 PyPI | shellingham | 1.5.4 | ISC License | a9302b181642 | https://pypi.org/project/shellingham/1.5.4/
 PyPI | six | 1.17.0 | MIT | 0a088cc4562b | https://pypi.org/project/six/1.17.0/
@@ -26169,3 +26173,100 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+===== e794c3fb48a8 =====
+
+boto3
+Copyright 2013-2017 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+===== d0ff48d08686 =====
+
+Botocore
+Copyright 2012-2022 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+----
+
+Botocore includes vendorized parts of the requests python library for backwards compatibility.
+
+Requests License
+================
+
+Copyright 2013 Kenneth Reitz
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+Botocore includes vendorized parts of the urllib3 library for backwards compatibility.
+
+Urllib3 License
+===============
+
+This is the MIT license: http://www.opensource.org/licenses/mit-license.php
+
+Copyright 2008-2011 Andrey Petrov and contributors (see CONTRIBUTORS.txt),
+Modifications copyright 2012 Kenneth Reitz.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+Bundle of CA Root Certificates
+==============================
+
+***** BEGIN LICENSE BLOCK *****
+This Source Code Form is subject to the terms of the
+Mozilla Public License, v. 2.0. If a copy of the MPL
+was not distributed with this file, You can obtain
+one at http://mozilla.org/MPL/2.0/.
+
+***** END LICENSE BLOCK *****
+
+===== c7aa69edb3ba =====
+
+MIT License
+
+Copyright (c) 2013 Amazon.com, Inc. or its affiliates.  All Rights Reserved
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+===== 33fe1cef41fd =====
+
+s3transfer
+Copyright 2016 Amazon.com, Inc. or its affiliates. All Rights Reserved.
