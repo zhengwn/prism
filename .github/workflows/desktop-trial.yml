@@ -119,11 +119,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: trial-${{ matrix.target }}
           path: src-tauri/target/release/bundle/${{ matrix.artifact }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: fixture-${{ matrix.other }}
           path: exchange
