@@ -95,6 +95,39 @@ def isolated_env(home: Path) -> dict[str, str]:
 
 
 class Fixture(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        """Simulate the two chat adapters and MiniMax vector indexing."""
+        if self.path not in ("/v1/chat/completions", "/v1/embeddings"):
+            self.send_error(404)
+            return
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/embeddings":
+            vector = [1.0] + [0.0] * 1535
+            self.reply_json({"vectors": [vector for _ in request["texts"]]})
+            return
+        if "PrismFixture" not in str(request["messages"]):
+            self.send_error(400)
+            return
+        content = json.dumps({
+            "title_zh": "测试", "summary_zh": "本地模拟提炼",
+            "key_points_zh": ["测试"], "tags_zh": ["本地"],
+        })
+        self.reply_json({
+            "id": "chatcmpl-test", "object": "chat.completion",
+            "created": int(time.time()), "model": request["model"],
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": content}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 12, "total_tokens": 22},
+        })
+
+    def reply_json(self, body: dict[str, Any]) -> None:
+        blob = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(blob)))
+        self.end_headers()
+        self.wfile.write(blob)
+
     def do_GET(self) -> None:
         content = '<rss version="2.0"><channel><title>Offline</title>'
         for n in range(2):
@@ -149,8 +182,22 @@ def wait_closed(port: int) -> None:
 
 
 @contextmanager
-def service(binary: Path, home: Path, version: str = VERSION) -> Iterator[Any]:
+def service(
+    binary: Path, home: Path, version: str = VERSION, *,
+    model_fixture: tuple[str, int] | None = None,
+) -> Iterator[Any]:
     env = isolated_env(home)
+    if model_fixture:
+        provider, fixture_port = model_fixture
+        env.update(
+            PRISM_ACTIVE_PROVIDER=provider,
+            LITELLM_LOCAL_MODEL_COST_MAP="True",
+            HTTP_PROXY="http://127.0.0.1:1",
+            HTTPS_PROXY="http://127.0.0.1:1",
+            NO_PROXY="127.0.0.1,localhost",
+        )
+        env[f"{provider.upper()}_API_KEY"] = secrets.token_urlsafe()
+        env[f"{provider.upper()}_API_BASE"] = f"http://127.0.0.1:{fixture_port}/v1"
     env["PRISM_API_TOKEN"] = secrets.token_urlsafe()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -187,7 +234,7 @@ def service(binary: Path, home: Path, version: str = VERSION) -> Iterator[Any]:
             raise TimeoutError("Sidecar startup")
         assert health["version"] == version and health["ok"], health
         assert Path(health["dbPath"]).resolve() == (home / ".prism/data.db").resolve()
-        assert not health["distillerConfigured"]
+        assert health["distillerConfigured"] == bool(model_fixture)
         yield api
     finally:
         stop(proc)
@@ -501,13 +548,32 @@ def run(
             )
 
 
+def check_providers(binary: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="Prism models ") as tmp, fixture() as port:
+        for provider in ("deepseek", "minimax"):
+            with service(binary, Path(tmp) / provider, model_fixture=(provider, port)) as api:
+                sid, _ = sync_fixture(api, port)
+                for _ in range(120):
+                    items = api("/api/items?source_id=" + sid)
+                    distilled = len(items) == 2 and all(i["summary"] == "本地模拟提炼" for i in items)
+                    if distilled and (provider != "minimax" or api("/api/search/status")["indexed"] == 2):
+                        break
+                    time.sleep(0.5)
+                else:
+                    raise AssertionError(f"Local {provider} distillation or indexing failed")
+            print(f"Frozen {provider} client with local chat fixture OK")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=DEFAULT_BIN)
     parser.add_argument("--legacy", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--incoming", type=Path)
+    parser.add_argument("--providers", action="store_true", help="Also test both clients against localhost")
     args = parser.parse_args()
+    if args.providers:
+        check_providers(args.binary.resolve())
     run(
         args.binary.resolve(),
         args.legacy.resolve() if args.legacy else None,

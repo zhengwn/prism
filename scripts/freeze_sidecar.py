@@ -65,10 +65,15 @@ def main() -> None:
         "prism-sidecar",
         "--clean",
         "--noconfirm",
+        "--additional-hooks-dir",
+        "packaging/hooks",
     ]
+    # Prism uses neither AWS providers nor Hugging Face's optional Xet
+    # downloader. Revisit these exclusions when adding new model providers.
+    for module in ("boto3", "botocore", "s3transfer", "hf_xet", "pytest", "_pytest"):
+        command.extend(["--exclude-module", module])
     # Several providers import lazily. sqlite_vec also needs its native extension.
     for package in (
-        "litellm",
         "yt_dlp",
         "bilibili_api",
         "uvicorn",
