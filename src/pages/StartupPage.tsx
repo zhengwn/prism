@@ -24,6 +24,8 @@ export function StartupPage() {
     queryFn: () => api.health(),
     retry: false,
     networkMode: "always",
+    // The WebView can be hidden while the bundled Sidecar starts.
+    refetchIntervalInBackground: true,
     refetchInterval: stage === "timeout" ? 3000 : 1000,
   });
   if (health.data?.ok) {
