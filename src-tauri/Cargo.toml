@@ -30,7 +30,7 @@ tauri-plugin-notification = "2.0"
 # lives next to the data file in `~/.prism/keystore.key`. No OS prompt on
 # every launch.
 aes-gcm = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
