@@ -80,7 +80,7 @@ jobs:
         run: npm run test:package -- --binary "${{ matrix.binary }}" --output "exchange/${{ matrix.target }}.json"
       - name: Exercise desktop IPC in the native WebView
         run: npm run test:native -- --binary "${{ matrix.binary }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: trial-${{ matrix.target }}
           path: |
@@ -89,7 +89,7 @@ jobs:
             src-tauri/target/release/bundle/${{ matrix.artifact }}/*.sha256
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fixture-${{ matrix.target }}
           path: exchange/*.json
