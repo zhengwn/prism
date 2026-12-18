@@ -638,6 +638,17 @@ test("quick notes stay local, preserve Markdown and keep a conflicting draft", a
   await expect(page.getByText("Other edit", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Body (Markdown)")).toHaveValue("My draft");
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Keep draft" }).click();
+  notes[0] = { ...notes[0], body: "Other edit", revision: 2 };
+  await page.reload();
+  await page.getByRole("button", { name: /Private notes/ }).click();
+  await page.getByRole("button", { name: /Other edit/ }).click();
+  await expect(page.getByLabel("Body (Markdown)")).toHaveValue("My draft");
+  await expect(page.getByRole("button", { name: "Save as new note" })).toBeVisible();
+  await page.getByRole("button", { name: "Save as new note" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(notes[0].body).toBe("Other edit");
+  expect(notes[1].body).toBe("My draft");
   await page.getByRole("link", { name: /Inbox/ }).click();
   await expect(page.getByPlaceholder(/Search knowledge/)).toHaveValue("");
 });

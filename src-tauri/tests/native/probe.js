@@ -68,6 +68,13 @@
     (await button(/^(Quick note|随手记)$/)).click();
     const initial = "OfflineFixture · 干净环境复验";
     setValue(await wait(() => document.querySelector("dialog[open] textarea")), initial);
+    (await button(/^(Close|关闭)$/, document.querySelector("dialog[open]"))).click();
+    (await button(/^(Keep draft|保留草稿)$/)).click();
+    await wait(() => !document.querySelector("dialog[open]"));
+    check((await api("/api/notes?q=OfflineFixture")).length === 0);
+    (await button(/^(Quick note|随手记)$/)).click();
+    check((await wait(() => document.querySelector("dialog[open] textarea"))).value === initial);
+    steps.push("local-draft");
     (await button(/^(Save|保存)$/, document.querySelector("dialog[open]"))).click();
     await wait(() => !document.querySelector("dialog[open]"));
     const note = (await api("/api/notes?q=OfflineFixture"))[0];

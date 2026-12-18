@@ -54,6 +54,13 @@
     "confirm": "Confirm conclusion"
   },
   "notes": {
+    "unsaved": "What would you like to do with your unsaved changes?",
+    "draftPrivacy": "Drafts are stored on this device in the app or browser, outside library backups. Saving or discarding clears the draft.",
+    "recovered": "Local draft recovered. Changes have not been saved to the library.",
+    "unavailable": "Could not keep this draft. Storage may be full or another window changed it. Save the note or copy your text before leaving.",
+    "keep": "Keep draft",
+    "discard": "Discard draft",
+    "continue": "Continue editing",
     "create": "Quick note",
     "tab": "Private notes",
     "saved": "Saved to Private notes in Knowledge.",
