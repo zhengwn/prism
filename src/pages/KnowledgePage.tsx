@@ -1,4 +1,5 @@
 import { useModelAccess } from "@/hooks/useModelAccess";
+import { useLocation } from "react-router-dom";
 import { PageFilter } from "@/components/layout/PageFilter";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { NoteList } from "@/components/layout/Notes";
@@ -44,7 +45,8 @@ export function KnowledgePage() {
     articles: { value: articles, onChange: setArticles, label: t("search.articles") },
     agents: { value: agents, onChange: setAgents, label: t("search.agents") },
   };
-  const [tab, setTab] = useState<"units" | "articles" | "agents">("units");
+  const { hash } = useLocation();
+  const [tab, setTab] = useState<"units" | "articles" | "agents">(hash === "#notes" ? "articles" : "units");
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3">

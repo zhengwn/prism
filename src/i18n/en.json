@@ -427,13 +427,19 @@
   "guide": {
     "starting": "Opening your local library…",
     "skip": "Skip guide",
-    "welcome": "Start your first reading list",
-    "intro": "Choose a source, read a brief, check the evidence and save a backup. No model key is required.",
+    "welcome": "Read from a source",
+    "intro": "Collect articles, read a brief, check sources and back up your library.",
+    "writeTitle": "Start with a private note",
+    "writeHint": "Write offline without a subscription or model key.",
+    "write": "Write a note",
+    "saved": "Saved on this device.",
+    "viewNotes": "View private notes",
     "choose": "Source",
     "sync": "Collect",
     "brief": "Brief",
     "evidence": "Evidence",
     "backup": "Backup",
+    "noEnabled": "Add a source or enable an existing subscription",
     "chooseTitle": "Pick an existing subscription or add your own",
     "news": "Industry news",
     "development": "Developer notes",
@@ -683,6 +689,15 @@
     "toggleError": "Could not update the source."
   },
   "settings": {
+    "sections": {
+      "title": "Settings sections",
+      "general": "General",
+      "privacy": "Privacy",
+      "model": "Models",
+      "backup": "Backup",
+      "connections": "Connections",
+      "service": "Service"
+    },
     "title": "Settings",
     "description": "Manage appearance, privacy, AI and backups.",
     "sidecarTitle": "Local service",

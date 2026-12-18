@@ -427,13 +427,19 @@
   "guide": {
     "starting": "正在打开本地知识库…",
     "skip": "跳过引导",
-    "welcome": "建立你的第一份阅读清单",
-    "intro": "从一个信息源开始，阅读简报、核对原文，再保存一份备份。全程无需模型密钥。",
+    "welcome": "从信息源开始阅读",
+    "intro": "同步文章、阅读简报、查证原文，最后备份资料库。",
+    "writeTitle": "先记下一个想法",
+    "writeHint": "无需订阅、联网或模型密钥，私人记录保存在本机。",
+    "write": "写一条笔记",
+    "saved": "已保存到本机。",
+    "viewNotes": "查看私人记录",
     "choose": "选择来源",
     "sync": "同步",
     "brief": "简报",
     "evidence": "查证",
     "backup": "备份",
+    "noEnabled": "添加信息源，或启用已有订阅",
     "chooseTitle": "选一个已有订阅，或添加自己的信息源",
     "news": "行业动态",
     "development": "开发实践",
@@ -683,6 +689,15 @@
     "toggleError": "无法更新信息源。"
   },
   "settings": {
+    "sections": {
+      "title": "设置分组",
+      "general": "常规",
+      "privacy": "隐私",
+      "model": "模型",
+      "backup": "备份",
+      "connections": "连接",
+      "service": "本地服务"
+    },
     "title": "设置",
     "description": "管理外观、隐私、AI 和本地备份。",
     "sidecarTitle": "本地服务",

@@ -192,7 +192,7 @@ export function SourcesPage() {
 
   return (
     <div className="h-full overflow-y-auto p-6">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">{t("sources.title")}</h2>
           <p className="text-sm text-muted-foreground">{t("sources.description")}</p>
@@ -206,7 +206,7 @@ export function SourcesPage() {
       {deleteMut.isError && <p role="alert" className="mb-3 text-sm text-destructive">{t(deleteMut.error instanceof PrismAPIError && deleteMut.error.status === 409 ? "units.linked" : "sources.deleteError")}</p>}
 
       {isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-28 w-full" />
           ))}
@@ -219,7 +219,7 @@ export function SourcesPage() {
       ) : sources?.length === 0 ? (
         <EmptySourcesState />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
           {sources?.map((src) => (
             <SourceCard
               key={src.id}
@@ -247,6 +247,25 @@ export function SourcesPage() {
   );
 }
 
+function SourceBadge({ source }: { source: Source }) {
+  const { t } = useLanguage();
+  const { kind } = source;
+  if (kind !== "bilibili" && kind !== "youtube" && kind !== "x") return null;
+  const badge = {
+    bilibili: { label: "badgeBilibili", hint: bilibiliSourceHint, colors: "border-bilibili/40 bg-bilibili/10 text-bilibili" },
+    youtube: { label: "badgeYoutube", hint: youtubeSourceHint, colors: "border-youtube/40 bg-youtube/10 text-youtube" },
+    x: { label: "badgeX", hint: xSourceHint, colors: "border-muted-foreground/40 bg-muted-foreground/10 text-muted-foreground" },
+  }[kind];
+  const hint = badge.hint(source);
+  return (
+    <Badge variant="outline" data-testid={`source-${kind}-badge`}
+      className={cn("max-w-full whitespace-nowrap text-[10px]", badge.colors)}>
+      {t(`sources.addDialog.${badge.label}`)}
+      {hint && <span className="ml-1 truncate opacity-70" title={hint}>· {hint}</span>}
+    </Badge>
+  );
+}
+
 function SourceCard({
   source,
   processing,
@@ -270,74 +289,36 @@ function SourceCard({
   });
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-2">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xl">{kindIcon[source.kind]}</span>
-            <div>
-              <CardTitle className="text-sm">{source.name}</CardTitle>
-              <CardDescription className="text-xs">
+        <div className="flex items-start gap-2">
+          <span aria-hidden className="shrink-0 text-xl">{kindIcon[source.kind]}</span>
+          <div className="min-w-0 flex-1">
+            <CardTitle className="text-sm leading-snug [overflow-wrap:anywhere]">{source.name}</CardTitle>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <CardDescription className="min-w-0 text-xs [overflow-wrap:anywhere]">
                 {sourceUrl ? (
                   <a
                     href={sourceUrl.href}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:underline"
+                    className="inline-flex max-w-full items-center gap-1 hover:underline"
                   >
                     {sourceUrl.hostname}
                     <ExternalLink className="h-2.5 w-2.5" />
                   </a>
                 ) : parseHttpUrl(source.url, true)?.hostname ?? source.url}
               </CardDescription>
+              <SourceBadge source={source} />
             </div>
           </div>
-          <Badge variant={source.enabled ? "default" : "secondary"}>
+          <Badge className="shrink-0 whitespace-nowrap" variant={source.enabled ? "default" : "secondary"}>
             {source.enabled ? t("sources.active") : t("sources.paused")}
           </Badge>
-          {source.kind === "bilibili" && (
-            <Badge
-              variant="outline"
-              className="ml-1 gap-0.5 border-bilibili/40 bg-bilibili/10 text-[10px] text-bilibili"
-              data-testid="source-bilibili-badge"
-            >
-              {t("sources.addDialog.badgeBilibili")}
-              {(() => {
-                const hint = bilibiliSourceHint(source);
-                return hint ? <span className="ml-1 opacity-70">· {hint}</span> : null;
-              })()}
-            </Badge>
-          )}
-          {source.kind === "youtube" && (
-            <Badge
-              variant="outline"
-              className="ml-1 gap-0.5 border-youtube/40 bg-youtube/10 text-[10px] text-youtube"
-              data-testid="source-youtube-badge"
-            >
-              {t("sources.addDialog.badgeYoutube")}
-              {(() => {
-                const hint = youtubeSourceHint(source);
-                return hint ? <span className="ml-1 opacity-70">· {hint}</span> : null;
-              })()}
-            </Badge>
-          )}
-          {source.kind === "x" && (
-            <Badge
-              variant="outline"
-              className="ml-1 gap-0.5 border-muted-foreground/40 bg-muted-foreground/10 text-[10px] text-muted-foreground"
-              data-testid="source-x-badge"
-            >
-              {t("sources.addDialog.badgeX")}
-              {(() => {
-                const hint = xSourceHint(source);
-                return hint ? <span className="ml-1 opacity-70">· {hint}</span> : null;
-              })()}
-            </Badge>
-          )}
         </div>
       </CardHeader>
       <CardContent className="pt-0">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
           <span>
             {t("sources.itemsCount", { count: source.itemCount })} · {t("sources.lastSynced")}{" "}
             {source.lastSyncedAt ? formatRelativeTime(source.lastSyncedAt, t) : t("sources.lastSyncedNever")}

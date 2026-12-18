@@ -37,9 +37,9 @@ export function SidecarStatusCard() {
   });
 
   return (
-    <Card id="service">
+    <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-y-2">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4" />
             <CardTitle className="text-base">{t("settings.sidecarTitle")}</CardTitle>
@@ -64,7 +64,7 @@ export function SidecarStatusCard() {
           }
         />
         <Separator className="my-1" />
-        <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="text-xs text-muted-foreground">
             {t(desktop ? "settings.restartSidecarHint" : "settings.restartSidecarBrowserHint")}
           </p>

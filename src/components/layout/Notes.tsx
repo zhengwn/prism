@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/hooks/useLanguage";
@@ -9,22 +10,26 @@ import type { Note, NoteMaterial } from "@/types";
 
 const input = "mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 
-export function QuickNote() {
+export function QuickNote({ inline = false }: { inline?: boolean }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    if (!saved) return;
+    if (!saved || inline) return;
     const timer = window.setTimeout(() => setSaved(false), 3500);
     return () => window.clearTimeout(timer);
-  }, [saved]);
+  }, [saved, inline]);
   return (
-    <div className="relative">
-      <Button size="sm" variant="outline" onClick={() => { setSaved(false); setOpen(true); }}>
-        <PenLine className="h-4 w-4" />{t("notes.create")}
+    <div className={inline ? "flex flex-wrap items-center gap-3" : "relative"}>
+      <Button size="sm" variant={inline ? "default" : "outline"} onClick={() => setOpen(true)}>
+        <PenLine className="h-4 w-4" />{t(inline ? "guide.write" : "notes.create")}
       </Button>
-      {saved && <span role="status" className="absolute right-0 top-10 z-50 w-56 rounded-md border bg-card p-3 text-xs shadow-md">{t("notes.saved")}</span>}
-      {open && <NoteDialog close={(ok) => { setOpen(false); setSaved(ok); }} />}
+      {saved && inline && <div role="status" className="text-xs text-muted-foreground">
+        {t("guide.saved")}{" "}
+        <Link className="text-primary underline underline-offset-2" to="/knowledge#notes">{t("guide.viewNotes")}</Link>
+      </div>}
+      {saved && !inline && <span role="status" className="absolute right-0 top-10 z-50 w-56 rounded-md border bg-card p-3 text-xs shadow-md">{t("notes.saved")}</span>}
+      {open && <NoteDialog close={(ok) => { setOpen(false); if (ok) setSaved(true); }} />}
     </div>
   );
 }
