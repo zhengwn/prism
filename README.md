@@ -109,6 +109,12 @@ React 与 TypeScript 负责桌面交互。Tauri 2 负责窗口、进程和密钥
 
 从仓库根目录运行 `npm run docs:check`、`npm run lint`、`npm run build`、`(cd python && uv run ruff check .)` 和 `(cd src-tauri && cargo check --all-targets)`。单独运行 Sidecar 冒烟测试使用 `npm run smoke`。
 
+### 清理构建缓存
+
+退出本项目的调试应用并等待构建结束。在仓库根目录运行 `npm run clean:build` 预览，运行 `npm run clean:build -- --apply` 执行。建议在一轮打包和验收结束后清理，下次编译会较慢。脚本按当前仓库的固定路径清理 Rust 编译产物、PyInstaller 中间文件和临时验收用的 Prism.app 副本。体积按文件逻辑大小估算，硬链接或共享磁盘块可能让实际释放量更小。
+
+保留源码、Git、依赖环境、桌面安装包、历史下载页、验收报告和资料库。脚本不会自动轮换归档或跟随符号链接。可用 `node --test scripts/check-clean-build.mjs` 在临时仓库复验清理边界。
+
 ## 本地验证结果
 
 2026-12-16 的 macOS ARM64 安全加固批次（SHA-256 前八位 `24844a6c`）通过 **640 项测试**，包括 Python 483 项、前端 97 项、Rust 26 项、Chromium 34 项。正式壳启停、原生 WebView、MCP 与迁移另行验证。历史构建与 GitHub Actions 结果见[验收记录](docs/ACCEPTANCE.md)。
