@@ -1,3 +1,4 @@
+import { PageFilter } from "@/components/layout/PageFilter";
 import { isPartial, useActivity } from "@/store/activity";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, useMutation, useInfiniteQuery } from "@tanstack/react-query";
@@ -52,6 +53,7 @@ export function InboxPage() {
   // a queue of in-flight requests that all resolve out of order
   // and the list flickers. The 200ms is small enough to feel
   // instant but long enough to coalesce most typing bursts.
+  const setSearchQuery = usePrismStore(s => s.setSearchQuery);
   const searchQuery = usePrismStore((s) => s.searchQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(() => searchQuery.trim());
   useEffect(() => {
@@ -338,6 +340,7 @@ export function InboxPage() {
               </time>
             )}
           </div>
+          <PageFilter value={searchQuery} onChange={setSearchQuery} label={t("search.inbox")} />
           <SyncButton
             state={syncState}
             onClick={syncState === "running" ? handleCancel : handleSync}
@@ -546,6 +549,7 @@ function ItemRow({
 }
 
 function EmptyState({ filtered }: { filtered: boolean }) {
+  const reset = usePrismStore(s => s.resetInboxFilters);
   const { t } = useLanguage();
   return (
     <div className="flex h-full items-center justify-center p-12">
@@ -554,6 +558,7 @@ function EmptyState({ filtered }: { filtered: boolean }) {
           <InboxIcon className="h-6 w-6 text-foreground" />
         </div>
         <h3 className="text-sm font-semibold">{t(filtered ? "inbox.noMatches" : "inbox.emptyTitle")}</h3>
+        {filtered && <Button size="sm" variant="outline" onClick={() => reset()}>{t("search.reset")}</Button>}
         {!filtered && <p className="text-xs text-muted-foreground">{t("inbox.emptyDescription")}</p>}
       </div>
     </div>

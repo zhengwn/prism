@@ -8,12 +8,12 @@ import { usePrismStore } from "@/store";
 import * as api from "@/lib/api";
 import type { KnowledgeItem, Source } from "@/types";
 
-// Mock the api module — the palette only reads listSources (for the source
-// jump entries) and listItems (FTS search for item entries).
 vi.mock("@/lib/api", () => ({
   api: {
     listSources: vi.fn(),
     listItems: vi.fn(),
+    listNotes: vi.fn(async () => []),
+    listUnits: vi.fn(async () => []),
   },
   SIDECAR_BASE: "http://127.0.0.1:8765",
 }));

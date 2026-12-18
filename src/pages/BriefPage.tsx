@@ -1,3 +1,4 @@
+import { PageFilter } from "@/components/layout/PageFilter";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,7 +19,7 @@ const PAGE_SIZE = 25;
 export function BriefPage() {
   const { t, language } = useLanguage();
   const qc = useQueryClient();
-  const search = usePrismStore((s) => s.searchQuery);
+  const [search, setSearch] = useState("");
   const [q, setQ] = useState(search);
   const [day, setDay] = useState(localDay);
   const [all, setAll] = useState(false);
@@ -85,6 +86,7 @@ export function BriefPage() {
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <Newspaper className="h-5 w-5 text-primary" />{t("nav.briefs")}
           </h2>
+          {!timeline && <PageFilter value={search} onChange={setSearch} maxLength={200} label={t("search.events")} />}
           {timeline ? (
             <Button size="sm" variant="outline" onClick={() => setTimeline(undefined)}>{t("brief.back")}</Button>
           ) : (

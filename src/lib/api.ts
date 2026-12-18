@@ -226,8 +226,8 @@ export const api = {
   restoreUnit: (unit: KnowledgeUnit, revision: number) =>
     request<KnowledgeUnit>(`/api/units/${unit.id}/restore/${revision}?revision=${unit.revision}`, { method: "POST" }),
   unitProblems: () => request<ProblemSummary[]>("/api/units/problems"),
-  listUnits: (q: string, kind: string, state: string, offset: number, problem: string) => {
-    const params = new URLSearchParams({ q, limit: "40", offset: String(offset) });
+  listUnits: (q: string, kind: string, state: string, offset: number, problem: string, limit = 40) => {
+    const params = new URLSearchParams({ q, limit: String(limit), offset: String(offset) });
     if (problem) params.set("problem", problem);
     if (kind) params.set("kind", kind);
     if (state) params.set("state", state);

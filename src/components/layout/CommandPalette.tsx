@@ -20,7 +20,8 @@ import { useLanguage } from "@/hooks/useLanguage";
 import { useTheme } from "@/hooks/useTheme";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import type { KnowledgeItem } from "@/types";
+import { NoteDialog } from "./Notes";
+import type { KnowledgeItem, Note } from "@/types";
 
 /**
  * ⌘K command palette — a single global overlay that lets the user jump
@@ -42,6 +43,7 @@ import type { KnowledgeItem } from "@/types";
  * hidden keyboard trap when closed.
  */
 export function CommandPalette() {
+  const [note, setNote] = useState<Note>();
   const open = usePrismStore((s) => s.commandPaletteOpen);
   const setOpen = usePrismStore((s) => s.setCommandPaletteOpen);
 
@@ -51,7 +53,7 @@ export function CommandPalette() {
       // stops WebKit's built-in behaviour (some builds map ⌘K to the
       // address bar even inside a Tauri webview).
       const isModK = (e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K");
-      if (!isModK) return;
+      if (!isModK || document.querySelector("dialog[open]")) return;
       e.preventDefault();
       // Read the flag off the store rather than the closed-over `open` so
       // this listener never goes stale (deps are just the stable setter).
@@ -61,11 +63,12 @@ export function CommandPalette() {
     return () => window.removeEventListener("keydown", onKey);
   }, [setOpen]);
 
+  if (note) return <NoteDialog note={note} close={() => setNote(undefined)} />;
   if (!open) return null;
-  return <PaletteOverlay onClose={() => setOpen(false)} />;
+  return <PaletteOverlay openNote={setNote} onClose={() => setOpen(false)} />;
 }
 
-type Section = "navigate" | "actions" | "sources" | "items";
+type Section = "navigate" | "actions" | "sources" | "notes" | "units" | "items";
 
 interface Entry {
   id: string;
@@ -83,14 +86,14 @@ function itemTitle(item: KnowledgeItem, preferEn: boolean): string {
   return item.titleZh || item.titleEn || item.title;
 }
 
-function PaletteOverlay({ onClose }: { onClose: () => void }) {
+function PaletteOverlay({ onClose, openNote }: { onClose: () => void; openNote: (note: Note) => void }) {
   const { t, language, setLanguage } = useLanguage();
   const navigate = useNavigate();
   const preferEn = language === "en";
 
   const { setTheme } = useTheme();
 
-  const setSelectedSource = usePrismStore((s) => s.setSelectedSource);
+  const resetInboxFilters = usePrismStore((s) => s.resetInboxFilters);
   const setSelectedItem = usePrismStore((s) => s.setSelectedItem);
 
   const [query, setQuery] = useState("");
@@ -111,17 +114,28 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
     return () => window.clearTimeout(h);
   }, [query]);
 
-  const { data: sources } = useQuery({
+  const { data: sources, isError: sourcesError } = useQuery({
     queryKey: ["sources"],
     queryFn: () => api.listSources(),
   });
 
-  // Item search only fires with a real query, and is capped small — the
-  // palette is a jump list, not a browser. Reuses the sidecar FTS5 index.
-  const { data: items, isFetching: itemsFetching } = useQuery({
+  // Keep palette searches local even when the inbox uses semantic search.
+  const waitingForQuery = query.trim() !== debounced;
+  const enabled = !waitingForQuery && debounced.length > 0;
+  const articles = useQuery({
     queryKey: ["items", "palette", debounced],
     queryFn: () => api.listItems({ q: debounced, limit: 8 }),
-    enabled: debounced.length > 0,
+    enabled, gcTime: 0,
+  });
+  const notes = useQuery({
+    queryKey: ["notes", "palette", debounced],
+    queryFn: () => api.listNotes(debounced, 0, 5),
+    enabled, gcTime: 0,
+  });
+  const units = useQuery({
+    queryKey: ["units", "palette", debounced],
+    queryFn: () => api.listUnits(debounced, "", "", 0, "", 5),
+    enabled, gcTime: 0,
   });
 
   const q = query.trim().toLowerCase();
@@ -144,8 +158,7 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
     { id: "act-lang-zh", section: "actions" as const, label: t("commandPalette.langZh"), icon: Languages, run: () => setLanguage("zh") },
   ].filter((e) => matches(e.label));
 
-  // Sources and items only appear once the user has typed something — an
-  // empty-query palette is a command menu; a query turns it into search.
+  // An empty palette shows only navigation and commands.
   const sourceEntries: Entry[] =
     q === ""
       ? []
@@ -159,13 +172,29 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
             hint: t("commandPalette.filterSource"),
             icon: Rss,
             run: () => {
-              setSelectedSource(s.id);
+              resetInboxFilters(s.id);
               navigate("/inbox");
             },
           }));
 
-  const waitingForQuery = query.trim() !== debounced;
-  const itemEntries: Entry[] = (waitingForQuery ? [] : (items ?? [])).map((it) => ({
+  const searching = waitingForQuery || (enabled && [articles, notes, units].some(r => r.isFetching));
+  const failed = enabled && (sourcesError || [articles, notes, units].some(r => r.isError));
+  const noteEntries: Entry[] = (enabled ? notes.data ?? [] : []).map(note => ({
+    id: `note-${note.id}`,
+    section: "notes",
+    label: note.title || note.body.trim().split("\n")[0].slice(0, 120),
+    icon: FileText,
+    run: () => openNote(note),
+  }));
+  const unitEntries: Entry[] = (enabled ? units.data ?? [] : []).map(unit => ({
+    id: `unit-${unit.id}`,
+    section: "units",
+    label: unit.title,
+    hint: t("units.locate"),
+    icon: Library,
+    run: () => setSelectedItem(unit.itemId, unit.quote),
+  }));
+  const itemEntries: Entry[] = (enabled ? articles.data ?? [] : []).map((it) => ({
     id: `item-${it.id}`,
     section: "items" as const,
     label: itemTitle(it, preferEn),
@@ -180,7 +209,16 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
   }));
 
   // Flat list, in section order — the index that keyboard nav walks.
-  const entries: Entry[] = [...navEntries, ...actionEntries, ...sourceEntries, ...itemEntries];
+  const sections: { key: Section; title: string; entries: Entry[] }[] = [
+    { key: "navigate" as const, title: t("commandPalette.sectionNavigate"), entries: navEntries },
+    { key: "actions" as const, title: t("commandPalette.sectionActions"), entries: actionEntries },
+    { key: "sources" as const, title: t("commandPalette.sectionSources"), entries: sourceEntries },
+    { key: "notes" as const, title: t("notes.tab"), entries: noteEntries },
+    { key: "units" as const, title: t("units.tab"), entries: unitEntries },
+    { key: "items" as const, title: t("commandPalette.sectionItems"), entries: itemEntries },
+  ].filter((s) => s.entries.length > 0);
+
+  const entries = sections.flatMap(section => section.entries);
 
   const clampedActive = Math.min(active, Math.max(0, entries.length - 1));
   // Keep the highlighted row in view as the user arrows through.
@@ -212,13 +250,6 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const sections: { key: Section; title: string; entries: Entry[] }[] = [
-    { key: "navigate" as const, title: t("commandPalette.sectionNavigate"), entries: navEntries },
-    { key: "actions" as const, title: t("commandPalette.sectionActions"), entries: actionEntries },
-    { key: "sources" as const, title: t("commandPalette.sectionSources"), entries: sourceEntries },
-    { key: "items" as const, title: t("commandPalette.sectionItems"), entries: itemEntries },
-  ].filter((s) => s.entries.length > 0);
-
   // Running index shared with the flat `entries` array so the highlighted
   // row and the Enter target stay in lockstep.
   let flatIndex = 0;
@@ -241,6 +272,7 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <Input
             ref={inputRef}
+            maxLength={500}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -255,9 +287,10 @@ function PaletteOverlay({ onClose }: { onClose: () => void }) {
         </div>
 
         <div ref={listRef} className="max-h-[50vh] overflow-y-auto p-2">
-          {entries.length === 0 ? (
+          {failed && <p role="alert" className="px-2 py-1 text-sm text-destructive">{t("search.error")}</p>}
+          {entries.length === 0 && !failed ? (
             <div className="p-8 text-center text-sm text-muted-foreground" data-testid="command-palette-empty">
-              {waitingForQuery || itemsFetching
+              {searching
                 ? t("commandPalette.searching")
                 : t("commandPalette.empty", { query: query.trim() })}
             </div>

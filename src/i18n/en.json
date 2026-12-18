@@ -191,7 +191,7 @@
     "confirmed": "Confirmed",
     "locate": "Locate passage",
     "loading": "Loading units…",
-    "hint": "Search problems, claims or quotes in the top bar",
+    "hint": "Filter units by problem, claim or quote",
     "empty": "Start with a specific question",
     "start": "Choose or save a question and find local evidence. Open an article and select Create unit to record a method, its conditions and a quote.",
     "browse": "Browse article summaries"
@@ -470,14 +470,22 @@
     "settings": "Settings"
   },
   "search": {
-    "placeholder": "Search knowledge, sources, tags…"
+    "global": "Global search",
+    "inbox": "Filter inbox",
+    "events": "Filter events",
+    "units": "Filter knowledge units",
+    "articles": "Filter notes and summaries",
+    "agents": "Filter agent records",
+    "clear": "Clear filter text",
+    "reset": "Clear all filters",
+    "error": "Some results could not be loaded."
   },
   "commandPalette": {
-    "placeholder": "Type a command or search…",
+    "placeholder": "Search local articles, notes, knowledge units, sources or commands…",
     "sectionNavigate": "Go to",
     "sectionActions": "Actions",
     "sectionSources": "Sources",
-    "sectionItems": "Knowledge",
+    "sectionItems": "Articles",
     "goInbox": "Go to Inbox",
     "goKnowledge": "Go to Knowledge",
     "goSources": "Go to Sources",

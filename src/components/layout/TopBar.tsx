@@ -1,16 +1,13 @@
 import { QuickNote } from "./Notes";
 import { ActivityCenter } from "./ActivityCenter";
-import { Search, Command, Sun, Moon, Monitor } from "lucide-react";
+import { Search, Sun, Moon, Monitor } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { usePrismStore } from "@/store";
 import { useTheme } from "@/hooks/useTheme";
 import { useLanguage } from "@/hooks/useLanguage";
 import type { Theme } from "@/lib/theme";
 
-export function TopBar({ knowledge = false }: { knowledge?: boolean }) {
-  const searchQuery = usePrismStore((s) => knowledge ? s.knowledgeQuery : s.searchQuery);
-  const setSearchQuery = usePrismStore((s) => knowledge ? s.setKnowledgeQuery : s.setSearchQuery);
+export function TopBar() {
   const setCommandPaletteOpen = usePrismStore((s) => s.setCommandPaletteOpen);
   const { theme, setTheme } = useTheme();
   const { t } = useLanguage();
@@ -23,27 +20,15 @@ export function TopBar({ knowledge = false }: { knowledge?: boolean }) {
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/30 px-4">
-      {/* Search */}
-      <div className="relative flex-1 max-w-xl">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder={t("search.placeholder")}
-          className="h-8 pl-8 pr-16 text-sm"
-        />
-        <button
-          type="button"
-          onClick={() => setCommandPaletteOpen(true)}
-          title={t("commandPalette.placeholder")}
-          aria-label={t("commandPalette.placeholder")}
-          data-testid="command-palette-trigger"
-          className="absolute right-2 top-1/2 hidden h-5 -translate-y-1/2 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium opacity-100 transition-colors hover:bg-accent sm:flex"
-        >
-          <Command className="h-2.5 w-2.5" />K
-        </button>
-      </div>
-
+      <Button variant="outline" size="sm" className="min-w-0 max-w-xl flex-1 justify-start text-muted-foreground"
+        aria-label={t("search.global")} data-testid="command-palette-trigger"
+        onClick={() => setCommandPaletteOpen(true)}>
+        <Search aria-hidden className="h-4 w-4 shrink-0" />
+        <span className="truncate">{t("search.global")}</span>
+        <kbd aria-hidden className="ml-auto rounded border bg-muted px-1.5 font-mono text-xs">
+          {/Mac/.test(navigator.platform) ? "⌘K" : "Ctrl+K"}
+        </kbd>
+      </Button>
       <div className="ml-auto" />
 
       <QuickNote />

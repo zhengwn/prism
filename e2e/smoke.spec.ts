@@ -446,7 +446,7 @@ test("save a cited candidate, verify it, search, revisit the source and remove o
   await form.getByRole("button", { name: "Confirm and save" }).click();
   await page.getByLabel("Review status").selectOption("confirmed");
   await page.getByLabel("Type", { exact: true }).selectOption("lesson");
-  await page.getByPlaceholder(/Search knowledge/).fill("duplicate");
+  await page.getByLabel("Filter knowledge units").fill("duplicate");
   await expect(page.getByRole("article")).toContainText("Idempotent retries");
   await page.getByRole("button", { name: /Locate passage/ }).click();
   await expect(page.locator("mark")).toHaveText(excerpt);
@@ -627,7 +627,7 @@ test("quick notes stay local, preserve Markdown and keep a conflicting draft", a
   await expect(page.getByText(/Saved to Private/)).toBeVisible();
   await page.goto("/knowledge");
   await page.getByRole("button", { name: /Private notes/ }).click();
-  await page.getByPlaceholder(/Search knowledge/).fill("Private");
+  await page.getByLabel("Filter notes and summaries").fill("Private");
   await page.waitForResponse(r => r.url().includes("/api/notes?q=Private"));
   await page.getByRole("button", {name: /Private example/}).click();
   await expect(page.getByRole("heading", {name: "Private example"})).toBeVisible();
@@ -650,7 +650,7 @@ test("quick notes stay local, preserve Markdown and keep a conflicting draft", a
   expect(notes[0].body).toBe("Other edit");
   expect(notes[1].body).toBe("My draft");
   await page.getByRole("link", { name: /Inbox/ }).click();
-  await expect(page.getByPlaceholder(/Search knowledge/)).toHaveValue("");
+  await expect(page.getByLabel("Filter inbox")).toHaveValue("");
 });
 
 test("admitting an Agent record leaves confirmation as a separate user action", async ({ page }) => {
