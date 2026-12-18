@@ -95,6 +95,10 @@ def run(binary: Path) -> None:
         exe = root / name
         shutil.copy2(probe, exe)
         shutil.copy2(binary, root / EXE)
+        # Outside Contents/MacOS the PyInstaller launcher looks in _internal.
+        runtime = binary.resolve().parent.parent / "Resources" / "prism-runtime"
+        if not WIN and runtime.is_dir():
+            (root / "_internal").symlink_to(runtime, target_is_directory=True)
         log = root / "native.log"
         with log.open("wb") as stream:
             proc = subprocess.Popen(

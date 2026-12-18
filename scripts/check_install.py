@@ -71,6 +71,14 @@ def unpack(dest: Path, rc1_dir: Path | None = None) -> Path:
         base = dest / "Prism.app/Contents/MacOS"
         resources = base.parent / "Resources"
         app = base / "prism"
+        if not rc1_dir:
+            bundle = dest / "Prism.app"
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
+            runtime = resources / "prism-runtime"
+            if not runtime.is_dir() or not runtime.resolve().is_relative_to(bundle.resolve()):
+                raise ValueError("Missing bundled Python runtime")
+            if (base.parent / "Frameworks").resolve() != runtime.resolve():
+                raise ValueError("Unexpected Sidecar runtime path")
     if not app.is_file() or b"prism-native-result" in app.read_bytes():
         raise ValueError("Missing production shell or unexpected smoke probe")
     if (

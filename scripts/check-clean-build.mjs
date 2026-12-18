@@ -53,3 +53,19 @@ test("stop before deleting anything if a candidate has tracked files or a databa
   assert.throws(() => clean("--apply"), /tracked or non-ignored/);
   assert.ok(has(cache) && has(db));
 });
+
+test("only known public runtime PEM files are allowed in an extracted Mac app", t => {
+  const { write, has, clean } = fixture(t);
+  const app = "release/verify-local/Prism.app/Contents/";
+  const runtime = app + "Resources/prism-runtime/";
+  write(app + "MacOS/prism");
+  write(app + "MacOS/prism-sidecar");
+  const ca = runtime + "certifi/cacert.pem";
+  write(ca, "unexpected data");
+  assert.throws(() => clean("--apply"), /Protected file/);
+  assert.ok(has(ca));
+  write(ca, "# CA\n-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n");
+  write(runtime + "litellm/proxy/auth/public_key.pem", "-----BEGIN PUBLIC KEY-----\nYQ==\n-----END PUBLIC KEY-----\n");
+  clean("--apply");
+  assert.ok(!has(app));
+});

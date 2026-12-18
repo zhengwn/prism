@@ -4,6 +4,7 @@
   window.__prismProbe = true;
   const invoke = (name, params) => window.__TAURI_INTERNALS__.invoke(name, params);
   const steps = [];
+  const startup = { initialVisibility: document.visibilityState };
   let phase = "startup";
   const enter = async (name) => {
     phase = name;
@@ -20,7 +21,7 @@
     throw Error(phase);
   };
   const finish = (ok) => invoke("plugin:event|emit", {
-    event: "prism-native-result", payload: { ok, phase, steps },
+    event: "prism-native-result", payload: { ok, phase, steps, startup },
   });
   try {
     await enter("startup");
@@ -40,7 +41,14 @@
       check(response.ok);
       return response.json();
     };
-    await wait(async () => (await api("/health")).ok && document.querySelector('[href="/briefs"]'));
+    // Both timestamps are relative to WebView navigation, not process launch.
+    await wait(async () => {
+      if (!(await api("/health")).ok) return false;
+      startup.healthMs ??= Math.round(performance.now());
+      return document.querySelector('[href="/briefs"]');
+    });
+    startup.navigationMs = Math.round(performance.now());
+    startup.readyVisibility = document.visibilityState;
     check(!(await invoke("get_llm_config")).configured);
     check((await api("/api/sources")).length > 0);
     steps.push(phase);

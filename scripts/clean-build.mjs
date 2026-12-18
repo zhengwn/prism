@@ -36,11 +36,25 @@ for (const run of dirs("release/audit")) {
     verification(run + "/" + name);
   }
 }
+// The macOS directory build exposes these two public files formerly inside
+// the one-file archive. Never permit arbitrary PEMs or a different block type.
+function publicRuntimeFile(path) {
+  const prefix = "/Prism.app/Contents/Resources/prism-runtime/";
+  const kind = path.endsWith(prefix + "certifi/cacert.pem") ? "CERTIFICATE"
+    : path.endsWith(prefix + "litellm/proxy/auth/public_key.pem") ? "PUBLIC KEY" : null;
+  if (!kind || !path.startsWith("release/")) return false;
+  const text = readFileSync(path, "utf8").replace(/^#.*$/gm, "").trim();
+  const block = new RegExp(`-----BEGIN ${kind}-----[A-Za-z0-9+/=\\s]+-----END ${kind}-----`, "g");
+  return text.length > 0 && text.replace(block, "").trim() === "";
+}
+
 function size(path) {
   const stat = lstatSync(path);
   if (stat.isSymbolicLink()) return 0;
   if (stat.isDirectory()) return readdirSync(path).reduce((n, entry) => n + size(path + "/" + entry), 0);
-  if (/\.(db(-wal|-shm)?|sqlite3?|dmg|key|pem)$/i.test(path)) throw new Error("Protected file in " + path);
+  if (/\.(db(-wal|-shm)?|sqlite3?|dmg|key|pem)$/i.test(path) && !publicRuntimeFile(path)) {
+    throw new Error("Protected file in " + path);
+  }
   return stat.size;
 }
 const plan = targets.filter(local);

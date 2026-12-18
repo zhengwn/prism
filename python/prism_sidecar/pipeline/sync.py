@@ -19,6 +19,7 @@ install isn't sparse. After that, every sync uses FETCH_LOOKBACK_DAYS
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -37,7 +38,7 @@ from prism_sidecar.distillers.base import (
 from prism_sidecar.distillers.registry import get_distiller
 from prism_sidecar.fetchers import registry
 from prism_sidecar.fetchers.base import FetchError, RawItem
-from prism_sidecar.models import Source
+from prism_sidecar.models import Source, SourceKind
 from prism_sidecar.progress import progress_store
 from prism_sidecar.quality import skip_reason
 from prism_sidecar.settings import (
@@ -258,8 +259,12 @@ async def fetch_source_data(source: Source) -> FetchOutcome:
     writes to the DB — errors travel inside the returned FetchOutcome so
     the (serial) process stage can do the bookkeeping."""
     lookback = await _lookback_for_source(source)
-    fetcher = registry.get_fetcher(source)
     try:
+        # First-time SDK imports must not block the local HTTP event loop.
+        if source.kind in (SourceKind.bilibili, SourceKind.youtube):
+            fetcher = await asyncio.to_thread(registry.get_fetcher, source)
+        else:
+            fetcher = registry.get_fetcher(source)
         raw_items: list[RawItem] = await fetcher.fetch(source, lookback_days=lookback)
     except FetchError as exc:
         # Whole-source failure (v0.2c contract). Salvage whatever the
