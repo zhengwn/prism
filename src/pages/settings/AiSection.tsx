@@ -260,6 +260,8 @@ export function AiSection() {
       setBaseUrl(resp.baseUrl ?? "");
       qc.setQueryData(["llmConfig"], resp);
       qc.invalidateQueries({ queryKey: ["llmConfig"], refetchType: "none" });
+      void qc.invalidateQueries({ queryKey: ["health"] });
+      void qc.invalidateQueries({ queryKey: ["processing"] });
       qc.invalidateQueries({ queryKey: ["search-status"] });
       setFeedback({ kind: "success", text: t(desktop ? "settings.provider.saveSuccess" : "settings.provider.saveSuccessBrowser") });
       setApiKey("");
@@ -332,7 +334,7 @@ export function AiSection() {
   const fieldsDisabled = saveMut.isPending || revealPending || selectedProvider === null;
 
   return (
-    <Card>
+    <Card id="model">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

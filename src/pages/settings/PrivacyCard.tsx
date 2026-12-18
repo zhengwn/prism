@@ -17,7 +17,7 @@ export function PrivacyCard() {
     },
   });
   return (
-    <Card>
+    <Card id="privacy">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <ShieldCheck className="h-4 w-4" />{t("privacy.title")}

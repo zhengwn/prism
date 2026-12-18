@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { PrivacyCard } from "./settings/PrivacyCard";
 import { BackupCard } from "./settings/BackupCard";
 import { useLanguage } from "@/hooks/useLanguage";
@@ -25,6 +27,12 @@ import { DevToolsCard } from "./settings/DevToolsCard";
  */
 export function SettingsPage() {
   const { t } = useLanguage();
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (["#model", "#privacy", "#service"].includes(hash)) {
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
+    }
+  }, [hash]);
 
   return (
     <div className="h-full overflow-y-auto p-6">

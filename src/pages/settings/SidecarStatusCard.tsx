@@ -30,12 +30,14 @@ export function SidecarStatusCard() {
     mutationFn: () => api.restartSidecar(),
     onSuccess: async () => {
       await new Promise((r) => setTimeout(r, 1500));
-      await queryClient.invalidateQueries({ queryKey: ["health"] });
+      await Promise.all(["health", "processing", "search-status", "privacy"].map(
+        key => queryClient.invalidateQueries({ queryKey: [key] }),
+      ));
     },
   });
 
   return (
-    <Card>
+    <Card id="service">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

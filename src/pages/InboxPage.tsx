@@ -1,3 +1,5 @@
+import { useModelAccess } from "@/hooks/useModelAccess";
+import { ModelNotice } from "@/components/layout/ModelNotice";
 import { PageFilter } from "@/components/layout/PageFilter";
 import { isPartial, useActivity } from "@/store/activity";
 import { useEffect, useRef, useState } from "react";
@@ -83,7 +85,8 @@ export function InboxPage() {
 
   // Semantic search availability + index counts. Drives the mode toggle and
   // action for making older articles searchable by meaning.
-  const { data: searchStatus } = useQuery({
+  const access = useModelAccess();
+  const { data: searchStatus, isError: searchFailed, isPending: checkingSearch } = useQuery({
     queryKey: ["search-status"],
     queryFn: () => api.searchStatus(),
   });
@@ -91,8 +94,13 @@ export function InboxPage() {
   // Semantic mode only actually engages when it's available AND the user
   // has typed a query (KNN needs a query vector). Otherwise we use the FTS
   // path, which also serves the default no-query list.
-  const useSemantic =
-    searchMode === "semantic" && !!searchStatus?.available && debouncedQuery.trim().length > 0;
+  const semanticAvailable = !access.vectors && !searchFailed && searchStatus?.available;
+  const useSemantic = searchMode === "semantic" && !!semanticAvailable && debouncedQuery.trim().length > 0;
+  useEffect(() => {
+    if (searchMode === "semantic" && access.vectors !== "checking" && !checkingSearch && !semanticAvailable) {
+      setSearchMode("keyword");
+    }
+  }, [access.vectors, checkingSearch, searchMode, semanticAvailable, setSearchMode]);
 
   // Source / status filters are applied server-side (see api.listItems) —
   // they used to be client-side-only, which silently broke once a source
@@ -324,7 +332,7 @@ export function InboxPage() {
   const lastSync = Math.max(0, ...(sources ?? [])
     .filter((source) => !selectedSourceId || source.id === selectedSourceId)
     .map((source) => Date.parse(source.lastSyncedAt ?? "") || 0));
-  const showFilters = Boolean(searchStatus?.available || tagFilter || tags?.length);
+  const showFilters = Boolean(semanticAvailable || tagFilter || tags?.length);
   return (
     <div className="flex h-full min-w-0 flex-col" data-testid="inbox">
       <div className="shrink-0 border-b bg-background px-4 py-3">
@@ -344,9 +352,12 @@ export function InboxPage() {
           <SyncButton
             state={syncState}
             onClick={syncState === "running" ? handleCancel : handleSync}
-            disabled={syncState === "running" && (activeJobId === null || cancelPending)}
+            disabled={syncState === "running" ? activeJobId === null || cancelPending : access.disconnected}
           />
         </div>
+        {access.distillation && access.distillation !== "checking" && (
+          <div className="mt-2"><ModelNotice reason={access.distillation} /></div>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-0.5" role="group" aria-label={t("inbox.status")}>
             {(["all", "unread", "starred", "archived"] as const).map((status) => (
@@ -366,11 +377,11 @@ export function InboxPage() {
           </select>
           {showFilters && <Button ref={filtersButton} size="sm" className="h-8 max-w-full px-2"
             aria-expanded={filtersOpen} aria-controls="inbox-filters" data-testid="toggle-filters"
-            variant={filtersOpen || tagFilter || (searchMode === "semantic" && searchStatus?.available) ? "secondary" : "outline"}
+            variant={filtersOpen || tagFilter || (searchMode === "semantic" && semanticAvailable) ? "secondary" : "outline"}
             onClick={() => setFiltersOpen(!filtersOpen)}>
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="max-w-28 truncate">{tagFilter ? `#${tagFilter}` : t("inbox.filter")}</span>
-            {searchMode === "semantic" && searchStatus?.available && <span>{t("inbox.searchMode_semantic")}</span>}
+            {searchMode === "semantic" && semanticAvailable && <span>{t("inbox.searchMode_semantic")}</span>}
           </Button>}
         </div>
         {showFilters && filtersOpen && (
@@ -378,7 +389,7 @@ export function InboxPage() {
             onKeyDown={(e) => {
               if (e.key === "Escape") { setFiltersOpen(false); filtersButton.current?.focus(); }
             }}>
-            {searchStatus?.available && (
+            {semanticAvailable && searchStatus && (
               <div className="flex flex-wrap items-center gap-1" data-testid="search-mode-toggle" role="group" aria-label={t("inbox.searchMode")}>
                 {(["keyword", "semantic"] as const).map((mode) => (
                   <Button key={mode} size="sm" className="h-7" aria-pressed={searchMode === mode}
@@ -420,8 +431,10 @@ export function InboxPage() {
         ) : isLoadingError ? (
           <div className="space-y-2 p-4" role="alert">
             <p className="text-sm text-destructive">{t(itemsError instanceof PrismAPIError && itemsError.status === 429
-              ? "processing.searchLimit" : "inbox.loadError")}</p>
-            <Button variant="secondary" size="sm" onClick={() => void refetch()}>{t("common.retry")}</Button>
+              ? "processing.searchLimit" : useSemantic ? "processing.noVectors" : "inbox.loadError")}</p>
+            {useSemantic
+              ? <Button variant="secondary" size="sm" onClick={() => setSearchMode("keyword")}>{t("access.useKeywords")}</Button>
+              : <Button variant="secondary" size="sm" onClick={() => void refetch()}>{t("common.retry")}</Button>}
           </div>
         ) : filteredItems.length === 0 ? (
           <EmptyState filtered={Boolean(debouncedQuery || selectedSourceId || tagFilter || statusFilter !== "all")} />
@@ -433,6 +446,7 @@ export function InboxPage() {
                 item={item}
                 selected={item.id === selectedItemId}
                 onClick={() => setSelectedItem(item.id)}
+                summaryLabel={access.summaryLabel(item.sourceId, item.review?.skipped)}
                 preferEn={preferEn}
               />
             ))}
@@ -511,11 +525,13 @@ function ItemRow({
   selected,
   onClick,
   preferEn,
+  summaryLabel,
 }: {
   item: KnowledgeItem;
   selected: boolean;
   onClick: () => void;
   preferEn: boolean;
+  summaryLabel: string;
 }) {
   const { t } = useLanguage();
   const summary = displaySummary(item, preferEn);
@@ -535,7 +551,7 @@ function ItemRow({
         {item.status === "unread" && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" role="img" aria-label={t("statusFilter.unread")} />}
         <span className="min-w-0 truncate font-medium">{item.sourceName}</span>
         {item.status === "starred" && <Star className="h-3.5 w-3.5 shrink-0 fill-warning text-warning" aria-label={t("statusFilter.starred")} />}
-        {!item.distilledAt && <Badge variant="outline" className="shrink-0 text-[10px]">{t(item.review?.skipped ? "quality.raw" : "inbox.pendingDistill")}</Badge>}
+        {!item.distilledAt && <Badge variant="outline" className="shrink-0 text-[10px]">{t(summaryLabel)}</Badge>}
         <time className="ml-auto shrink-0 tabular-nums" dateTime={item.publishedAt}>{formatRelativeTime(item.publishedAt, t)}</time>
       </span>
       <span className={cn("mt-1 block break-words text-[15px] leading-snug", item.status === "unread" || selected ? "font-semibold" : "font-medium")}>

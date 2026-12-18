@@ -1,3 +1,4 @@
+import { useModelAccess } from "@/hooks/useModelAccess";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
 export function RedistillBlock() {
   const { t } = useLanguage();
   const qc = useQueryClient();
+  const { distillation } = useModelAccess();
   const { data: pending } = useQuery({
     queryKey: ["distillPending"],
     queryFn: () => api.getPendingDistillCount(),
@@ -93,7 +95,7 @@ export function RedistillBlock() {
         <div>
           <p className="text-sm font-medium">{t("settings.redistill.title")}</p>
           <p className="text-xs text-muted-foreground">
-            {t("settings.redistill.description", { count: pendingN })}
+            {distillation ? t(`access.${distillation}`) : t("settings.redistill.description", { count: pendingN })}
           </p>
         </div>
         <Button
@@ -101,7 +103,7 @@ export function RedistillBlock() {
           variant="outline"
           className="gap-1.5"
           onClick={() => redistillMut.mutate()}
-          disabled={isRunning || pendingN === 0}
+          disabled={!!distillation || isRunning || pendingN === 0}
           data-testid="redistill-pending"
         >
           {isRunning ? (

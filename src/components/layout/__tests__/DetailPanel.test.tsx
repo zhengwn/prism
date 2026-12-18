@@ -8,6 +8,9 @@ import type { KnowledgeItem } from "@/types";
 
 vi.mock("@/lib/api", () => ({
   api: {
+    health: async () => ({ ok: true, distillerConfigured: true }),
+    privacy: async () => ({ distillation: true, vectors: true, answers: true, webhooks: true }),
+    processing: async () => ({ configured: true, pausedSources: [] }),
     getItem: vi.fn(),
     updateItemStatus: vi.fn(),
     addItemTag: vi.fn(),
