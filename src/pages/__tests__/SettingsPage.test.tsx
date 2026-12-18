@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { SettingsPage } from "../SettingsPage";
 import { usePrismStore } from "@/store";
 import * as api from "@/lib/api";
@@ -33,7 +34,11 @@ vi.mock("@/lib/api", () => ({
   api: {
     privacy: vi.fn(async () => ({ distillation: true, vectors: true, answers: true, webhooks: true })),
     setPrivacy: vi.fn(),
-    processing: vi.fn(() => Promise.resolve(null)),
+    processing: vi.fn(async () => {
+      const counts = { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
+      return { configured: true, pausedSources: [], distill: counts, embed: counts, used: 0,
+        dailyLimit: 0, keyInvalid: false, vectorsAvailable: false };
+    }),
     health: vi.fn(),
     agentAccess: vi.fn(async () => ({ grants: [], projects: [] })),
     issueAgent: vi.fn(),
@@ -113,7 +118,7 @@ function renderWithQuery(ui: React.ReactNode) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+  return render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>);
 }
 
 /**
@@ -145,7 +150,7 @@ describe("SettingsPage — Provider switcher (AiSection)", () => {
       version: "test",
       sourcesCount: 0,
       itemsCount: 0,
-      distillerConfigured: false,
+      distillerConfigured: true,
       dbPath: "/tmp/test.db",
       uptimeSec: 0,
     });

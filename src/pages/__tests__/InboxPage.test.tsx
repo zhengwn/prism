@@ -15,7 +15,9 @@ import type { KnowledgeItem, Source, SyncResult } from "@/types";
 // endpoints with no-op defaults that resolve to an "idle" snapshot.
 vi.mock("@/lib/api", () => ({
   api: {
-    processing: vi.fn(() => Promise.resolve(null)),
+    health: async () => ({ ok: true, distillerConfigured: true }),
+    privacy: async () => ({ distillation: true, vectors: true, answers: true, webhooks: true }),
+    processing: async () => ({ configured: true, pausedSources: [] }),
     listItems: vi.fn(),
     listSources: vi.fn(),
     listTags: vi.fn(),

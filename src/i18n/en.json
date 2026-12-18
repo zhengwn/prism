@@ -325,6 +325,23 @@
     "notificationBody": "{{n}} events today · {{items}} newly saved reports",
     "changes": "What changed"
   },
+  "access": {
+    "useKeywords": "Use local keyword search",
+    "original": "Original saved",
+    "checking": "Checking model availability…",
+    "missing": "No summary or answer model is configured. You can still read and search saved articles.",
+    "offline": "Offline. Saved articles, keyword search and private notes are available. Online sources require a connection.",
+    "service": "Local service disconnected. Check the service before retrying.",
+    "unknown": "Model status unavailable. Online options are temporarily disabled.",
+    "private": "Your privacy settings restrict model use.",
+    "invalid": "The current model key was rejected. Check the key in Settings.",
+    "limit": "Daily model limit reached. Local searches are still available.",
+    "modelSettings": "Model settings",
+    "privacySettings": "Privacy settings",
+    "serviceSettings": "Local service settings",
+    "semanticOnly": "Semantic search may send your question to MiniMax. No answer will be generated.",
+    "answerOnly": "Answer generation may send your question and selected passages to your model. Semantic search is off."
+  },
   "qa": {
     "confirmedUnits": "Confirmed knowledge appears first. Check conditions before reuse. No model was called.",
     "unitConflict": "These records disagree. No single conclusion is supported. Filters or limits may hide the other side.",
@@ -552,7 +569,7 @@
     "count_one": "{{count}} item",
     "count_other": "{{count}} items",
     "emptyTitle": "Your inbox is empty",
-    "emptyDescription": "Add a source to start collecting AI news. Search articles as soon as they are saved. Configure a model to generate summaries.",
+    "emptyDescription": "Sync an enabled source to start reading, or use Quick note to write offline. No model key is needed.",
     "syncNow": "Sync now",
     "syncSuccess": "Sync complete",
     "syncPartial": "Sync partially completed",

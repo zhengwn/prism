@@ -1,3 +1,4 @@
+import { useModelAccess } from "@/hooks/useModelAccess";
 import { CreateUnit } from "./UnitEditor";
 import { useEffect, useRef, useState } from "react";
 import { X, ExternalLink, Hash, PlayCircle, Star, Archive } from "lucide-react";
@@ -55,6 +56,7 @@ function SelectedItemPanel({ itemId, onClose }: { itemId: string; onClose: () =>
    * language but the user can flip it with the EN / 中 buttons to peek
    * at the other version.
    */
+  const access = useModelAccess();
   const [overrideLang, setOverrideLang] = useState<Lang | null>(null);
   const activeLang: Lang = overrideLang ?? (language === "en" ? "en" : "zh");
 
@@ -432,7 +434,7 @@ function SelectedItemPanel({ itemId, onClose }: { itemId: string; onClose: () =>
               {/* Pending-distillation hint */}
               {!item.distilledAt && !item.review?.skipped && (
                 <section className="rounded-md border border-dashed border-muted-foreground/30 bg-muted/40 p-3 text-xs text-muted-foreground">
-                  {t("inbox.pendingDistill")}
+                  {t(access.summaryLabel(item.sourceId))}
                 </section>
               )}
 

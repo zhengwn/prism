@@ -325,6 +325,23 @@
     "notificationBody": "今日共 {{n}} 个事件，本次新增 {{items}} 篇报道。",
     "changes": "今日变化"
   },
+  "access": {
+    "useKeywords": "改用本地关键词检索",
+    "original": "原文已保存",
+    "checking": "正在检查模型状态…",
+    "missing": "尚未配置提炼和问答模型，可直接阅读和检索已保存的原文。",
+    "offline": "当前离线，可阅读已保存的原文、用关键词检索或写随手记。采集网络来源需要联网。",
+    "service": "本地服务连接中断，请检查服务后重试。",
+    "unknown": "暂时无法获取模型状态，已停用在线选项。",
+    "private": "隐私设置限制了模型调用。",
+    "invalid": "当前模型密钥未通过验证，请在设置中检查。",
+    "limit": "今日模型额度已用完，仍可在本机检索。",
+    "modelSettings": "模型设置",
+    "privacySettings": "隐私设置",
+    "serviceSettings": "本地服务设置",
+    "semanticOnly": "语义检索可能向 MiniMax 发送问题，不生成模型答案。",
+    "answerOnly": "生成答案可能向当前模型发送问题和入选原文，语义检索已关闭。"
+  },
   "qa": {
     "confirmedUnits": "优先列出已确认的方法和经验。请核对适用条件，本次未调用模型。",
     "unitConflict": "相关记录存在分歧，无法给出唯一结论。筛选范围或条数限制可能隐藏另一方。",
@@ -552,7 +569,7 @@
     "count_one": "{{count}} 条",
     "count_other": "{{count}} 条",
     "emptyTitle": "收件箱是空的",
-    "emptyDescription": "添加一个信息源开始收集 AI 资讯。入库后即可搜索原文，配置模型后可生成摘要。",
+    "emptyDescription": "同步已启用的信息源开始阅读，也可以点「随手记」离线记录，无需模型密钥。",
     "syncNow": "立即同步",
     "syncSuccess": "同步完成",
     "syncPartial": "同步部分完成",

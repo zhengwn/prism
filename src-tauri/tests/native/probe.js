@@ -135,6 +135,17 @@
     await click("guide-backup");
     await click("guide-finish");
     steps.push(phase);
+    await enter("offline-ask");
+    document.querySelector('[href="/ask"]').click();
+    await wait(() => document.querySelector('[data-testid="qa-question"]'));
+    await wait(() => document.querySelector('main a[href="/settings#model"]'));
+    const options = [...document.querySelectorAll('main form input[type="checkbox"]')];
+    check(options.length === 2 && options.every(option => option.disabled && !option.checked));
+    fill("qa-question", "PrismFixture");
+    await click("qa-submit");
+    await wait(() => document.querySelectorAll('main a[href^="https://example.org/orion/"]').length === 2);
+    check((await api("/api/processing")).used === 0);
+    steps.push(phase);
     await enter("evidence");
     const answer = await api("/api/qa", { question: "PrismFixture", semantic: false, generate: false });
     check(answer.evidence.length === 2);

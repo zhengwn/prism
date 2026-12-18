@@ -7,7 +7,20 @@ import { usePrismStore } from "@/store";
 import type { KnowledgeItem } from "@/types";
 import { KnowledgePage } from "../KnowledgePage";
 
-vi.mock("@/lib/api", () => ({ api: { listNotes: vi.fn(async () => []), saveNote: vi.fn(), listItems: vi.fn(), listUnits: async () => [], unitProblems: async () => [], savedQuestions: async () => [], getSyncJobs: async () => [], processing: async () => null } }));
+vi.mock("@/lib/api", () => ({
+  api: {
+    listNotes: vi.fn(async () => []),
+    saveNote: vi.fn(),
+    listItems: vi.fn(),
+    listUnits: async () => [],
+    unitProblems: async () => [],
+    savedQuestions: async () => [],
+    getSyncJobs: async () => [],
+    health: async () => ({ ok: true, distillerConfigured: true }),
+    privacy: async () => ({ distillation: true, vectors: true, answers: true, webhooks: true }),
+    processing: async () => ({ configured: true, pausedSources: [] }),
+  },
+}));
 
 const archive: KnowledgeItem[] = Array.from({ length: 201 }, (_, i) => {
   const number = i + 1;

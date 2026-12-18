@@ -1,3 +1,5 @@
+import { useModelAccess } from "@/hooks/useModelAccess";
+import { ModelNotice } from "@/components/layout/ModelNotice";
 import { UnitAnswer } from "./UnitAnswer";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -28,6 +30,23 @@ export function AskPage() {
     question: local ? active : "", language, fromDay: null, toDay: null, sourceId: null, tag: null,
     eventId: params.get("event"), limit: 10, semantic: !local, generate: !local,
   });
+  const access = useModelAccess();
+  const search = useQuery({ queryKey: ["search-status"], queryFn: api.searchStatus });
+  const canGenerate = !access.answers;
+  const canSearch = !access.vectors && !search.isError && !!search.data?.available;
+  const blockGeneration = !canGenerate && access.answers !== "checking";
+  const blockSearch = (!!access.vectors && access.vectors !== "checking") ||
+    (!search.isPending && (search.isError || !search.data?.available));
+  // Losing a capability must not silently opt an existing question back in on reconnect.
+  useEffect(() => {
+    if (!blockGeneration && !blockSearch) return;
+    setForm(prev => ({
+      ...prev,
+      generate: !blockGeneration && prev.generate,
+      // With only a vector provider, let the user opt in per question.
+      semantic: !blockGeneration && !blockSearch && prev.semantic,
+    }));
+  }, [blockGeneration, blockSearch]);
   const [eventSearch, setEventSearch] = useState("");
   const [filter, setFilter] = useState("");
   useEffect(() => {
@@ -66,16 +85,23 @@ export function AskPage() {
     },
   });
   const update = (patch: Partial<Question>) => {
-    setForm((prev) => ({ ...prev, ...patch }));
+    setForm(prev => ({
+      ...prev, ...patch,
+      generate: canGenerate && (patch.generate ?? prev.generate),
+      semantic: canSearch && (patch.semantic ?? prev.semantic),
+    }));
     setHistory(undefined);
     ask.reset();
     save.reset();
   };
-  const query = { ...form, question: form.question.trim(), tag: form.tag?.trim() || null };
+  const query = {
+    ...form, generate: canGenerate && form.generate, semantic: canSearch && form.semantic,
+    question: form.question.trim(), tag: form.tag?.trim() || null,
+  };
   const match = saved.data?.find(({ request }) =>
     (Object.keys(query) as (keyof Question)[]).every((key) => query[key] === request[key]));
   const reversed = !!(form.fromDay && form.toDay && form.fromDay > form.toDay);
-  const invalid = reversed || !query.question || (!!eventSearch.trim() && !form.eventId);
+  const invalid = access.disconnected || reversed || !query.question || (!!eventSearch.trim() && !form.eventId);
   const result = ask.data;
   return (
     <div className="h-full overflow-y-auto">
@@ -137,15 +163,25 @@ export function AskPage() {
             </div>
             {reversed && <p className="text-xs text-destructive" role="alert">{t("qa.reversed")}</p>}
             <div className="flex flex-wrap items-center gap-4 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={form.semantic}
+              <label className="flex items-center gap-2"><input type="checkbox" disabled={!canSearch} checked={query.semantic}
                 onChange={(e) => update({ semantic: e.target.checked })} />{t("qa.semantic")}</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={form.generate}
+              <label className="flex items-center gap-2"><input type="checkbox" disabled={!canGenerate} checked={query.generate}
                 onChange={(e) => update({ generate: e.target.checked })} />{t("qa.generate")}</label>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t(form.semantic || form.generate ? "qa.privacy" : "qa.localOnly")}</p>
+            <div className="space-y-1">
+              <ModelNotice reason={access.answers} />
+              {canGenerate && !canSearch && !access.vectors && !search.isPending && (
+                <p className="text-xs text-muted-foreground">{t("processing.noVectors")}</p>
+              )}
+              {access.vectors === "private" && !access.answers && <ModelNotice reason="private" />}
+              {!access.disconnected && <p className="text-xs leading-relaxed text-muted-foreground">
+                {t(query.semantic && query.generate ? "qa.privacy" : query.semantic ? "access.semanticOnly"
+                  : query.generate ? "access.answerOnly" : "qa.localOnly")}
+              </p>}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button data-testid="qa-submit" type="submit" disabled={invalid}>
-                <Search className="h-4 w-4" />{t(ask.isPending ? "qa.working" : form.generate ? "qa.ask" : "qa.find")}
+                <Search className="h-4 w-4" />{t(ask.isPending ? "qa.working" : query.generate ? "qa.ask" : "qa.find")}
               </Button>
               <Button variant="outline" disabled={invalid}
                 onClick={() => { setOffset(0); setHistory(query); }}>{t("qa.timeline")}</Button>
@@ -186,7 +222,7 @@ export function AskPage() {
           {saved.data?.map((entry) => (
             <div key={entry.id} className="flex items-center gap-2 rounded-md bg-muted/40 px-3 py-1">
               <button disabled={ask.isPending} className="min-w-0 flex-1 break-words text-left text-sm hover:underline"
-                onClick={() => { setFilter(""); setEventSearch(""); update(entry.request); }}>
+                onClick={() => { setFilter(""); setEventSearch(""); update({ ...entry.request, semantic: canGenerate && entry.request.semantic }); }}>
                 {entry.request.question}
               </button>
               {entry.newCount > 0 && <Badge>{t("qa.new", { n: entry.newCount })}</Badge>}

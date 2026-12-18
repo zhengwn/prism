@@ -1,3 +1,4 @@
+import { useModelAccess } from "@/hooks/useModelAccess";
 import { PageFilter } from "@/components/layout/PageFilter";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { NoteList } from "@/components/layout/Notes";
@@ -66,6 +67,7 @@ export function KnowledgePage() {
 }
 
 function ArticleArchive({ searchQuery }: { searchQuery: string }) {
+  const access = useModelAccess();
   const select = usePrismStore((s) => s.setSelectedItem);
   const [query, setQuery] = useState(() => searchQuery.trim());
   useEffect(() => {
@@ -173,7 +175,7 @@ function ArticleArchive({ searchQuery }: { searchQuery: string }) {
                           <p className="line-clamp-3 text-xs text-muted-foreground">{summary}</p>
                         ) : (
                           <p className="text-xs italic text-muted-foreground">
-                            {t(item.review?.skipped ? "quality.raw" : "inbox.pendingDistill")}
+                            {t(access.summaryLabel(item.sourceId, item.review?.skipped))}
                           </p>
                         )}
                       </CardContent>
