@@ -3,15 +3,11 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/hooks/useLanguage";
+import { noteFields as fields, useNoteDraft } from "@/hooks/useNoteDraft";
 import { api, PrismAPIError } from "@/lib/api";
-import type { Note, NoteDraft, NoteMaterial } from "@/types";
+import type { Note, NoteMaterial } from "@/types";
 
-const fields = ["title", "project", "problem", "practice", "conditions", "result"] as const;
 const input = "mt-1 block w-full rounded-md border bg-background p-2 text-sm";
-const empty: NoteDraft = {
-  title: "", body: "", project: "", problem: "", practice: "", conditions: "", result: "",
-  tags: [], materials: [], extensions: {},
-};
 
 export function QuickNote() {
   const { t } = useLanguage();
@@ -93,19 +89,24 @@ function ReadNote({ note }: { note: Note }) {
   );
 }
 
-function Editor({ note, close }: { note?: Note; close: (saved: boolean) => void }) {
+type EditorProps = { note?: Note; close: (saved: boolean) => void };
+
+function Editor(props: EditorProps) {
+  const { data, isPending } = useQuery({ queryKey: ["health"], queryFn: api.health });
+  if (isPending) return null;
+  return <NoteEditor {...props} dbPath={data?.dbPath} />;
+}
+
+function NoteEditor({ note, close, dbPath }: EditorProps & { dbPath?: string }) {
   const { t } = useLanguage();
   const client = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  const [editing, setEditing] = useState(!note);
-  const [draft, setDraft] = useState<NoteDraft>(() => note ? {
-    body: note.body, title: note.title, project: note.project, problem: note.problem,
-    practice: note.practice, conditions: note.conditions, result: note.result,
-    tags: note.tags, materials: note.materials, extensions: note.extensions,
-  } : empty);
-  const [tags, setTags] = useState(draft.tags.join(", "));
-  const [conflict, setConflict] = useState<Note>();
+  const local = useNoteDraft(dbPath, note);
+  const { draft, setDraft, tags, setTags } = local;
+  const [editing, setEditing] = useState(!note || local.recovered);
+  const [confirming, setConfirming] = useState(false);
+  const [conflict, setConflict] = useState<Note | undefined>(local.stale ? note : undefined);
   const history = useQuery({
     queryKey: ["notes", "history", note?.id],
     queryFn: () => api.noteHistory(note!.id),
@@ -117,7 +118,7 @@ function Editor({ note, close }: { note?: Note; close: (saved: boolean) => void 
       const values = tags === draft.tags.join(", ") ? draft.tags : tags.split(/[,，]/).map(s => s.trim()).filter(Boolean);
       return api.saveNote({ ...draft, tags: values }, action === "copy" ? undefined : note);
     },
-    onSuccess: () => { void client.invalidateQueries({ queryKey: ["notes"] }); close(true); },
+    onSuccess: () => { local.clear(); void client.invalidateQueries({ queryKey: ["notes"] }); close(true); },
     onError: (error) => {
       if (error instanceof PrismAPIError && error.status === 409) {
         setConflict(JSON.parse(error.message).detail);
@@ -125,16 +126,33 @@ function Editor({ note, close }: { note?: Note; close: (saved: boolean) => void 
       }
     },
   });
+  function requestClose() {
+    if (save.isPending) return;
+    if (local.dirty) setConfirming(value => !value);
+    else close(false);
+  }
   function changeMaterial(index: number, patch: Partial<NoteMaterial>) {
     setDraft({ ...draft, materials: draft.materials.map((m, i) => i === index ? { ...m, ...patch } : m) });
   }
   const valid = draft.body.trim() && draft.materials.every(m => m.source.trim() && m.text.trim());
   return (
-    <dialog ref={dialog} aria-labelledby="note-heading" onCancel={e => { e.preventDefault(); if (!save.isPending) close(false); }}
+    <dialog ref={dialog} aria-labelledby="note-heading" onCancel={e => { e.preventDefault(); requestClose(); }}
       className="m-auto max-h-[90vh] w-[min(40rem,94vw)] overflow-auto rounded-xl border bg-card p-5 text-sm text-card-foreground shadow-xl backdrop:bg-foreground/30">
-      <fieldset className="min-w-0 space-y-4" disabled={save.isPending}>
-        <h2 id="note-heading" className="text-base font-semibold">{t(note ? "notes.tab" : "notes.create")}</h2>
+      <h2 id="note-heading" className="mb-4 text-base font-semibold">{t(note ? "notes.tab" : "notes.create")}</h2>
+      {confirming ? <div className="space-y-4">
+        <p>{t("notes.unsaved")}</p>
+        <p className="text-sm text-muted-foreground">{t("notes.draftPrivacy")}</p>
+        {local.unavailable && <p role="alert" className="text-destructive">{t("notes.unavailable")}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="destructive" onClick={() => { local.clear(); close(false); }}>{t("notes.discard")}</Button>
+          <Button autoFocus variant="outline" onClick={() => setConfirming(false)}>{t("notes.continue")}</Button>
+          <Button onClick={() => { if (local.keep()) close(false); }}>{t("notes.keep")}</Button>
+        </div>
+      </div> : <fieldset className="min-w-0 space-y-4" disabled={save.isPending}>
         <p className="text-xs text-muted-foreground">{t("notes.privacy")}</p>
+        {editing && <p className="text-xs text-muted-foreground">{t("notes.draftPrivacy")}</p>}
+        {editing && local.unavailable && <p role="alert" className="text-destructive">{t("notes.unavailable")}</p>}
+        {local.recovered && <p role="status" className="text-sm">{t("notes.recovered")}</p>}
         {editing ? <>
           <label className="block">{t("notes.body")}
             <textarea autoFocus rows={8} maxLength={500000} className={input} value={draft.body}
@@ -172,11 +190,11 @@ function Editor({ note, close }: { note?: Note; close: (saved: boolean) => void 
           <p>{t("notes.conflict")}</p><ReadNote note={conflict} />
         </div> : save.isError && <p role="alert" className="text-destructive">{t("notes.error")}</p>}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => close(false)}>{t("notes.close")}</Button>
+          <Button variant="ghost" onClick={requestClose}>{t("notes.close")}</Button>
           {editing ? <Button disabled={!valid} onClick={() => save.mutate(conflict ? "copy" : "save")}>{t(conflict ? "notes.copy" : "notes.save")}</Button>
             : !conflict && <Button onClick={() => setEditing(true)}>{t("notes.edit")}</Button>}
         </div>
-      </fieldset>
+      </fieldset>}
     </dialog>
   );
 }
