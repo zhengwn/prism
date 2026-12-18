@@ -1,3 +1,4 @@
+import { PageFilter } from "@/components/layout/PageFilter";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { NoteList } from "@/components/layout/Notes";
 import { api } from "@/lib/api";
@@ -33,10 +34,19 @@ function pickTags(item: KnowledgeItem): string[] {
 
 export function KnowledgePage() {
   const { t } = useLanguage();
+  const units = usePrismStore(s => s.knowledgeQuery);
+  const setUnits = usePrismStore(s => s.setKnowledgeQuery);
+  const [articles, setArticles] = useState("");
+  const [agents, setAgents] = useState("");
+  const filters = {
+    units: { value: units, onChange: setUnits, label: t("search.units") },
+    articles: { value: articles, onChange: setArticles, label: t("search.articles") },
+    agents: { value: agents, onChange: setAgents, label: t("search.agents") },
+  };
   const [tab, setTab] = useState<"units" | "articles" | "agents">("units");
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex gap-2 border-b px-5 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3">
         {(["units", "articles", "agents"] as const).map(key => (
           <Button key={key} size="sm" variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key}
             onClick={() => setTab(key)}>
@@ -44,19 +54,19 @@ export function KnowledgePage() {
               : t(key === "agents" ? "agents.title" : "units.tab")}
           </Button>
         ))}
+        <PageFilter {...filters[tab]} />
       </div>
-      {tab === "articles" ? <ArticleArchive /> : (
+      {tab === "articles" ? <ArticleArchive searchQuery={articles} /> : (
         <Suspense fallback={<p className="p-5 text-sm" role="status">{t("units.loading")}</p>}>
-          {tab === "agents" ? <AgentRecords /> : <UnitList onBrowse={() => setTab("articles")} />}
+          {tab === "agents" ? <AgentRecords search={agents} /> : <UnitList onBrowse={() => setTab("articles")} />}
         </Suspense>
       )}
     </div>
   );
 }
 
-function ArticleArchive() {
+function ArticleArchive({ searchQuery }: { searchQuery: string }) {
   const select = usePrismStore((s) => s.setSelectedItem);
-  const searchQuery = usePrismStore((s) => s.knowledgeQuery);
   const [query, setQuery] = useState(() => searchQuery.trim());
   useEffect(() => {
     const timeout = window.setTimeout(() => setQuery(searchQuery.trim()), 200);

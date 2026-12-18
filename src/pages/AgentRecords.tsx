@@ -4,15 +4,13 @@ import { AgentRevisions } from "./AgentRevisions";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/hooks/useLanguage";
 import { api } from "@/lib/api";
-import { usePrismStore } from "@/store";
 import type { AgentAction, AgentState } from "@/types";
 
 const fields = ["attempts", "method", "result", "verification", "limitations"] as const;
 
-export function AgentRecords() {
+export function AgentRecords({ search }: { search: string }) {
   const { t } = useLanguage();
   const client = useQueryClient();
-  const search = usePrismStore(s => s.knowledgeQuery);
   const [q, setQuery] = useState(search.trim());
   const [state, setState] = useState<AgentState>("accepted");
   useEffect(() => {

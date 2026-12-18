@@ -13,6 +13,7 @@ import { unitKinds, type KnowledgeUnit } from "@/types";
 
 export function UnitList({ onBrowse }: { onBrowse: () => void }) {
   const { t } = useLanguage();
+  const focusProblem = usePrismStore(s => s.focusProblem);
   const problem = usePrismStore((s) => s.activeProblem);
   const search = usePrismStore((s) => s.knowledgeQuery);
   const [query, setQuery] = useState(search.trim());
@@ -54,7 +55,14 @@ export function UnitList({ onBrowse }: { onBrowse: () => void }) {
       {result.isSuccess && !units.length && (
         <section className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-5 text-center">
           <Library className="h-7 w-7 text-muted-foreground" />
-          {query || kind || state ? <p>{t("knowledge.noMatches")}</p> : <>
+          {query || kind || state ? <>
+            <p>{t("knowledge.noMatches")}</p>
+            <Button size="sm" variant="outline" onClick={() => {
+              setKind("");
+              setState("");
+              focusProblem("");
+            }}>{t("search.reset")}</Button>
+          </> : <>
             <h2 className="font-semibold">{t(problem ? "units.first" : "units.empty")}</h2>
             <p className="max-w-sm text-sm text-muted-foreground">{t(problem ? "units.collect" : "units.start")}</p>
             <Button size="sm" onClick={onBrowse}>{t("units.browse")}</Button>

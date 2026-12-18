@@ -47,6 +47,7 @@ interface PrismState {
   setSelectedSource: (id: string | null) => void;
   setSelectedItem: (id: string | null, quote?: string) => void;
   setSearchQuery: (q: string) => void;
+  resetInboxFilters: (sourceId?: string) => void;
   setStatusFilter: (s: PrismState["statusFilter"]) => void;
   setTagFilter: (tag: string | null) => void;
   setSearchMode: (m: PrismState["searchMode"]) => void;
@@ -74,6 +75,10 @@ export const usePrismStore = create<PrismState>((set) => ({
   setSelectedSource: (id) => set({ selectedSourceId: id, selectedItemId: null, selectedQuote: null }),
   setSelectedItem: (id, quote) => set({ selectedItemId: id, selectedQuote: quote ?? null }),
   setSearchQuery: (q) => set({ searchQuery: q }),
+  resetInboxFilters: (sourceId) => set({
+    selectedSourceId: sourceId ?? null, selectedItemId: null, selectedQuote: null,
+    searchQuery: "", statusFilter: "all", tagFilter: null, searchMode: "keyword",
+  }),
   setStatusFilter: (s) => set({ statusFilter: s }),
   setTagFilter: (tag) => set({ tagFilter: tag }),
   setSearchMode: (m) => set({ searchMode: m }),

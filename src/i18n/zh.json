@@ -191,7 +191,7 @@
     "confirmed": "已确认",
     "locate": "定位原文",
     "loading": "正在读取知识单元…",
-    "hint": "在顶部搜索问题、结论或引文",
+    "hint": "可按问题、结论或引文筛选知识单元",
     "empty": "从一个具体问题开始",
     "start": "新建或选择问题后，查找本地资料。打开文章，点击「提取知识」，记下做法、适用条件和原文依据。",
     "browse": "浏览文章摘要"
@@ -470,14 +470,22 @@
     "settings": "设置"
   },
   "search": {
-    "placeholder": "搜索知识、信息源、标签…"
+    "global": "全局搜索",
+    "inbox": "筛选收件箱",
+    "events": "筛选简报事件",
+    "units": "筛选知识单元",
+    "articles": "筛选私人记录与文章摘要",
+    "agents": "筛选 Agent 记录",
+    "clear": "清空筛选词",
+    "reset": "清空全部筛选条件",
+    "error": "部分搜索结果加载失败。"
   },
   "commandPalette": {
-    "placeholder": "输入命令或搜索…",
+    "placeholder": "搜索本机文章、私人记录、知识单元、信息源或命令…",
     "sectionNavigate": "前往",
     "sectionActions": "操作",
     "sectionSources": "信息源",
-    "sectionItems": "知识",
+    "sectionItems": "文章",
     "goInbox": "前往收件箱",
     "goKnowledge": "前往知识库",
     "goSources": "前往信息源",

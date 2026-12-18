@@ -24,7 +24,7 @@ export function QuickNote() {
         <PenLine className="h-4 w-4" />{t("notes.create")}
       </Button>
       {saved && <span role="status" className="absolute right-0 top-10 z-50 w-56 rounded-md border bg-card p-3 text-xs shadow-md">{t("notes.saved")}</span>}
-      {open && <Editor close={(ok) => { setOpen(false); setSaved(ok); }} />}
+      {open && <NoteDialog close={(ok) => { setOpen(false); setSaved(ok); }} />}
     </div>
   );
 }
@@ -54,7 +54,7 @@ export function NoteList({ query }: { query: string }) {
         ))}
       </div>
       {list.hasNextPage && <Button size="sm" variant="outline" disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>{t("notes.more")}</Button>}
-      {selected && <Editor note={selected} close={() => select(undefined)} />}
+      {selected && <NoteDialog note={selected} close={() => select(undefined)} />}
     </section>
   );
 }
@@ -91,7 +91,7 @@ function ReadNote({ note }: { note: Note }) {
 
 type EditorProps = { note?: Note; close: (saved: boolean) => void };
 
-function Editor(props: EditorProps) {
+export function NoteDialog(props: EditorProps) {
   const { data, isPending } = useQuery({ queryKey: ["health"], queryFn: api.health });
   if (isPending) return null;
   return <NoteEditor {...props} dbPath={data?.dbPath} />;
