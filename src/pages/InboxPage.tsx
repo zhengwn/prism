@@ -1,3 +1,4 @@
+import { QuickNote } from "@/components/layout/Notes";
 import { useModelAccess } from "@/hooks/useModelAccess";
 import { ModelNotice } from "@/components/layout/ModelNotice";
 import { PageFilter } from "@/components/layout/PageFilter";
@@ -575,7 +576,10 @@ function EmptyState({ filtered }: { filtered: boolean }) {
         </div>
         <h3 className="text-sm font-semibold">{t(filtered ? "inbox.noMatches" : "inbox.emptyTitle")}</h3>
         {filtered && <Button size="sm" variant="outline" onClick={() => reset()}>{t("search.reset")}</Button>}
-        {!filtered && <p className="text-xs text-muted-foreground">{t("inbox.emptyDescription")}</p>}
+        {!filtered && <>
+          <p className="text-xs text-muted-foreground">{t("inbox.emptyDescription")}</p>
+          <div className="flex justify-center"><QuickNote inline /></div>
+        </>}
       </div>
     </div>
   );

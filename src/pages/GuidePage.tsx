@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import { cn, localDay, parseHttpUrl } from "@/lib/utils";
 import type { Source, SyncResult } from "@/types";
 import { dismissGuide } from "@/lib/guide";
+import { QuickNote } from "@/components/layout/Notes";
 import { AddSourceDialog } from "./SourcesPage";
 
 const steps = ["choose", "sync", "brief", "evidence", "backup"] as const;
@@ -38,6 +39,7 @@ export function GuidePage() {
   const poll = useQuery({
     queryKey: ["guide-sync", job?.jobId], queryFn: () => api.getSyncStatus(job!.jobId),
     enabled: !!job && ["pending", "running"].includes(job.status),
+    refetchIntervalInBackground: true,
     refetchInterval: (q) => q.state.data && !["pending", "running"].includes(q.state.data.status) ? false : 500,
   });
   const final = poll.data ?? job;
@@ -81,22 +83,29 @@ export function GuidePage() {
   const selected = brief.data;
   return (
     <div className="h-full overflow-y-auto" data-testid="guide">
-      <div className="mx-auto max-w-3xl space-y-5 p-6">
+      <div className="mx-auto max-w-3xl space-y-4 p-4 lg:p-6">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-medium text-primary">
             <Compass className="h-5 w-5" />{t("nav.guide")}
           </div>
           <Button variant="ghost" size="sm" onClick={leave}>{t("guide.skip")}</Button>
         </header>
+        {step === 0 && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/40 p-4">
+          <div className="min-w-0 flex-1 basis-64">
+            <h2 className="text-lg font-semibold tracking-tight">{t("guide.writeTitle")}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("guide.writeHint")}</p>
+          </div>
+          <QuickNote inline />
+        </section>}
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">{t("guide.welcome")}</h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t("guide.intro")}</p>
+          <h2 className="text-lg font-semibold tracking-tight">{t("guide.welcome")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t("guide.intro")}</p>
         </div>
-        <ol className="grid grid-cols-5 gap-2" aria-label={t("nav.guide")}>
+        <ol className="grid grid-cols-5 gap-1.5" aria-label={t("nav.guide")}>
           {steps.map((key, i) => (
             <li key={key} aria-current={step === i ? "step" : undefined}
-              className={cn("border-t-2 pt-2 text-xs text-muted-foreground", i <= step && "border-primary text-foreground")}>
-              <div className="mb-1 flex h-5 w-5 items-center justify-center rounded-full bg-muted">
+              className={cn("flex flex-col items-start gap-1 border-t-2 pt-2 text-xs text-muted-foreground", i <= step && "border-primary text-foreground")}>
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-muted">
                 {step > i || backup.isSuccess ? <Check className="h-3 w-3 text-success" /> : i + 1}
               </div>
               {t(`guide.${key}`)}
@@ -104,29 +113,34 @@ export function GuidePage() {
           ))}
         </ol>
         <Card>
-          <CardContent className="space-y-4 break-words p-5 text-sm">
-            <h3 className="font-semibold">{t(`guide.${steps[step]}Title`)}</h3>
+          <CardContent className="space-y-3 break-words p-4 text-sm">
+            <h3 className="font-semibold">{t(step === 0 && sources.isSuccess && !enabled.length
+              ? "guide.noEnabled" : `guide.${steps[step]}Title`)}</h3>
             {step === 0 && <>
-              <div className="grid gap-2 xl:grid-cols-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2 empty:hidden">
                 {suggestions.map(([key, id]) => {
                   const seed = enabled.find((s) => s.id === id);
                   return seed && <button type="button" key={key} onClick={() => choose(seed)}
-                    className="rounded-lg border border-border p-3 text-left hover:border-primary hover:bg-accent">
+                    className="min-w-0 break-words rounded-lg border border-border p-2.5 text-left hover:border-primary hover:bg-accent">
                     <span className="block font-medium">{t(`guide.${key}`)}</span>
                     <span className="mt-1 block text-xs text-muted-foreground">{seed.name}</span>
                   </button>;
                 })}
               </div>
-              {enabled.length > 0 && <select value="" aria-label={t("guide.existing")}
-                className="h-9 w-full rounded-md border border-input bg-background px-2"
-                onChange={(e) => { const next = enabled.find((s) => s.id === e.target.value); if (next) choose(next); }}>
-                <option value="">{t("guide.existing")}</option>
-                {enabled.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>}
-              {sources.isError && <Button variant="outline" onClick={() => void sources.refetch()}>{t("common.retry")}</Button>}
-              <Button data-testid="guide-add" onClick={() => setAdding(true)}><Plus className="h-4 w-4" />{t("sources.addSource")}</Button>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t("guide.schedule")}</p>
-              <Link className="text-xs text-primary underline" to="/sources">{t("guide.manage")}</Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {enabled.length > 0 && <select value="" aria-label={t("guide.existing")}
+                  className="h-9 min-w-0 flex-1 basis-48 rounded-md border border-input bg-background px-2"
+                  onChange={(e) => { const next = enabled.find((s) => s.id === e.target.value); if (next) choose(next); }}>
+                  <option value="">{t("guide.existing")}</option>
+                  {enabled.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>}
+                {sources.isError && <Button variant="outline" onClick={() => void sources.refetch()}>{t("common.retry")}</Button>}
+                <Button variant="outline" data-testid="guide-add" onClick={() => setAdding(true)}><Plus className="h-4 w-4" />{t("sources.addSource")}</Button>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {!!enabled.length && <>{t("guide.schedule")}{" "}</>}
+                <Link className="text-primary underline" to="/sources">{t("guide.manage")}</Link>
+              </p>
             </>}
             {step === 1 && source && <>
               <p>{source.name}</p>
@@ -201,7 +215,7 @@ export function GuidePage() {
           <p>{t("guide.agent")}</p>
         </details>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("guide.notice")} <Link className="text-primary underline" to="/settings">{t("privacy.title")}</Link>
+          {t("guide.notice")} <Link className="text-primary underline" to="/settings#privacy">{t("privacy.title")}</Link>
         </p>
       </div>
       <AddSourceDialog open={adding} onOpenChange={setAdding} onCreated={(newSource) => {

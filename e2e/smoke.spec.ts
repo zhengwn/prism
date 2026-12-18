@@ -200,6 +200,9 @@ test("restoring requires a verified preview and a second explicit click", async 
   });
   await page.getByRole("button", { name: "Verify and preview" }).click();
   await expect(page.getByText(/2 sources · 3 items/)).toBeVisible();
+  await page.locator('a[href="/settings#privacy"]').click();
+  await page.locator('a[href="/settings#backup"]').click();
+  await expect(page.getByText(/2 sources · 3 items/)).toBeInViewport();
   expect(restored).toBe(false);
   await page.getByRole("button", { name: "Replace library and restore" }).click();
   await expect(page.getByText(/Previous library saved/)).toBeVisible();

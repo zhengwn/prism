@@ -27,7 +27,7 @@ export function AppearanceCard() {
         <div
           role="radiogroup"
           aria-label={t("theme.cardTitle")}
-          className="grid grid-cols-3 gap-2"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2"
           data-testid="theme-picker"
         >
           <ThemeOption

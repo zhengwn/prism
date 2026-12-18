@@ -9,7 +9,7 @@ export function Row({
   mono?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
       <span className="text-muted-foreground">{label}</span>
       <span className={mono ? "font-mono text-xs" : ""}>{value}</span>
     </div>

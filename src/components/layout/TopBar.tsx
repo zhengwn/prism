@@ -19,13 +19,13 @@ export function TopBar() {
   };
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/30 px-4">
-      <Button variant="outline" size="sm" className="min-w-0 max-w-xl flex-1 justify-start text-muted-foreground"
+    <header className="flex h-14 shrink-0 items-center gap-1.5 border-b bg-card/30 px-2 min-[1150px]:gap-3 min-[1150px]:px-4">
+      <Button variant="outline" size="sm" className="min-w-0 max-w-xl flex-1 justify-start text-muted-foreground [container-type:inline-size]"
         aria-label={t("search.global")} data-testid="command-palette-trigger"
         onClick={() => setCommandPaletteOpen(true)}>
         <Search aria-hidden className="h-4 w-4 shrink-0" />
         <span className="truncate">{t("search.global")}</span>
-        <kbd aria-hidden className="ml-auto rounded border bg-muted px-1.5 font-mono text-xs">
+        <kbd aria-hidden className="ml-auto rounded border bg-muted px-1.5 font-mono text-xs [@container(max-width:10rem)]:hidden">
           {/Mac/.test(navigator.platform) ? "⌘K" : "Ctrl+K"}
         </kbd>
       </Button>

@@ -73,6 +73,8 @@
     steps.push(phase);
     await enter("offline-capture");
     check((await api("/api/items")).length === 0);
+    document.querySelector('[href="/start"]').click();
+    await wait(() => document.querySelector('[data-testid="guide"]'));
     (await button(/^(Quick note|随手记)$/)).click();
     const initial = "OfflineFixture · 干净环境复验";
     setValue(await wait(() => document.querySelector("dialog[open] textarea")), initial);
@@ -80,11 +82,15 @@
     (await button(/^(Keep draft|保留草稿)$/)).click();
     await wait(() => !document.querySelector("dialog[open]"));
     check((await api("/api/notes?q=OfflineFixture")).length === 0);
-    (await button(/^(Quick note|随手记)$/)).click();
+    (await button(/^(Write a note|写一条笔记)$/)).click();
     check((await wait(() => document.querySelector("dialog[open] textarea"))).value === initial);
     steps.push("local-draft");
     (await button(/^(Save|保存)$/, document.querySelector("dialog[open]"))).click();
     await wait(() => !document.querySelector("dialog[open]"));
+    const savedLink = await wait(() => document.querySelector('[href="/knowledge#notes"]'));
+    savedLink.click();
+    await wait(() => [...document.querySelectorAll("main button")].some(el => el.textContent.includes("OfflineFixture")));
+    steps.push("guide-note");
     const note = (await api("/api/notes?q=OfflineFixture"))[0];
     check(note.body === initial && note.revision === 1);
     steps.push(phase);
@@ -202,6 +208,15 @@
     steps.push(phase);
     await enter("mcp-config");
     document.querySelector('[href="/settings"]').click();
+    await enter("settings-sections");
+    for (const id of ["privacy", "model", "backup", "connections"]) {
+      const link = await wait(() => document.querySelector(`main a[href="/settings#${id}"]`));
+      link.click();
+      await wait(() => link.getAttribute("aria-current") === "location" &&
+        document.getElementById(id).getBoundingClientRect().top < innerHeight);
+    }
+    steps.push(phase);
+    await enter("mcp-config");
     const configNode = await wait(() => document.querySelector('[data-testid="mcp-config"]'));
     const mcp = JSON.parse(configNode.textContent).mcpServers.prism;
     check(mcp.command === connection.mcpCommand && mcp.args[0] === "mcp");

@@ -334,9 +334,9 @@ export function AiSection() {
   const fieldsDisabled = saveMut.isPending || revealPending || selectedProvider === null;
 
   return (
-    <Card id="model">
+    <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-y-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4" />
             <CardTitle className="text-base">{t("settings.aiSection")}</CardTitle>
