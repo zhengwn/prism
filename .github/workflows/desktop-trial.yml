@@ -7,6 +7,7 @@ on:
       - 'scripts/*smoke.py'
       - 'scripts/check_install.py'
       - 'scripts/freeze_sidecar.py'
+      - 'scripts/package_mac.py'
       - 'scripts/release-checksums.mjs'
       - 'scripts/release-page.mjs'
       - 'scripts/build_reference.py'

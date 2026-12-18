@@ -69,6 +69,7 @@ def run(binary: Path) -> None:
                 APPDATA=os.environ["APPDATA"],
                 WEBVIEW2_USER_DATA_FOLDER=str(root / "webview"),
             )
+        started = time.monotonic()
         proc = subprocess.Popen([exe], cwd=root, env=env, start_new_session=not WIN)
         opener = build_opener(ProxyHandler({}))
         try:
@@ -89,6 +90,7 @@ def run(binary: Path) -> None:
             assert Path(health["dbPath"]).resolve() == data / "data.db"
             assert not health["distillerConfigured"]
             print("Installed app started its own isolated Sidecar", VERSION)
+            print(f"Launch to isolated HTTP health: {time.monotonic() - started:.3f}s")
             quit_app(proc.pid)
             assert proc.wait(timeout=25) == 0
         finally:

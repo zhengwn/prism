@@ -24,7 +24,7 @@
     "release:page": "node scripts/release-page.mjs",
     "test:upgrade": "uv run --project python --frozen python scripts/upgrade_smoke.py",
     "freeze-sidecar": "uv run --project python --frozen python scripts/freeze_sidecar.py",
-    "package:mac": "npm run reference && npm run freeze-sidecar && tauri build --config src-tauri/tauri.bundle.conf.json --features bundled-sidecar --bundles app,dmg && node scripts/release-checksums.mjs && npm run release:page",
+    "package:mac": "npm run reference && uv run --project python --frozen python scripts/package_mac.py && npm run release:page",
     "package:windows": "npm run reference && npm run freeze-sidecar && tauri build --config src-tauri/tauri.bundle.conf.json --features bundled-sidecar --bundles nsis && node scripts/release-checksums.mjs && npm run release:page",
     "test:package": "uv run --project python --frozen python scripts/package_smoke.py",
     "test:native": "npm run build && uv run --project python --frozen python scripts/native_smoke.py --build",

@@ -117,6 +117,8 @@ React 与 TypeScript 负责桌面交互。Tauri 2 负责窗口、进程和密钥
 
 ## 本地验证结果
 
+2026-12-18 的 macOS ARM64 目录版试用包（SHA-256 前八位 `20513f09`）通过 **666 项测试**，包括 Python 484 项、前端 97 项、Rust 26 项、Chromium 59 项。三次正式应用启动到本地服务就绪的中位数为 0.626 秒。镜像约 93.6 MiB，安装后约 224 MiB，须保留完整应用目录。测量条件、签名与迁移结果见[验收记录](docs/ACCEPTANCE.md)。
+
 2026-12-16 的 macOS ARM64 安全加固批次（SHA-256 前八位 `24844a6c`）通过 **640 项测试**，包括 Python 483 项、前端 97 项、Rust 26 项、Chromium 34 项。正式壳启停、原生 WebView、MCP 与迁移另行验证。历史构建与 GitHub Actions 结果见[验收记录](docs/ACCEPTANCE.md)。
 
 ## License

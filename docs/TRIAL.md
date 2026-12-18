@@ -13,7 +13,7 @@ shasum -a 256 -c Prism_1.0.0_aarch64.dmg.sha256
 hdiutil verify Prism_1.0.0_aarch64.dmg
 ```
 
-确认校验通过后挂载 DMG，将 Prism 拖到「应用程序」再启动。若系统提示无法验证开发者，先核实来源，再决定是否在系统设置的「隐私与安全性」中允许本次打开。首次启动需要解包内置运行时。请勿同时启动第二个实例或另一个占用 8765 端口的服务。
+确认校验通过后挂载 DMG，将 Prism 拖到「应用程序」再启动。若系统提示无法验证开发者，先核实来源，再决定是否在系统设置的「隐私与安全性」中允许本次打开。macOS 版将运行时放在应用包内，安装时请拖动完整的 Prism.app。首次启动可能需要等待系统检查。请勿同时启动第二个实例或另一个占用 8765 端口的服务。
 
 Windows 构建完成后，可用 PowerShell 在下载目录校验。Windows 托管环境已验证临时安装，独立用户设备仍待验收。
 
@@ -67,6 +67,8 @@ Windows 若选择了其他安装位置，替换命令路径。若指定其他数
 
 
 从仓库根目录安装已有依赖，按本机平台运行 `npm run package:mac` 或 `npm run package:windows`。构建脚本按 Rust 主机架构冻结程序。Windows 需要 x64 Python 和 MSVC Rust 工具链，构建阶段需要获取 NSIS 和 WebView2 安装资源。输出安装包旁的 SHA-256 文件由构建脚本生成。
+
+macOS ARM64 本地试用构建使用 LZMA 压缩的 DMG，只对外层应用临时签名。打包脚本会挂载镜像，在临时目录检查应用签名、运行时和冻结服务启动，成功后才生成下载页。应用包中的 `Contents/MacOS/prism-sidecar` 依赖同一应用内的运行时。复验旧版或配置 MCP 时请保留整个应用目录。独立运行 `npm run freeze-sidecar` 仍生成单文件程序，Windows 构建不变。
 
 - `npm run test:package` 验证冻结程序。默认使用 v0.5.0 的 Schema v6 测试结构。传入 `-- --legacy "/path/to/old/prism-sidecar"` 可让真实旧版程序生成隔离样本。
 - `npm run test:package -- --providers` 额外使用本机 RSS 和模拟模型接口，分别验证冻结程序中的 DeepSeek、MiniMax 提炼路径。测试只使用临时凭据和合成文章。

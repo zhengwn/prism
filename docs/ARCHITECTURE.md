@@ -24,6 +24,7 @@ Agent → MCP 客户端 ── stdio ──→ Python MCP 服务
 - Tauri 每次启动应用时生成令牌，通过 `PRISM_API_TOKEN` 注入 Sidecar。设置令牌后，除 `GET /health` 和 OPTIONS 预检外，请求需带 `X-Prism-Token`。仅 SSE 路径 `/api/distill/status/stream` 也接受 `?token=`。缺少或错误的令牌返回 401。独立启动且没有设置令牌时不检查该请求头。
 - Unix 退出时先向进程组发送 SIGTERM，最多等待 5 秒，再强制结束仍存活的进程。Windows 通过 `taskkill /T /F` 清理进程树。详见 [sidecar.rs](../src-tauri/src/sidecar.rs)。
 
+- macOS 本地试用包通过 [打包脚本](../scripts/package_mac.py) 将 PyInstaller 目录版运行时置于 `Contents/Resources/prism-runtime`，由应用内相对链接 `Contents/Frameworks` 定位。桌面壳和 MCP 继续使用 `Contents/MacOS/prism-sidecar`。Windows 保留单文件冻结程序。首次同步对应视频来源时才加载 B 站或 YouTube 采集库。
 - [冻结入口](../python/packaging/entry.py)默认启动 HTTP 服务。`mcp` 子命令直接启动原有 stdio MCP，`mcp-config` 只输出客户端配置。两个服务独立运行，复用同一份 Python 运行时和本机数据库。MCP 由客户端管理，不依赖 HTTP 令牌。
 - 桌面 `get_sidecar_url` 在随包二进制存在时额外提供 `mcpCommand`，自定义数据目录对应 `mcpDataDir`。设置页只复制命令和参数，不导出本次应用使用的 HTTP 令牌或模型密钥。
 - macOS 正常退出可能只发出 `RunEvent::Exit`。Rust 在该事件和 `ExitRequested` 两条路径调用幂等关闭逻辑。常规 Sidecar 服务在 Uvicorn 等待请求退出前唤醒 SSE 订阅者，避免空闲进度流阻塞重启。

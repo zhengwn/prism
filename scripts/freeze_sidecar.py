@@ -36,7 +36,7 @@ def check_sqlite() -> None:
         )
 
 
-def main() -> None:
+def freeze(mac_dist: Path | None = None) -> Path:
     check_sqlite()
     rust = subprocess.check_output(["rustc", "-vV"], text=True)
     triple = next(
@@ -60,14 +60,22 @@ def main() -> None:
         sys.executable,
         "-m",
         "PyInstaller",
-        "--onefile",
+        "--onedir" if mac_dist else "--onefile",
         "--name",
         "prism-sidecar",
         "--clean",
         "--noconfirm",
         "--additional-hooks-dir",
-        "packaging/hooks",
+        str(ROOT / "python/packaging/hooks"),
     ]
+    if mac_dist:
+        if sys.platform != "darwin":
+            raise SystemExit("Directory bundles require macOS")
+        command.extend([
+            "--distpath", str(mac_dist),
+            "--workpath", str(mac_dist.parent / "work"),
+            "--specpath", str(mac_dist.parent),
+        ])
     # Prism uses neither AWS providers nor Hugging Face's optional Xet
     # downloader. Revisit these exclusions when adding new model providers.
     for module in ("boto3", "botocore", "s3transfer", "hf_xet", "pytest", "_pytest"):
@@ -105,9 +113,11 @@ def main() -> None:
     subprocess.run([*command, "packaging/entry.py"], cwd=ROOT / "python", check=True)
     output = ROOT / "src-tauri" / "binaries" / f"prism-sidecar-{triple}{ext}"
     output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "python" / "dist" / f"prism-sidecar{ext}", output)
+    dist = mac_dist / "prism-sidecar" if mac_dist else ROOT / "python" / "dist"
+    shutil.copy2(dist / f"prism-sidecar{ext}", output)
     print(f"Frozen HTTP + MCP binary: {output} ({output.stat().st_size:,} bytes)")
+    return output
 
 
 if __name__ == "__main__":
-    main()
+    freeze()
