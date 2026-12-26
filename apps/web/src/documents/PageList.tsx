@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, PenLine, Plus } from 'lucide-react';
-import type { Children } from '@prism/contracts';
+import type { Children, PageSummary } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import { listPages, RequestError } from './api';
 
@@ -8,6 +8,7 @@ export type TreeState = {
   current: string;
   expanded: Set<string>;
   toggle: (id: string) => void;
+  choose?: (page: PageSummary) => void;
 };
 
 type Props = {
@@ -19,29 +20,41 @@ type Props = {
 
 export function PageList({ parent, tree, refresh, expired }: Props) {
   const { t, language } = useLanguage();
-  const [pages, setPages] = useState<Children>();
-  const [after, setAfter] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [pages, setPages] = useState<Children & { refresh: number; count: number }>();
+  const [count, setCount] = useState(1);
+  const [failedRefresh, setFailedRefresh] = useState<number>();
+  const error = failedRefresh === refresh;
+  const loading = !error && (pages?.refresh !== refresh || pages.count !== count);
 
   useEffect(() => {
+    if (!loading) return;
     const controller = new AbortController();
-    void listPages(parent, after, controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      setPages(previous => after && previous
-        ? { items: [...previous.items, ...result.items], next: result.next } : result);
-      setLoading(false);
-    }, reason => {
+    async function load() {
+      // Only "load more" can reuse the cursor. Refresh the visible batches together.
+      const previous = pages?.refresh === refresh ? pages : undefined;
+      const items = previous ? [...previous.items] : [];
+      let next = previous?.next ?? null;
+      for (let i = previous?.count ?? 0; i < count; i++) {
+        const batch = await listPages(parent, next, controller.signal);
+        if (controller.signal.aborted) return;
+        items.push(...batch.items);
+        next = batch.next;
+        if (!next) break;
+      }
+      setPages({ items, next, refresh, count });
+    }
+    void load().catch(reason => {
       if (controller.signal.aborted) return;
       if (reason instanceof RequestError && reason.reason === 'expired') expired();
-      setError(true);
-      setLoading(false);
+      setFailedRefresh(refresh);
     });
     return () => controller.abort();
-  }, [parent, after, retry, expired]);
+  }, [parent, pages, refresh, count, loading, expired]);
 
   const home = !parent && !tree;
+  const retry = error && (
+    <button type="button" onClick={() => setFailedRefresh(undefined)} className="p-2 text-warning">{t('pages.retry')}</button>
+  );
   if (home && pages?.items.length === 0) return (
     <section className="flex flex-col items-center rounded-2xl border border-line bg-sidebar px-6 py-16 text-center">
       <div aria-hidden className="relative mb-6 h-24 w-24">
@@ -57,6 +70,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
       <h2 className="mb-3 text-xl font-semibold text-ink">{t('pages.first')}</h2>
       <p className="mb-7 max-w-sm text-sm leading-6 text-muted">{t('pages.intro')}</p>
       <a href="#new" className="primary"><Plus size={16} />{t('pages.new')}</a>
+      {retry}
     </section>
   );
   return (
@@ -87,14 +101,22 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
                   <ChevronRight className={open ? 'rotate-90' : ''} size={15} />
                 </button>
               ) : <span className="w-[23px] shrink-0" />}
-              <a href={'#doc/' + id} title={title} aria-current={tree.current === id ? 'page' : undefined}
-                className="flex min-w-0 flex-1 items-center gap-2 py-2 aria-[current=page]:font-medium">
-                <FileText size={15} className="shrink-0" /><span className="truncate">{title}</span>
-              </a>
-              <a aria-label={t('pages.childOf', { title })} href={'#new/' + id}
-                className="rounded-sm p-1 text-muted opacity-0 hover:text-accent focus:opacity-100 group-hover:opacity-100">
-                <Plus size={15} />
-              </a>
+              {tree.choose ? (
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2">
+                  <input type="radio" name="rootId" value={id} checked={tree.current === id}
+                    className="shrink-0 accent-accent" onChange={() => tree.choose?.(item)} />
+                  <bdi className="wrap-anywhere">{title}</bdi>
+                </label>
+              ) : <>
+                <a href={'#doc/' + id} title={title} aria-current={tree.current === id ? 'page' : undefined}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-2 aria-[current=page]:font-medium">
+                  <FileText size={15} className="shrink-0" /><span className="truncate">{title}</span>
+                </a>
+                <a aria-label={t('pages.childOf', { title })} href={'#new/' + id}
+                  className="rounded-sm p-1 text-muted opacity-0 hover:text-accent focus:opacity-100 group-hover:opacity-100">
+                  <Plus size={15} />
+                </a>
+              </>}
             </div>
             {item.hasChildren && open && (
               <div className="ml-4 border-l border-line pl-1">
@@ -104,19 +126,14 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
           </div>
         );
       })}
-      {loading && <p className="px-3 py-2 text-xs text-muted">{t('pages.loading')}</p>}
-      {error && <button onClick={() => {
-        setError(false);
-        setLoading(true);
-        setRetry(n => n + 1);
-      }} className="p-2 text-warning">{t('pages.retry')}</button>}
-      {!loading && !error && pages?.next && (
-        <button className="p-2 text-accent" onClick={() => {
-          setLoading(true);
-          setAfter(pages.next);
-        }}>{t('pages.more')}</button>
+      {loading && !pages && <p className="px-3 py-2 text-xs text-muted">{t('pages.loading')}</p>}
+      {retry}
+      {!error && pages?.next && (
+        <button type="button" disabled={loading} className="p-2 text-accent" onClick={() => setCount(n => n + 1)}>
+          {t(loading && pages.refresh === refresh ? 'pages.loading' : 'pages.more')}
+        </button>
       )}
-      {pages?.items.length === 0 && (
+      {!error && pages?.items.length === 0 && (
         <p className="px-2 py-2 text-xs text-muted">{t(tree ? 'pages.noPages' : 'pages.noChildren')}</p>
       )}
     </div>

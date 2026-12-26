@@ -1,0 +1,292 @@
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { json } from 'node:stream/consumers';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { buildApp } from '../../apps/server/src/app.js';
+import { embeddingFromEnv } from '../../apps/server/src/embedding.js';
+import { Agents, Documents, OwnerAuth, type EmbeddingProvider } from '../../packages/core/src/index.js';
+import { openMemoryStorage } from '../../packages/database/src/index.js';
+
+const owner = 'owner';
+const query = '别人的电脑上打不开';
+const hybrid = { query, mode: 'hybrid' };
+const cause = '安装包缺少运行时依赖。';
+const evidence = '干净环境需要补齐动态库。';
+
+// Fixed directions test routing, cosine scoring and isolation, not real model quality.
+function direction(text: string) {
+  if (text === query || text === cause) return [3, 0];
+  if (text === evidence) return [4, 3];
+  return [0, 2];
+}
+
+function model(key = 'fixture-v1') {
+  const calls: string[][] = [];
+  return {
+    key, calls,
+    async embed(inputs: string[]) {
+      calls.push(inputs);
+      return inputs.map(direction);
+    },
+  };
+}
+
+// Hold a particular response until a second operation commits, without timing assumptions.
+function paused(batch: number) {
+  const fake = model();
+  let enter!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { enter = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  return {
+    ...fake, started, release,
+    async embed(inputs: string[]) {
+      const response = await fake.embed(inputs);
+      if (fake.calls.length === batch) {
+        enter();
+        await waiting;
+      }
+      return response;
+    },
+  };
+}
+
+function fixture(provider?: EmbeddingProvider) {
+  const storage = openMemoryStorage();
+  onTestFinished(() => storage.close());
+  storage.auth.createOwner(owner, 'Tester', 'disabled');
+  const docs = new Documents(storage.documents, undefined, provider);
+  const agents = new Agents(storage.agents);
+  const page = (title: string, markdown: string, parentId: string | null = null) =>
+    docs.write(owner, null, { requestId: randomUUID(), baseVersion: 0, title, markdown, parentId });
+  const source = (title: string, text: string) =>
+    docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0, title, text });
+  function reader(rootId: string) {
+    const { apiKey, connection } = agents.create(owner, { name: 'Reader', rootId });
+    return { actor: agents.authenticate(apiKey), id: connection.id };
+  }
+  function permission(id: string, agentId: string, setting: 'read' | 'none') {
+    const { treeVersion, baseVersion } = docs.tree.permissions(owner, id);
+    docs.tree.apply(owner, id, 'permissions', { requestId: randomUUID(), treeVersion, baseVersion, agentId, setting });
+  }
+  function grant(id: string, agentId: string, access: 'read' | 'none') {
+    const { sourceVersion, baseVersion } = docs.sources.permissions(owner, id);
+    docs.sources.grant(owner, id, { requestId: randomUUID(), sourceVersion, baseVersion, agentId, access });
+  }
+  return { storage, docs, agents, page, source, reader, permission, grant };
+}
+
+test('hybrid search reaches only the configured loopback model and keeps full-text results when disabled or unavailable', async () => {
+  const calls: string[][] = [];
+  let fail = false;
+  const service = createServer(async (request, reply) => {
+    const { input } = await json(request) as { input: string[] };
+    calls.push(input);
+    if (fail) return reply.writeHead(503).end('private diagnostic');
+    const data = input.map((text, index) => ({ index, embedding: direction(text) }));
+    reply.setHeader('Content-Type', 'application/json').end(JSON.stringify({ data: data.reverse() }));
+  });
+  service.listen(0, '127.0.0.1');
+  await once(service, 'listening');
+  onTestFinished(() => new Promise<void>(resolve => service.close(() => resolve())));
+  const address = service.address();
+  if (!address || typeof address === 'string') throw new Error('Missing local port');
+  const provider = embeddingFromEnv({
+    PRISM_EMBEDDING_URL: 'http://127.0.0.1:' + address.port + '/v1/embeddings', PRISM_EMBEDDING_MODEL: 'fixture',
+  });
+  const { docs, storage, page, source } = fixture(provider);
+  const report = page('启动复盘', '本机正常。\n\n' + cause);
+  const paper = source('测试记录', evidence);
+  page('其他', '编译优化');
+  const literal = { query: '运行时', mode: 'hybrid' };
+  const offline = new Documents(storage.documents);
+  const found = await offline.discovery.run(owner, literal);
+  expect(found).toMatchObject({ semantic: 'disabled', total: 1, items: [{ id: report.id, field: 'body' }] });
+  expect(await docs.discovery.run(owner, { query })).toEqual({ items: [], total: 0, next: null, semantic: 'off' });
+  expect(await docs.discovery.run(owner, { mode: 'hybrid', tag: '未设置' })).toMatchObject({ semantic: 'off' });
+  expect(calls).toEqual([]);
+  const results = await docs.discovery.run(owner, hybrid);
+  expect(results).toMatchObject({ semantic: 'ready', total: 2, items: [
+    { kind: 'document', id: report.id, field: 'semantic', snippet: cause, anchorId: expect.any(String), version: 1 },
+    { kind: 'source', id: paper.id, field: 'semantic', snippet: evidence, version: 1 },
+  ] });
+  expect(docs.read(owner, report.id, results.items[0]!.anchorId).markdown.trim()).toBe(cause);
+  expect(calls[0]).toEqual([query]);
+  fail = true;
+  expect(await docs.discovery.run(owner, literal)).toEqual({ ...found, semantic: 'unavailable' });
+});
+
+test('hidden documents, sources, historical text and route identifiers never reach the model or a replayed cursor', async () => {
+  const fake = model();
+  const { docs, page, source, reader, grant, permission } = fixture(fake);
+  const privatePage = page('隐藏父页', '私密正文');
+  const privateSource = source('未授权原件', '私下记录');
+  const root = page('共享复盘', '旧稿禁止发送', privatePage.id);
+  const readerA = reader(root.id);
+  const hidden = page('仅所有者', '敏感分支', root.id);
+  permission(hidden.id, readerA.id, 'none');
+  const publicSource = source('公开资料', evidence);
+  grant(publicSource.id, readerA.id, 'read');
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 1,
+    markdown: cause + '\n\n[线索](#doc/' + hidden.id + ') #source/' + privateSource.id });
+  const request = { ...hybrid, limit: 1 };
+  const first = await docs.discovery.run(readerA.actor, request);
+  expect(first).toMatchObject({ total: 2, next: expect.any(String), items: [{ id: root.id, path: [], version: 2 }] });
+  expect(fake.calls.flat()).toEqual(expect.arrayContaining([query, cause, evidence]));
+  const next = { ...request, cursor: first.next };
+  const second = await docs.discovery.run(readerA.actor, next);
+  expect(second.items).toMatchObject([{ id: publicSource.id }]);
+  expect(await docs.discovery.run(readerA.actor, next)).toEqual(second);
+  const visible = JSON.stringify([fake.calls, first, second]);
+  for (const secret of [privatePage.id, hidden.id, privateSource.id, '隐藏父页', '私密正文', '仅所有者',
+    '敏感分支', '未授权原件', '私下记录', '旧稿禁止发送']) expect(visible).not.toContain(secret);
+  grant(publicSource.id, readerA.id, 'none');
+  fake.calls.length = 0;
+  await expect(docs.discovery.run(readerA.actor, next)).rejects.toThrow('cursor_changed');
+  expect(await docs.discovery.run(readerA.actor, hybrid)).toMatchObject({ total: 1, items: [{ id: root.id }] });
+  expect(fake.calls.flat()).not.toContain(evidence);
+});
+
+test('only changed passages are recomputed and cache reuse is scoped to model and principal', async () => {
+  const fake = model();
+  const { storage, docs, page, reader } = fixture(fake);
+  const report = page('复盘', cause + '\n\n备注\n\n备注');
+  const run = () => docs.discovery.run(owner, hybrid);
+  const initial = await run();
+  expect(fake.calls).toEqual([[query], ['复盘', cause, '备注']]);
+  fake.calls.length = 0;
+  expect(await run()).toEqual(initial);
+  expect(fake.calls).toEqual([[query]]);
+  const edit = { requestId: randomUUID(), baseVersion: 1, markdown: cause + '\n\n已复验' };
+  docs.write(owner, report.id, edit);
+  docs.write(owner, report.id, edit);
+  fake.calls.length = 0;
+  expect(await run()).toMatchObject({ items: [{ version: 2 }] });
+  expect(fake.calls).toEqual([[query], ['已复验']]);
+  const other = model('fixture-v2');
+  await new Documents(storage.documents, undefined, other).discovery.run(owner, hybrid);
+  expect(other.calls).toEqual([[query], ['复盘', cause, '已复验']]);
+  fake.calls.length = 0;
+  await docs.discovery.run(reader(report.id).actor, hybrid);
+  expect(fake.calls).toEqual(other.calls);
+  fake.calls.length = 0;
+  docs.restore(owner, report.id, { requestId: randomUUID(), baseVersion: 2, sourceVersion: 1 });
+  expect(await run()).toMatchObject({ items: [{ version: 3 }] });
+  expect(fake.calls).toEqual([[query]]);
+});
+
+test('the passage budget reports partial recall and a second pass finishes the remaining content', async () => {
+  const fake = model();
+  const { docs, page } = fixture(fake);
+  const lines = Array.from({ length: 100 }, (_, i) => '合成记录 ' + i);
+  const report = page('大文档', [...lines, cause].join('\n\n'));
+  const first = await docs.discovery.run(owner, hybrid);
+  expect(first).toMatchObject({ total: 0, semantic: 'partial' });
+  const indexed = fake.calls.slice(1).flat();
+  expect(indexed).toHaveLength(96);
+  expect(fake.calls.every(texts => texts.length <= 16)).toBe(true);
+  fake.calls.length = 0;
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({
+    semantic: 'ready', total: 1, items: [{ id: report.id, snippet: cause }],
+  });
+  expect([...indexed, ...fake.calls.slice(1).flat()]).toEqual(['大文档', ...lines, cause]);
+});
+
+test('a malformed passage batch keeps lexical matches and never seeds the next search with invalid vectors', async () => {
+  const fake = model();
+  const { docs, page, storage } = fixture({
+    ...fake,
+    async embed(texts) {
+      const vectors = await fake.embed(texts);
+      if (texts.includes(cause)) vectors[1] = [0, 0];
+      return vectors;
+    },
+  });
+  const report = page('复盘', cause);
+  expect(await docs.discovery.run(owner, { ...hybrid, query: '运行时' })).toMatchObject({
+    semantic: 'unavailable', total: 1, items: [{ id: report.id, field: 'body' }],
+  });
+  fake.calls.length = 0;
+  expect(await new Documents(storage.documents, undefined, fake).discovery.run(owner, hybrid)).toMatchObject({
+    semantic: 'ready', total: 1, items: [{ id: report.id, field: 'semantic' }],
+  });
+  expect(fake.calls).toEqual([[query], ['复盘', cause]]);
+});
+
+test('a revoked agent cannot send the next batch or retry the search', async () => {
+  const provider = paused(1);
+  const { docs, page, reader, agents } = fixture(provider);
+  const { actor, id } = reader(page('复盘', cause).id);
+  const pending = docs.discovery.run(actor, hybrid);
+  await provider.started;
+  agents.revoke(owner, id);
+  provider.release();
+  await expect(pending).rejects.toThrow('unauthorized');
+  await expect(docs.discovery.run(actor, hybrid)).rejects.toThrow('unauthorized');
+  expect(provider.calls).toEqual([[query]]);
+});
+
+test.each(['document', 'source'])('revoking %s access while embedding invalidates the view before caching', async kind => {
+  const provider = paused(2);
+  const { storage, docs, page, source, reader, permission, grant } = fixture(provider);
+  const report = page('复盘', cause);
+  const paper = source('资料', evidence);
+  const { actor, id } = reader(report.id);
+  grant(paper.id, id, 'read');
+  const save = vi.spyOn(storage.documents.searchIndex, 'remember');
+  const pending = docs.discovery.run(actor, hybrid);
+  await provider.started;
+  if (kind === 'document') permission(report.id, id, 'none');
+  else grant(paper.id, id, 'none');
+  provider.release();
+  await expect(pending).rejects.toThrow('cursor_changed');
+  expect(save).not.toHaveBeenCalled();
+  provider.calls.length = 0;
+  expect(await docs.discovery.run(actor, hybrid)).toMatchObject({
+    total: 1, items: [{ id: kind === 'document' ? paper.id : report.id }],
+  });
+  expect(provider.calls.flat()).not.toContain(kind === 'document' ? cause : evidence);
+});
+
+test('an old batch finishing after a new revision cannot overwrite the current result or populate stale vectors', async () => {
+  const provider = paused(2);
+  const { docs, page } = fixture(provider);
+  const report = page('复盘', cause);
+  const pending = docs.discovery.run(owner, hybrid);
+  await provider.started;
+  docs.write(owner, report.id, { requestId: randomUUID(), baseVersion: 1, markdown: evidence });
+  const current = await docs.discovery.run(owner, hybrid);
+  expect(current.items).toMatchObject([{ id: report.id, version: 2, snippet: evidence }]);
+  provider.release();
+  await expect(pending).rejects.toThrow('cursor_changed');
+  expect(await docs.discovery.run(owner, hybrid)).toEqual(current);
+  docs.restore(owner, report.id, { requestId: randomUUID(), baseVersion: 2, sourceVersion: 1 });
+  provider.calls.length = 0;
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({ items: [{ version: 3, snippet: cause }] });
+  expect(provider.calls).toEqual([[query], [cause]]);
+});
+
+test('logging out during a Web search discards the pending result before sending any passages', async () => {
+  const storage = openMemoryStorage();
+  const provider = paused(1);
+  const app = buildApp({ storage, embedding: provider });
+  onTestFinished(() => app.close());
+  const auth = new OwnerAuth(storage.auth);
+  const login = await auth.authenticate('setup', { username: 'Tester', password: randomUUID(), code: auth.issueCode('setup') });
+  if (typeof login === 'string') throw new Error('Owner setup failed');
+  new Documents(storage.documents).write(storage.auth.owner()!.id, null, {
+    requestId: randomUUID(), title: '复盘', markdown: cause, baseVersion: 0,
+  });
+  const host = '127.0.0.1:8787';
+  const headers = { host, origin: 'http://' + host, cookie: 'prism_test_session=' + login.token, 'x-prism-request': 'web' };
+  const pending = app.inject({ method: 'POST', url: '/api/v1/search', payload: hybrid, headers });
+  await provider.started;
+  const logout = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers });
+  provider.release();
+  expect(logout.statusCode).toBe(200);
+  const result = await pending;
+  expect(result.statusCode).toBe(401);
+  expect(result.json()).toEqual({ error: 'unauthorized' });
+  expect(provider.calls).toEqual([[query]]);
+});

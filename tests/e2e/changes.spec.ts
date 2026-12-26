@@ -1,0 +1,243 @@
+import { expect, test as base, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { buildApp } from '../../apps/server/dist/app.js';
+import type { IssuedKey, LibraryPage } from '../../packages/contracts/dist/index.js';
+import { Agents, Documents, OwnerAuth } from '../../packages/core/dist/index.js';
+import { openMemoryStorage } from '../../packages/database/dist/index.js';
+
+type Library = {
+  url: string; docs: Documents; owner: string; agents: Agents; root: LibraryPage;
+  add: (title: string, parentId?: string, markdown?: string) => LibraryPage;
+};
+const test = base.extend<{ library: Library }>({
+  library: async ({ context }, use) => {
+    const storage = openMemoryStorage();
+    const app = buildApp({ storage, localMcp: true, webRoot: resolve('apps/web/dist') });
+    const url = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const auth = new OwnerAuth(storage.auth);
+      const session = await auth.authenticate('setup', {
+        username: 'tester', password: randomUUID(), code: auth.issueCode('setup'),
+      });
+      if (typeof session === 'string') throw new Error('Owner setup failed');
+      await context.addCookies([{ name: 'prism_agent_test_session', value: session.token, url }]);
+      const owner = storage.auth.owner()!.id;
+      const docs = new Documents(storage.documents);
+      const agents = new Agents(storage.agents);
+      const add = (title: string, parentId?: string, markdown = '') => docs.write(owner, null, {
+        requestId: randomUUID(), baseVersion: 0, title, parentId, markdown,
+      });
+      await use({ url, docs, agents, owner, add, root: add('Atlas', undefined, '实测机器 A') });
+    } finally {
+      await context.close();
+      app.server.closeAllConnections();
+      await app.close();
+    }
+  },
+});
+
+function client({ agents, root, owner }: Library, access = 'suggest') {
+  const { apiKey, connection } = agents.create(owner, { rootId: root.id, access, name: '审阅助手' });
+  return { actor: agents.authenticate(apiKey), id: connection.id };
+}
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+test('the home list includes deep pages once and change filters compare exactly the selected previous and next revisions', async ({ page, library }) => {
+  const { docs, root, add, owner, url } = library;
+  const parent = add('发布验证', root.id);
+  const child = add('复盘报告', parent.id, '原始条件');
+  const { actor, id } = client(library, 'write');
+  docs.write(actor, child.id, { baseVersion: 1, requestId: randomUUID(), append: '\n\n新增证据' });
+  const latest = docs.write(actor, child.id, { baseVersion: 2, requestId: randomUUID(), append: '\n\n补充说明' });
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 1, title: 'Atlas 项目' });
+  await page.goto(url);
+  const recent = page.getByRole('region', { name: '最近更新' });
+  const row = recent.getByRole('listitem').filter({ hasText: '复盘报告' });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('Atlas 项目 / 发布验证');
+  await expect(row).toContainText('审阅助手');
+  await expect(row).toContainText('第 3 版');
+  await expect(row.locator('time')).toHaveAttribute('datetime', new Date(latest.updatedAt).toISOString());
+  await recent.getByRole('link', { name: '查看全部变更' }).click();
+  await expect(page).toHaveURL(url + '/#changes');
+  const feed = page.getByRole('region', { name: '变更记录' });
+  const rows = feed.getByRole('listitem');
+  await page.getByRole('combobox', { name: '修改者' }).selectOption(id);
+  await expect(rows).toHaveCount(2);
+  await button(page, '比较第 1 版与第 2 版').click();
+  const comparison = rows.filter({ hasText: '结束比较' });
+  await expect(comparison).toContainText('原始条件');
+  await expect(comparison).toContainText('新增证据');
+  await expect(comparison).not.toContainText('补充说明');
+  await page.getByRole('combobox', { name: '修改者' }).selectOption('owner');
+  await button(page, '选择文档范围').click();
+  const picker = page.getByRole('dialog');
+  await picker.getByRole('searchbox').fill('复盘报告');
+  await picker.getByRole('button').filter({ hasText: '复盘报告' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('tester');
+  await expect(rows.first()).toContainText('第 1 版');
+  await rows.first().getByRole('link', { name: '打开最新版「复盘报告」' }).click();
+  await expect(page).toHaveURL(url + '/#doc/' + child.id);
+  await expect(page.getByText('补充说明', { exact: true })).toBeVisible();
+});
+
+test('change pages retain their cursor and owner filters in a narrow English view', async ({ page, library }) => {
+  const { url, docs, root, owner } = library;
+  for (let version = 1; version < 23; version++) {
+    docs.write(owner, root.id, { baseVersion: version, requestId: randomUUID(), title: '修订记录 ' + version });
+  }
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.goto(url + '/#changes');
+  await page.getByRole('combobox', { name: '语言' }).selectOption('en');
+  await button(page, 'Dark').click();
+  await page.getByRole('combobox', { name: 'Author' }).selectOption('owner');
+  const feed = page.getByRole('region', { name: 'Change log' });
+  await expect(feed.getByRole('listitem')).toHaveCount(20);
+  await button(page, 'Load more changes').click();
+  await expect(feed.getByRole('listitem')).toHaveCount(23);
+  await expect(feed.getByRole('listitem').last()).toContainText('Atlas');
+  expect(await feed.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('confirmation retries reuse the request and remain attached to one version across edits and restores', async ({ page, library }) => {
+  const { url, docs, owner, root } = library;
+  const requests: string[] = [];
+  await page.route('**/documents/*/confirm', async route => {
+    requests.push(route.request().postData()!);
+    if (requests.length !== 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  page.on('dialog', dialog => dialog.accept());
+  const current = url + '/#doc/' + root.id;
+  await page.goto(current);
+  await button(page, '确认第 1 版').click();
+  await button(page, '重试确认第 1 版').click();
+  await expect(page.getByText(/本版已确认/)).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toBe(requests[1]);
+  const timestamp = docs.read(owner, root.id).confirmedAt;
+  expect(timestamp).toBeGreaterThan(0);
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 1, markdown: '更正后' });
+  await page.reload();
+  await expect(button(page, '确认第 2 版')).toBeVisible();
+  docs.restore(owner, root.id, { requestId: randomUUID(), baseVersion: 2, sourceVersion: 1 });
+  await button(page, '确认第 2 版').click();
+  await expect(page.getByRole('alert')).toContainText('重新核对');
+  await button(page, '刷新记录').click();
+  await expect(button(page, '确认第 3 版')).toBeVisible();
+  expect(docs.read(owner, root.id).confirmedAt).toBeUndefined();
+  expect(docs.revision(owner, root.id, '1').confirmedAt).toBe(timestamp);
+  await page.goto(current + '/revisions/1');
+  await expect(page.getByText('已确认', { exact: true }).first()).toBeVisible();
+});
+
+test('suggest-only API keys show their distinct capability and a retry accepts a new child once without confirmation', async ({ page, library }) => {
+  const { url, agents, docs, owner, root } = library;
+  await page.goto(url + '/#doc/' + root.id);
+  await button(page, '授权 Agent').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: /精确替换当前版的段落/ })).toBeVisible();
+  await dialog.getByLabel('连接名称').fill('计划助手');
+  await dialog.getByRole('radio', { name: /仅建议/ }).check();
+  const created = page.waitForResponse(response => response.url().endsWith('/agents') && response.request().method() === 'POST');
+  await button(page, '生成 API Key').click();
+  const response = await created;
+  expect(response.request().postDataJSON()).toEqual({ rootId: root.id, access: 'suggest', name: '计划助手' });
+  const key = await response.json() as IssuedKey;
+  expect(key.connection).toMatchObject({ access: 'read', suggestOnly: true });
+  await expect(dialog.getByText(/权限上限为仅建议/)).toBeVisible();
+  await button(page, '已保存密钥').click();
+  await expect(dialog.getByText(/权限上限为仅建议/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.route('https://example.invalid/**', route => route.abort());
+  const actor = agents.authenticate(key.apiKey);
+  const { submissionId } = docs.reviews.submit(actor, { requestId: randomUUID(), documentId: root.id, baseVersion: 1,
+    kind: 'child', title: '候选页面', markdown: '<img src="https://example.invalid/secret"> 文档内容' });
+  const attempts: string[] = [];
+  await page.route('**/proposals/' + submissionId, async route => {
+    attempts.push(route.request().postData()!);
+    if (attempts.length !== 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole('link', { name: '建议审核', exact: true }).click();
+  await expect(page.locator('article pre')).toContainText('example.invalid');
+  await expect(page.locator('article img')).toHaveCount(0);
+  page.on('dialog', dialog => dialog.accept());
+  await button(page, '采纳建议').click();
+  await button(page, '重试采纳').click();
+  const result = page.getByRole('link', { name: '查看采纳后的第 1 版' });
+  await expect(result).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBe(attempts[1]);
+  const items = docs.list(owner, { parentId: root.id }).items;
+  expect(items).toHaveLength(1);
+  expect(docs.read(owner, items[0]!.id)).toMatchObject({ title: '候选页面', agentName: '计划助手' });
+  expect(docs.read(owner, items[0]!.id).confirmedAt).toBeUndefined();
+  await button(page, '已采纳').click();
+  await expect(page.locator('article li')).toHaveCount(1);
+  await page.getByRole('link', { name: '查看采纳后的第 1 版' }).click();
+  await expect(page.getByText('本版未确认')).toBeVisible();
+});
+
+test('accepting one paragraph preserves unrelated text, prior confirmation and the contributing agent', async ({ page, library }) => {
+  const { docs, owner, root, add, url } = library;
+  const { actor } = client(library);
+  const report = add('验收记录', root.id, '原始范围\r\n\r\n保留这段。');
+  const original = docs.reviews.confirm(owner, report.id, { requestId: randomUUID(), baseVersion: 1 });
+  const anchor = docs.references(actor, report.id).anchors.find(item => item.kind === 'paragraph')!;
+  docs.reviews.submit(actor, { requestId: randomUUID(), documentId: report.id, baseVersion: 1,
+    kind: 'paragraph', anchorId: anchor.id, markdown: '仅复验机器 A。' });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto(url + '/#proposals');
+  await expect(page.locator('article pre')).toHaveText(['原始范围', '仅复验机器 A。']);
+  page.once('dialog', dialog => dialog.dismiss());
+  await button(page, '采纳建议').click();
+  expect(docs.read(owner, report.id).version).toBe(1);
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, '采纳建议').click();
+  await expect(page.getByRole('link', { name: '查看采纳后的第 2 版' })).toBeVisible();
+  const latest = docs.read(owner, report.id);
+  expect(latest).toMatchObject({ version: 2, agentName: '审阅助手', markdown: '仅复验机器 A。\r\n\r\n保留这段。' });
+  expect(latest.confirmedAt).toBeUndefined();
+  expect(docs.revision(owner, report.id, '1').confirmedAt).toBe(original.confirmedAt);
+  await page.goto(url + '/#changes');
+  const entry = page.locator('article li').filter({ hasText: '采纳建议' });
+  await expect(entry).toContainText('审阅助手');
+  await entry.getByRole('button', { name: '比较第 1 版与第 2 版' }).click();
+  await expect(entry).toContainText('原始范围');
+  await expect(entry).toContainText('仅复验机器 A。');
+});
+
+test('paragraph review shows both texts and rejects stale or revoked proposals without amending the document', async ({ page, library }) => {
+  const { docs, root, owner, agents, url } = library;
+  const { actor, id } = client(library);
+  const anchor = docs.references(actor, root.id).anchors.find(item => item.kind === 'paragraph')!;
+  const submit = (markdown: string) => docs.reviews.submit(actor, { requestId: randomUUID(), documentId: root.id,
+    baseVersion: 1, kind: 'paragraph', anchorId: anchor.id, markdown });
+  submit('候选段落');
+  await page.goto(url + '/#proposals');
+  await expect(page.locator('article pre')).toHaveText(['实测机器 A', '候选段落']);
+  await expect(button(page, '采纳建议')).toBeEnabled();
+  docs.write(owner, root.id, { baseVersion: 1, requestId: randomUUID(), markdown: '新的实测范围' });
+  page.on('dialog', dialog => dialog.accept());
+  await button(page, '采纳建议').click();
+  await expect(page.getByRole('alert')).toContainText('核对最新列表');
+  await expect(button(page, '采纳建议')).toBeDisabled();
+  await button(page, '拒绝建议').click();
+  await expect(page.getByRole('status').filter({ hasText: '已拒绝' })).toBeVisible();
+  docs.reviews.submit(actor, { requestId: randomUUID(), documentId: root.id, baseVersion: 2,
+    kind: 'child', title: '撤权后不可用', markdown: '待审核' });
+  agents.revoke(owner, id);
+  await button(page, '刷新建议').click();
+  await expect(page.getByText('新增子文档「撤权后不可用」')).toBeVisible();
+  await expect(button(page, '采纳建议')).toBeDisabled();
+  await button(page, '拒绝建议').click();
+  await button(page, '已拒绝').click();
+  await expect(page.locator('article li')).toHaveCount(2);
+  expect(docs.read(owner, root.id)).toMatchObject({ version: 2, markdown: '新的实测范围' });
+  expect(docs.list(owner, { parentId: root.id }).items).toEqual([]);
+});

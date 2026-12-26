@@ -1,47 +1,133 @@
-import { useState } from 'react';
-import { Check, Code2, Eye } from 'lucide-react';
-import { markdownBytes, titleLimit, type LibraryPage, type PageWrite } from '@prism/contracts';
+import { useRef, useState } from 'react';
+import { Check, Code2, Eye, Link2, PenLine } from 'lucide-react';
+import { analyzeMarkdown, editText, projectText, sourceOffset } from '@prism/markdown';
+import { markdownBytes, metadataFields, titleLimit, type LibraryPage, type PageWrite } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import { Preview } from './Markdown';
+import { RevisionInfo } from './RevisionInfo';
+import { VisualEditor } from './VisualEditor';
+import { LinkPicker } from './LinkPicker';
+import { Metadata, MetadataEditor } from './Metadata';
 
-export type Draft = PageWrite & { latest?: LibraryPage; problem?: string };
+export type Draft = PageWrite & { base?: LibraryPage; problem?: 'saveFailed' | 'invalid' | 'duplicate' };
 
 type Props = {
   draft: Draft;
+  latest: LibraryPage | undefined;
+  username: string;
   busy: boolean;
   change: (value: Draft) => void;
   save: () => void;
   cancel: () => void;
+  expired: () => void;
 };
 
-export function Editor({ draft, busy, change, save, cancel }: Props) {
+function Rebase({ draft, latest, busy, change }: Pick<Props, 'draft' | 'busy' | 'change'> & { latest: LibraryPage }) {
   const { t } = useLanguage();
-  const [preview, setPreview] = useState(false);
-  const { latest, markdown, title } = draft;
+  const [choice, setChoice] = useState<'mine' | 'latest'>();
+  const base = draft.base;
+  const merged = metadataFields(draft);
+  let conflict = false;
+  for (const key of ['tags', 'properties', 'template'] as const) {
+    const local = JSON.stringify(draft[key]);
+    const remote = JSON.stringify(latest[key]);
+    if (!base || local === remote) continue;
+    const was = JSON.stringify(base[key]);
+    if (was !== local && was !== remote) conflict = true;
+    if (was === local || (was !== remote && choice === 'latest')) {
+      delete merged[key];
+      if (latest[key]) Object.assign(merged, { [key]: latest[key] });
+    }
+  }
+  return <>
+    {conflict && <fieldset className="w-full">
+      <legend className="mb-2 font-medium text-warning">{t('pages.metadataConflict')}</legend>
+      {(['mine', 'latest'] as const).map(option => <label key={option} className="mr-4 inline-flex items-center gap-2">
+        <input type="radio" name="resolve" checked={choice === option} onChange={() => setChoice(option)} />
+        {t('pages.' + option)}
+      </label>)}
+    </fieldset>}
+    <button disabled={busy || (conflict && !choice)} className="text-accent disabled:opacity-50" onClick={() => change({
+      ...merged, title: draft.title === base?.title ? latest.title : draft.title,
+      markdown: draft.markdown === base?.markdown ? latest.markdown : draft.markdown,
+      base: latest, requestId: crypto.randomUUID(), baseVersion: latest.version,
+    })}>{t('pages.rebase')}</button>
+  </>;
+}
+
+export function Editor({ draft, latest, username, busy, change, save, cancel, expired }: Props) {
+  const { t } = useLanguage();
+  const [mode, setMode] = useState<'visual' | 'source' | 'preview'>('visual');
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const selection = useRef<{ start: number; end: number } | undefined>(undefined);
+  const [link, setLink] = useState<{ start: number; end: number; gap?: string }>();
+  const [invalidLink, setInvalidLink] = useState(false);
+  const { markdown, title } = draft;
   const tooLarge = new TextEncoder().encode(markdown).length > markdownBytes;
   const canSave = !busy && !latest && !tooLarge && Boolean(title.trim());
+  function editSource(start: number, end: number) {
+    setMode('source');
+    window.requestAnimationFrame(() => {
+      const field = textarea.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(projectText(markdown.slice(0, start)).length, projectText(markdown.slice(0, end)).length);
+    });
+  }
   function update(patch: Partial<PageWrite>) {
+    setInvalidLink(false);
     const updated = { ...draft, ...patch };
     if (draft.problem) {
       delete updated.problem;
       // A changed payload is a new operation. Unchanged retries reuse the original ID.
-      updated.requestId = crypto.randomUUID();
+      if (draft.baseVersion !== 0) updated.requestId = crypto.randomUUID();
     }
     change(updated);
   }
+  function insertLink(text: string) {
+    if (!link) return;
+    const left = markdown.slice(0, link.start) + (link.gap ?? '');
+    const next = left + text + markdown.slice(link.end);
+    setLink(undefined);
+    // A nested link, escaped opener or code fence can turn the insertion into
+    // unrelated Markdown. Keep the original draft unless this exact span parses.
+    try {
+      const prior = analyzeMarkdown(markdown).links;
+      const inserted = analyzeMarkdown(next).links;
+      const occupied = prior.some(item => (item.start < link.start && item.end > link.start)
+        || (item.start < link.end && item.end > link.end));
+      const removed = prior.filter(item => item.start >= link.start && item.end <= link.end).length;
+      if (occupied || inserted.length !== prior.length - removed + 1
+          || !inserted.some(item => item.start === left.length && item.end === left.length + text.length)) {
+        setInvalidLink(true);
+        return;
+      }
+    } catch {
+      setInvalidLink(true);
+      return;
+    }
+    update({ markdown: next });
+    if (mode === 'source') window.requestAnimationFrame(() => {
+      const caret = projectText(next.slice(0, link.start + text.length)).length;
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(caret, caret);
+    });
+  }
   return (
     <section onKeyDown={event => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if (event.target instanceof Element && event.target.closest('dialog')) return;
+      if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         if (canSave) save();
       }
     }}>
       <div className="mb-7 flex flex-wrap items-center justify-between gap-2 text-sm">
-        <div className="flex gap-1 rounded-lg bg-sidebar p-1" role="group" aria-label={t('pages.mode')}>
-          {[false, true].map(show => (
-            <button key={String(show)} onClick={() => setPreview(show)} aria-pressed={preview === show}
-              className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-muted aria-pressed:bg-paper aria-pressed:text-accent">
-              {show ? <Eye size={15} /> : <Code2 size={15} />}{t(show ? 'pages.preview' : 'pages.source')}
+        <div className="flex flex-wrap gap-1 rounded-lg bg-sidebar p-1" role="group" aria-label={t('pages.mode')}>
+          {(['visual', 'source', 'preview'] as const).map(item => (
+            <button key={item} onClick={() => setMode(item)} aria-pressed={mode === item}
+              className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-muted aria-pressed:bg-paper aria-pressed:text-accent">
+              {item === 'visual' ? <PenLine size={15} /> : item === 'preview' ? <Eye size={15} /> : <Code2 size={15} />}
+              {t('pages.' + item)}
             </button>
           ))}
         </div>
@@ -52,43 +138,77 @@ export function Editor({ draft, busy, change, save, cancel }: Props) {
           </button>
         </div>
       </div>
+      {link && <LinkPicker onClose={() => setLink(undefined)} onInsert={insertLink} expired={expired} />}
+      {invalidLink && <p className="mb-3 text-sm text-warning" role="alert">{t('pages.invalidLink')}</p>}
       {latest && (
         <div className="mb-5 rounded-xl border border-line bg-sidebar p-5 text-sm">
-          <h2 role="alert" className="mb-2 font-semibold text-warning">{t('pages.conflict', { version: latest.version })}</h2>
+          <h2 role="alert" className="mb-2 font-semibold text-warning">
+            {t(draft.baseVersion ? 'pages.conflict' : 'pages.foundCreation', { version: latest.version })}
+          </h2>
           <p className="mb-4 leading-6">{t('pages.compareHint')}</p>
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid gap-3 lg:grid-cols-2 lg:gap-y-2">
             {[latest, draft].map((version, index) => (
-              <div key={index} className="min-w-0 rounded-lg border border-line bg-paper p-3">
-                <div className="text-xs text-muted">{t(index ? 'pages.mine' : 'pages.latest')}</div>
-                <strong className="my-2 block wrap-break-word">{version.title}</strong>
+              <div key={index} className="grid min-w-0 gap-y-2 rounded-lg border border-line bg-paper p-3 lg:row-span-3 lg:grid-rows-subgrid">
+                <div className="text-xs leading-5 text-muted">
+                  <h3 className="font-medium text-ink">{t(index ? 'pages.mine' : 'pages.latest')}</h3>
+                  <p className="wrap-anywhere">{index
+                    ? draft.baseVersion > 0 && t('pages.basedOn', { version: draft.baseVersion })
+                    : <RevisionInfo page={latest} username={username} />}</p>
+                </div>
+                <strong className="min-w-0 wrap-anywhere">{version.title}</strong>
+                <Metadata value={version} />
                 <pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-break-word text-xs leading-6">{version.markdown}</pre>
               </div>
             ))}
           </div>
           <div className="mt-4 flex flex-wrap gap-5">
-            <button className="text-accent" onClick={() => change({
-              title, markdown, requestId: crypto.randomUUID(), baseVersion: latest.version,
-            })}>{t('pages.rebase')}</button>
-            <button className="text-muted" onClick={cancel}>{t('pages.useLatest')}</button>
+            <Rebase key={latest.version} draft={draft} latest={latest} busy={busy} change={change} />
+            <button disabled={busy} className="text-muted" onClick={cancel}>{t('pages.useLatest')}</button>
           </div>
         </div>
       )}
       {(draft.problem || tooLarge) && <p role="alert" className="mb-4 text-sm text-warning">
         {t(tooLarge ? 'pages.large' : 'pages.' + draft.problem)}
       </p>}
-      {preview ? <>
+      {mode === 'preview' ? <>
         <h1 className="mb-8 wrap-break-word text-4xl font-bold text-ink">{title || t('pages.untitled')}</h1>
+        <Metadata value={draft} />
         <Preview source={markdown} />
       </> : <>
         <input autoFocus aria-label={t('pages.title')} placeholder={t('pages.untitled')} maxLength={titleLimit}
           className="mb-6 w-full border-b border-line bg-transparent pb-5 text-3xl font-bold tracking-tight text-ink outline-hidden placeholder:text-muted focus:border-accent"
           value={title} disabled={busy} onChange={event => update({ title: event.target.value })} />
-        <textarea aria-label={t('pages.body')} placeholder={t('pages.placeholder')}
+        <MetadataEditor value={draft} update={update} busy={busy} expired={expired} />
+        {mode === 'visual' ? <VisualEditor value={markdown} busy={busy} source={editSource} link={setLink}
+          update={text => update({ markdown: text })} /> : <>
+        <button type="button" disabled={busy} className="mb-3 flex items-center gap-1.5 text-sm text-accent"
+          onMouseDown={event => event.preventDefault()} onClick={() => {
+            const field = textarea.current;
+            if (field) setLink({ start: sourceOffset(markdown, field.selectionStart), end: sourceOffset(markdown, field.selectionEnd) });
+          }}><Link2 size={15} />{t('refs.title')}</button>
+        <textarea ref={textarea} aria-label={t('pages.body')} placeholder={t('pages.placeholder')}
           className="min-h-[48vh] w-full resize-y rounded-lg bg-transparent p-1 font-mono text-[15px] leading-7 text-ink placeholder:text-muted"
-          disabled={busy} value={markdown} onChange={event => {
-            const text = event.target.value;
-            update({ markdown: markdown.includes('\r\n') ? text.replaceAll('\n', '\r\n') : text });
+          disabled={busy} value={projectText(markdown)}
+          onSelect={event => {
+            const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+            selection.current = { start, end };
+          }}
+          onKeyDown={event => {
+            const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+            selection.current = { start, end: start === end && event.key === 'Delete' ? end + 1 : end };
+          }}
+          onChange={event => {
+            const { value, selectionEnd } = event.currentTarget;
+            const next = editText(markdown, value, selection.current);
+            update({ markdown: next });
+            if (selectionEnd >= 2 && value.slice(selectionEnd - 2, selectionEnd) === '[['
+                && event.nativeEvent instanceof InputEvent && !event.nativeEvent.isComposing
+                && event.nativeEvent.inputType === 'insertText') {
+              const end = sourceOffset(next, selectionEnd);
+              setLink({ start: end - 2, end });
+            }
           }} />
+        </>}
       </>}
     </section>
   );

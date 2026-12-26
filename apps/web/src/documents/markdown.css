@@ -20,3 +20,11 @@
 .markdown th { background: var(--sidebar); text-align: start; }
 .markdown :is(th,td) { border: 1px solid var(--line); padding: .4em .8em; }
 .markdown hr { border-color: var(--line); }
+
+.markdown .visual-text { cursor: text; outline: none; }
+.markdown .visual-text:focus { box-shadow: 0 2px var(--accent); }
+.markdown .visual-fragment { color: var(--muted); border-bottom: 1px dotted var(--line); }
+.markdown .visual-fragment:hover { color: var(--accent); }
+.markdown .task-list-item > p:first-of-type { display: inline; }
+.markdown .visual-last .visual-text { display: block; min-height: 2em; }
+.markdown .visual-last .visual-text:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }

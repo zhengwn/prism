@@ -49,7 +49,7 @@ test('only public build assets are reachable, MCP stays disabled', async () => {
   const app = buildApp({ storage: storage(), webRoot });
   try {
     expect((await app.inject('/')).body).toBe('Prism');
-    for (const path of ['/prism.db', '/.env', '/backups/snapshot.sqlite', '/mcp']) {
+    for (const path of ['/prism.db', '/.env', '/backups/snapshot.sqlite', '/mcp', '/api/v1/agents']) {
       expect((await app.inject(path)).statusCode).toBe(404);
     }
     expect((await app.inject({ method: 'POST', url: '/mcp', payload: {} })).statusCode).toBe(404);

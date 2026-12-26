@@ -1,0 +1,293 @@
+import { createElement, Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Bold, Code2, Heading2, Italic, Link2, Plus, Strikethrough } from 'lucide-react';
+import { editText, parseMarkdown, projectText, sourceOffset } from '@prism/markdown';
+import { useLanguage } from '@/hooks/useLanguage';
+import './markdown.css';
+
+type MarkdownNode = ReturnType<typeof parseMarkdown>['children'][number];
+type Props = {
+  value: string;
+  busy: boolean;
+  update: (value: string) => void;
+  source: (start: number, end: number) => void;
+  link: (selection: { start: number; end: number; gap?: string }) => void;
+};
+
+const commands = [
+  ['bold', '**', Bold], ['italic', '*', Italic], ['strike', '~~', Strikethrough],
+  ['code', '`', Code2], ['heading', '## ', Heading2],
+] as const;
+
+const markTypes = { '**': 'strong', '*': 'emphasis', '~~': 'delete', '`': 'inlineCode', '## ': 'heading' } as const;
+type Marker = keyof typeof markTypes;
+
+function selectionPath(source: string, left: number, right: number) {
+  let nodes: MarkdownNode[];
+  try { nodes = parseMarkdown(source).children; }
+  catch { return []; }
+  const path: MarkdownNode[] = [];
+  while (nodes.length) {
+    const parent = nodes.find(node => (node.position?.start.offset ?? Infinity) <= left
+      && (node.position?.end.offset ?? -1) >= right);
+    if (!parent) break;
+    path.push(parent);
+    if (!('children' in parent)) break;
+    nodes = parent.children;
+  }
+  return path;
+}
+
+function formatting(path: MarkdownNode[]) {
+  return path.filter(node => node.type !== 'paragraph' && node.type !== 'text')
+    .map(node => node.type === 'heading' ? 'h' + node.depth : node.type);
+}
+
+function toggleFormat(value: string, left: number, right: number, marker: Marker) {
+  // The displayed tree may still be frozen at focus time. Resolve the current draft's actual delimiters.
+  const path = selectionPath(value, left, right);
+  const leaf = path.at(-1);
+  if (leaf?.type !== 'text' || path.some(node => node.type === 'link' || node.type === 'linkReference')) return;
+  const kind = markTypes[marker];
+  const wrapper = path.findLast(node => node.type === kind);
+  const expected = formatting(path.filter(node => node !== wrapper));
+  let next: string;
+  let delta: number;
+  if (wrapper) {
+    const index = path.indexOf(wrapper);
+    if (leaf.position?.start.offset !== left || leaf.position.end.offset !== right
+        || path.slice(index, -1).some(node => !('children' in node) || node.children.length !== 1)) return;
+    const start = wrapper.position?.start.offset;
+    const end = wrapper.position?.end.offset;
+    const inner = path[index + 1]?.position;
+    if (start === undefined || end === undefined || inner?.start.offset === undefined || inner.end.offset === undefined) return;
+    const opening = value.slice(start, inner.start.offset);
+    const closing = value.slice(inner.end.offset, end);
+    if (wrapper.type === 'heading') {
+      if (wrapper.depth !== 2 || opening !== marker || closing !== '') return;
+    } else if (!opening || opening !== closing) return;
+    next = value.slice(0, start) + value.slice(inner.start.offset, inner.end.offset) + value.slice(end);
+    delta = -opening.length;
+  } else {
+    const heading = kind === 'heading';
+    if (heading && left > 0 && !/[\r\n]/.test(value[left - 1]!)) return;
+    next = value.slice(0, left) + marker + value.slice(left, right) + (heading ? '' : marker) + value.slice(right);
+    delta = marker.length;
+    expected.push(heading ? 'h2' : kind);
+  }
+  // Markdown may merge adjacent runs of '*' or reinterpret an unwrapped line as a new block.
+  const result = selectionPath(next, left + delta, right + delta);
+  if (!result.length || formatting(result).sort().join('/') !== expected.sort().join('/')) return;
+  return { next, delta };
+}
+
+function caption(node: MarkdownNode): string {
+  if ('children' in node) return node.children.map(caption).join('');
+  if (node.type === 'text' || node.type === 'inlineCode') return node.value;
+  if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? '';
+  return node.type === 'break' ? ' ' : '';
+}
+
+function selectionOffsets(element: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!element.contains(range.commonAncestorContainer)) return;
+  const prefix = range.cloneRange();
+  prefix.selectNodeContents(element);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = prefix.toString().length;
+  return { start, end: start + range.toString().length };
+}
+
+function paragraphBreak(source: string) {
+  const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'));
+  const ending = last > 0 && source.slice(last - 1, last + 1) === '\r\n' ? '\r\n' : source[last] ?? '\n';
+  if (last !== source.length - 1) return { ending, gap: ending + ending };
+  const previous = source.at(-ending.length - 1);
+  return { ending, gap: previous === '\r' || previous === '\n' ? '' : ending };
+}
+
+export function VisualEditor({ value, update, busy, source, link }: Props) {
+  const { t } = useLanguage();
+  const editor = useRef<HTMLDivElement>(null);
+  const selection = useRef<{ start: number; end: number } | undefined>(undefined);
+  const [hint, setHint] = useState(false);
+  // While a leaf owns the caret, keep the rendered tree stable, including during IME composition.
+  // Every input still updates the same raw Markdown draft that the source view saves.
+  const [frozen, setFrozen] = useState<string | null>(null);
+  const original = frozen ?? value;
+  const ast = useMemo(() => {
+    try { return parseMarkdown(original); }
+    catch { return undefined; }
+  }, [original]);
+
+  function format(marker: Marker) {
+    const element = document.activeElement;
+    const range = element instanceof HTMLElement && element.hasAttribute('data-leaf') && editor.current?.contains(element)
+      ? selectionOffsets(element) : undefined;
+    if (!range || !(element instanceof HTMLElement) || range.start === range.end) {
+      setHint(true);
+      return;
+    }
+    const start = Number(element.dataset.leaf);
+    const raw = value.slice(start, value.length - Number(element.dataset.tail));
+    let left = start + sourceOffset(raw, range.start);
+    let right = start + sourceOffset(raw, range.end);
+    const selected = value.slice(left, right);
+    if (!selected.trim() || /[\n\r]/.test(selected) || (marker === '`' && selected.includes(marker))) {
+      setHint(true);
+      return;
+    }
+    left += selected.length - selected.trimStart().length;
+    right -= selected.length - selected.trimEnd().length;
+    const result = toggleFormat(value, left, right, marker);
+    if (!result) {
+      setHint(true);
+      return;
+    }
+    const { next, delta } = result;
+    element.blur();
+    setHint(false);
+    setFrozen(null);
+    update(next);
+    window.requestAnimationFrame(() => {
+      const node = editor.current?.querySelector<HTMLElement>('[data-leaf="' + (left + delta) + '"]');
+      if (!node?.firstChild) return;
+      node.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+  }
+
+  function chooseLink() {
+    const element = document.activeElement;
+    if (element instanceof HTMLElement && element.hasAttribute('data-leaf') && editor.current?.contains(element)) {
+      const range = selectionOffsets(element);
+      const start = Number(element.dataset.leaf);
+      if (range && start <= value.length) {
+        const raw = value.slice(start, value.length - Number(element.dataset.tail));
+        link({ start: start + sourceOffset(raw, range.start), end: start + sourceOffset(raw, range.end) });
+        return;
+      }
+    }
+    link({ start: value.length, end: value.length, gap: value ? paragraphBreak(value).gap : '' });
+  }
+
+  function leaf(start: number, end: number, append = false) {
+    const tail = original.length - end;
+    const raw = original.slice(start, end);
+    const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: '' };
+    return <span data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined}
+      role="textbox" aria-label={t(append ? 'visual.newParagraph' : 'visual.text')} aria-multiline="true"
+      data-placeholder={t(append ? 'visual.newParagraph' : 'pages.placeholder')}
+      contentEditable={busy ? false : 'plaintext-only'} suppressContentEditableWarning
+      className="visual-text whitespace-pre-wrap" onFocus={() => { setFrozen(value); setHint(false); }}
+      onBeforeInput={event => { selection.current = selectionOffsets(event.currentTarget); }}
+      onInput={event => {
+        const text = event.currentTarget.textContent ?? '';
+        const segment = value.slice(start, value.length - tail);
+        const replacement = append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
+        update(append ? (text ? original + gap + replacement : original)
+          : value.slice(0, start) + replacement + value.slice(value.length - tail));
+        selection.current = undefined;
+        const caret = selectionOffsets(event.currentTarget)?.end ?? text.length;
+        if (caret >= 2 && text.slice(caret - 2, caret) === '[[' && event.nativeEvent instanceof InputEvent
+            && !event.nativeEvent.isComposing && event.nativeEvent.inputType === 'insertText') {
+          const end = start + gap.length + sourceOffset(replacement, caret);
+          link({ start: end - 2, end });
+        }
+      }}
+      onBlur={event => {
+        // The blank insertion line has no React text child to replace after the new paragraph is parsed.
+        if (!raw) event.currentTarget.textContent = '';
+        setFrozen(null);
+        selection.current = undefined;
+      }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey)) return;
+        const key = event.key.toLowerCase();
+        if (key !== 'b' && key !== 'i') return;
+        event.preventDefault();
+        format(key === 'b' ? '**' : '*');
+      }}
+    >{projectText(raw)}</span>;
+  }
+
+  function render(node: MarkdownNode): ReactNode {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return null;
+    const raw = original.slice(start, end);
+    const children = () => 'children' in node && node.children.map((child, i) =>
+      <Fragment key={i}>{render(child)}</Fragment>);
+    const fallback = (content: ReactNode) => <button type="button" disabled={busy}
+      className="visual-fragment max-w-full text-left" title={t('visual.editSource')}
+      onClick={() => source(start, end)}>{content}</button>;
+    switch (node.type) {
+      case 'paragraph': return <p>{children()}</p>;
+      case 'heading': return createElement('h' + node.depth, {}, children());
+      case 'text': return node.value === raw ? leaf(start, end) : fallback(node.value);
+      case 'strong': return <strong>{children()}</strong>;
+      case 'emphasis': return <em>{children()}</em>;
+      case 'delete': return <del>{children()}</del>;
+      case 'break': return <br />;
+      case 'thematicBreak': return <hr />;
+      case 'blockquote': return <blockquote>{children()}</blockquote>;
+      case 'link':
+      case 'linkReference': return fallback(<span className="text-accent underline underline-offset-4">
+        {caption(node) || t('visual.editSource')}
+      </span>);
+      case 'image':
+      case 'imageReference': return fallback(t('pages.image', { alt: node.alt ?? '' }));
+      case 'inlineCode': return fallback(<code>{node.value}</code>);
+      case 'code': return <pre>{fallback(<code>{node.value}</code>)}</pre>;
+      case 'list': return node.ordered ? <ol start={node.start ?? 1}>{children()}</ol> : <ul>{children()}</ul>;
+      case 'listItem': {
+        const task = typeof node.checked === 'boolean' && /^(?:[-*+]|\d+[.)])\s+\[[xX ]\]/.exec(raw);
+        return <li className={task ? 'task-list-item' : undefined}>
+          {task && <input type="checkbox" disabled={busy} checked={Boolean(node.checked)}
+            aria-label={t('visual.toggleTask')} className="accent-accent" onChange={() => {
+              const index = start + task[0].length - 2;
+              update(value.slice(0, index) + (node.checked ? ' ' : 'x') + value.slice(index + 1));
+            }} />}
+          {children()}
+        </li>;
+      }
+      case 'table': {
+        const [head, ...rows] = node.children;
+        return <div className="overflow-auto"><table>
+          {head && <thead><tr>{head.children.map((cell, i) => <th key={i}>{render(cell)}</th>)}</tr></thead>}
+          <tbody>{rows.map((row, i) =>
+            <tr key={i}>{row.children.map((cell, j) => <td key={j}>{render(cell)}</td>)}</tr>)}</tbody>
+        </table></div>;
+      }
+      case 'tableCell': return children();
+      default: return fallback(<code className="whitespace-pre-wrap wrap-anywhere">{raw}</code>);
+    }
+  }
+
+  if (!ast) return <button className="text-accent" onClick={() => source(0, value.length)}>{t('visual.fallback')}</button>;
+  return <>
+    <div role="group" aria-label={t('visual.tools')} className="mb-4 flex flex-wrap items-center gap-1 border-b border-line pb-3">
+      {commands.map(([action, marker, Icon]) => <button key={action} type="button" disabled={busy}
+        className="rounded-md p-2 text-muted hover:bg-selected hover:text-accent" title={t('visual.' + action)}
+        aria-label={t('visual.' + action)} onMouseDown={event => event.preventDefault()}
+        onClick={() => format(marker)}><Icon size={16} /></button>)}
+      <button type="button" disabled={busy} className="rounded-md p-2 text-muted hover:bg-selected hover:text-accent"
+        aria-label={t('refs.title')} title={t('refs.title')} onMouseDown={event => event.preventDefault()}
+        onClick={chooseLink}><Link2 size={16} /></button>
+      <button type="button" className="ml-auto flex items-center gap-1.5 py-2 text-xs text-accent" disabled={busy}
+        onClick={() => editor.current?.querySelector<HTMLElement>('.visual-last [data-leaf]')?.focus()}>
+        <Plus size={15} />{t('visual.newParagraph')}
+      </button>
+    </div>
+    {hint && <p role="status" className="mb-3 text-sm text-muted">{t('visual.selection')}</p>}
+    <div ref={editor} role="region" aria-label={t('visual.body')} className="markdown min-h-[45vh]">
+      {ast.children.map((node, i) => <Fragment key={i}>{render(node)}</Fragment>)}
+      <p className="visual-last">{leaf(original.length, original.length, original.length > 0)}</p>
+    </div>
+  </>;
+}

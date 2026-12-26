@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 
 const read = file => readFileSync(file, 'utf8');
 const json = file => JSON.parse(read(file));
@@ -21,12 +22,50 @@ for (const file of ['README.md', 'docs/README.en.md', 'docs/ROADMAP.md', 'docs/A
 }
 assert(existsSync('docs/PLAN-' + version + '.md'), 'Missing development plan');
 
+// The active milestone may be ahead of the engineering version.
+const plan = read('AGENTS.md').match(/\(docs\/(PLAN-\d+\.\d+\.\d+\.md)\)/)?.[1];
+assert(plan && existsSync('docs/' + plan), 'Missing active plan in AGENTS.md');
+for (const file of ['README.md', 'docs/README.en.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md',
+  'docs/PRODUCT.md', 'docs/CONTRIBUTING.md', 'docs/README.md']) {
+  assert(read(file).includes(plan + ')'), file + ' missing link to ' + plan);
+}
+const schema = read('packages/database/src/schema.ts').match(/export const schemaVersion = (\d+);/)?.[1];
+assert(schema, 'Could not determine current SQLite schema');
+for (const file of ['README.md', 'docs/README.en.md', 'docs/OPERATIONS.md', 'docs/ARCHITECTURE.md']) {
+  const versions = [...read(file).matchAll(/\bschema (\d+)\b/gi)].map(match => Number(match[1]));
+  assert.equal(Math.max(...versions), Number(schema), file + ' has a stale SQLite schema');
+}
+
 function keys(data, prefix = '') {
   return Object.entries(data).flatMap(([key, value]) => typeof value === 'string'
-    ? [prefix + key] : keys(value, prefix + key + '.')).sort();
+    ? [prefix + key + ' ' + (value.match(/{{[^}]+}}/g) ?? []).sort().join(' ')]
+    : keys(value, prefix + key + '.')).sort();
 }
 const locale = language => json('apps/web/src/i18n/' + language + '.json');
-assert.deepEqual(keys(locale('en')), keys(locale('zh')), 'Unpaired translations');
+assert.deepEqual(keys(locale('en')), keys(locale('zh')), 'Unpaired translations or interpolation values');
+
+// Paired locale files can still both be missing a static key used by the UI.
+const languages = ['zh', 'en'].map(locale);
+const web = 'apps/web/src';
+let calls = 0;
+for (const name of readdirSync(web, { recursive: true }).filter(name => /\.tsx?$/.test(name))) {
+  const file = ts.createSourceFile(name, read(join(web, name)), ts.ScriptTarget.Latest);
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 't') {
+      const [key] = node.arguments;
+      if (key && ts.isStringLiteralLike(key)) {
+        for (const entries of languages) {
+          const value = key.text.split('.').reduce((entry, segment) => entry?.[segment], entries);
+          assert.equal(typeof value, 'string', name + ' uses missing translation ' + key.text);
+        }
+        calls++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+}
+console.log('Checked ' + calls + ' static translation calls.');
 
 const markdown = [
   ...readdirSync('.').filter(f => f.endsWith('.md')),
@@ -56,3 +95,4 @@ for (const file of markdown) {
   for (const [, sample] of read(file).matchAll(/```json\n([\s\S]*?)\n```/g)) JSON.parse(sample);
 }
 console.log('Checked ' + markdown.length + ' Markdown files, ' + links + ' links, workspace versions and translations.');
+await import('./check-architecture.mjs');

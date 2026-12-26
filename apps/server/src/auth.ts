@@ -9,27 +9,37 @@ const prefix = '/api/v1/auth/';
 const actions = ['login', 'setup', 'recover'] as const;
 const publicPaths = new Set([...actions, 'session', 'logout'].map(action => prefix + action));
 
-function localRequest(request: FastifyRequest) {
+export function trustedOrigin(request: FastifyRequest, httpsOrigin?: string) {
   const { host, origin } = request.headers;
-  if (!host || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) return false;
+  if (!host || (!httpsOrigin && !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host))) return false;
   const site = request.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') return false;
-  const sameOrigin = origin === request.protocol + '://' + host;
-  if (request.method === 'GET' || request.method === 'HEAD') return !origin || sameOrigin;
-  return sameOrigin && request.headers['x-prism-request'] === 'web';
+  return origin === undefined || origin === (httpsOrigin ?? request.protocol + '://' + host);
 }
 
-export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = false) {
+function webRequest(request: FastifyRequest, httpsOrigin?: string) {
+  if (!trustedOrigin(request, httpsOrigin)) return false;
+  if (request.method === 'GET' || request.method === 'HEAD') return true;
+  return Boolean(request.headers.origin) && request.headers['x-prism-request'] === 'web';
+}
+
+export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = false, mcp = false, httpsOrigin?: string) {
   // Browsers share cookies across ports on the same host.
-  const name = temporary ? 'prism_test_session' : 'prism_session';
-  const present = (session: Session): Session => temporary ? { ...session, temporary: true } : session;
+  const name = temporary
+    ? (mcp ? 'prism_agent_test_session' : 'prism_test_session')
+    : httpsOrigin ? '__Secure-prism_session' : 'prism_session';
+  const present = (session: Session): Session => ({
+    ...session, ...(temporary && { temporary: true }),
+    ...(mcp && session.state === 'authenticated' && (httpsOrigin ? { gatewayMcp: true } : { localMcp: true })),
+  });
   app.register(cookie);
   app.decorateRequest('ownerId', null);
   app.addHook('onRequest', async (request, reply) => {
-    reply.header('X-Frame-Options', 'DENY').header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY').header('X-Content-Type-Options', 'nosniff')
+      .header('Referrer-Policy', 'no-referrer');
     if (!request.url.startsWith('/api/') && !request.routeOptions.url?.startsWith('/api/')) return;
     reply.header('Cache-Control', 'no-store');
-    if (!localRequest(request)) return reply.code(403).send({ error: 'forbidden' });
+    if (!webRequest(request, httpsOrigin)) return reply.code(403).send({ error: 'forbidden' });
   });
   // Every registered API route is private unless it is an explicit authentication endpoint.
   app.addHook('preHandler', async (request, reply) => {
@@ -65,8 +75,9 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = 
     }
     api.post(prefix + 'logout', async (request, reply) => {
       auth.logout(request.cookies[name]);
-      reply.clearCookie(name, cookieOptions);
+      reply.clearCookie(name, { ...cookieOptions, secure: request.protocol === 'https' });
       return present(auth.status(undefined));
     });
   });
+  return (request: FastifyRequest) => auth.current(request.cookies[name])?.id === request.ownerId;
 }

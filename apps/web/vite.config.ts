@@ -15,7 +15,7 @@ export default defineConfig({
     cors: false,
     // Do not expose the service data directory via Vite's workspace file server.
     fs: {
-      allow: ['./', '../../node_modules/', '../../packages/contracts/dist/']
+      allow: ['./', '../../node_modules/', '../../packages/contracts/dist/', '../../packages/markdown/dist/']
         .map(path => fileURLToPath(new URL(path, import.meta.url))),
       deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/*.db*', '**/*.sqlite*'],
     },

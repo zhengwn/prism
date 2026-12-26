@@ -11,6 +11,9 @@
   "references": [
     {
       "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/markdown"
     }
   ]
 }

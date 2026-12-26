@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@prism/contracts": "workspace:*",
+    "@prism/markdown": "workspace:*",
     "i18next": "27.2.16",
     "lucide-react": "1.96.0",
     "react": "19.3.1",

@@ -1,22 +1,36 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Database } from './sqlite.js';
 import { authStore } from './auth.js';
+import { agentStore } from './agents.js';
 import { documentStore } from './documents.js';
+import { oauthStore } from './oauth.js';
 import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
 import { writer } from './transaction.js';
 
-export { backupStorage, restoreStorage, upgradeStorage } from './maintenance.js';
+export { backupStorage, rebuildSearchIndex, restoreStorage, upgradeStorage } from './maintenance.js';
+export type OAuthStore = ReturnType<typeof oauthStore>;
+export type { DeliveryStore } from './delivery.js';
 
 export function openStorage(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  return initialize(new Database(databaseFile(directory, false)), false);
+  if (existsSync(join(directory, 'restoring.sqlite'))) throw new Error('Incomplete restore directory.');
+  return initialize(new Database(databaseFile(directory, false)), directory);
 }
 
 export function openMemoryStorage() {
-  return initialize(new Database(':memory:'), true);
+  const temp = mkdtempDisposableSync(join(tmpdir(), 'prism-memory-'));
+  try {
+    return initialize(new Database(':memory:'), temp.path, () => temp.remove());
+  } catch (error) {
+    temp.remove();
+    throw error;
+  }
 }
 
-function initialize(db: Database, temporary: boolean) {
+function initialize(db: Database, directory: string, cleanup?: () => void) {
+  const temporary = Boolean(cleanup);
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
     writer(db)(() => {
@@ -32,7 +46,9 @@ function initialize(db: Database, temporary: boolean) {
     return {
       temporary,
       auth: authStore(db),
-      documents: documentStore(db),
+      agents: agentStore(db),
+      oauth: oauthStore(db),
+      documents: documentStore(db, directory),
       check() {
         if (closed) return false;
         try {
@@ -42,8 +58,10 @@ function initialize(db: Database, temporary: boolean) {
         }
       },
       close() {
-        if (!closed) db.close();
+        if (closed) return;
+        db.close();
         closed = true;
+        cleanup?.();
       },
     };
   } catch (error) {

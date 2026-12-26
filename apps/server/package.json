@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1197.0",
     "@fastify/cookie": "11.1.6",
     "@fastify/rate-limit": "11.3.1",
     "@fastify/static": "11.0.0",
@@ -11,6 +12,10 @@
     "@prism/core": "workspace:*",
     "@prism/database": "workspace:*",
     "@prism/mcp": "workspace:*",
-    "fastify": "5.12.10"
+    "fastify": "5.12.10",
+    "oidc-provider": "9.16.3"
+  },
+  "devDependencies": {
+    "@types/oidc-provider": "9.16.1"
   }
 }

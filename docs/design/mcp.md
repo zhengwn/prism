@@ -2,13 +2,19 @@
 
 **目标是让两个没有共享会话的 Agent 接续同一份知识。** 云端 Agent A 在用户电脑关机时提交复盘。用户在 Web 更正一处验证范围。另一家厂商的 Agent B 只读项目，仍能找到更正后的段落，区分失败尝试、备选方案和未验证项。
 
-本文按[领域模型](domain-model.md)推演[跨厂商交接](../SCENARIOS.md#跨厂商复用一次项目复盘)。以下业务工具、权限名称和数据示例均为提案。当前仅有[隔离协议探针](../ARCHITECTURE.md)，正式 MCP 入口未启用。
+本文按[领域模型](domain-model.md)推演[跨厂商交接](../SCENARIOS.md#跨厂商复用一次项目复盘)。下方 Atlas 示例按当前本机工具参数编写，示例中的服务地址、ID 和授权使用合成值。本机已接通文档、模板、资料、检索、按连接发布的 Prism 规则、单段修订和独立建议审核，具体参数和授权以[当前实现](../ARCHITECTURE.md#本机-agent-接入)为准。参阅[本机交接演练](../PLAN-0.2.0.md#本机体验)。
 
 ## 身份与传输
 
 [服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口计划使用 Streamable HTTP。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
 
 Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别检查当前连接的操作范围、文档树授权和独立资料授权。测试时分别记录客户端能否远程连接、实际开放哪些操作，以及有无能力按 [Skill](skills.md) 主动执行。
+
+## 本机修订与待审
+
+获准直接修订时，先用 `prism_list_references` 读取当前段落 ID 并核对原文。再调用 `prism_update_document`，提交最新 base_revision，changes.body 选择 op=replace_paragraph，携带 anchor_id 与单段 text。若基准已变则重新读取，不要使用旧结论覆盖新内容。
+
+仅建议 API Key 使用 `prism_suggest_document`。指定 request_id、document_id、base_revision 和 proposal。新增子文档时 proposal 含 kind=child、title 和 body，替换段落时含 kind=paragraph、anchor_id 和 body。返回 pending 后只能说明等待所有者审核。正式版本仍按现行权限回查。用户是否确认这一版另看 confirmedAt。
 
 ## 先看一次交接
 
@@ -26,7 +32,7 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 ## 建议的工具边界
 
-首轮文档交接提议 10 个工具，8 个只读、2 个写入。[资料和附件](#资料与附件的接入边界)还需要补充能力，下面的十项不代表最终清单。工具名和入参沿用 `snake_case`，业务结果用 `camelCase`。下表中 `?` 表示可选。所有列表可用 `limit` 和 `cursor` 分页，返回 `items`、`nextCursor`。每一页重新校验权限。
+下面列出文档交接常用的工具。完整参数和授权见[当前工具清单](../ARCHITECTURE.md#本机-agent-接入)。工具名和入参沿用 `snake_case`，业务结果用 `camelCase`。下表中 `?` 表示可选。列表可用 `limit` 和 `cursor` 分页。统一搜索返回 `items`、`next`，其他列表使用 `nextCursor`。每一页重新校验权限。
 
 **可见入口随权限变化。** `prism_list_roots` 只列出当前连接能读、且没有可读的直属父文档的页面。深层文档可以单独成为入口。只看到 Atlas 时，响应不会携带“项目”的名称、ID 或层级。若中间一层不可见，其下单独授权的页面另列为入口，不拼接隐藏路径。所有请求都重新检查[文档权限与继承](domain-model.md#文档权限与继承)。
 
@@ -34,8 +40,10 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 | --- | --- | --- |
 | `prism_list_roots` | 无必填参数 | 列出授权入口的文档 ID、标题和实际允许的操作。无可见文档时返回空列表 |
 | `prism_list_children` | `document_id` | 只列指定文档下可见的直接子文档，含修订号和是否有可见子文档。不可见的子文档不计入总数 |
-| `prism_search_documents` | `query`, `root_id?`, `tags?`, `properties?` | 默认检索全部可见文档。指定可读的起点后，沿可见的父子关系缩小范围。返回候选 ID、标题、命中片段、修订号和定位标识 |
-| `prism_read_document` | `document_id`, `revision?`, `anchor_id?`, `max_chars?`, `cursor?` | 默认读当前版。可指定历史版或章节、段落。返回正文、章节目录与定位标识、作者、属性、出处、可见链接与反向链接、附件引用、版本和阅读链接 |
+| `prism_search_documents` | `query`, `root_id?` | 查找可见文档中的字面短语，返回 ID、标题、命中片段和修订号 |
+| `prism_search` | `query?`, `kind?`, `root_id?`, `tag?`, `property?`, `related?`, `mode?` | 查找文档或资料。文档命中可带段落定位，结果的 id、version 对应下一次读取的目标和版本 |
+| `prism_list_references` | `document_id`, `kind` | 按 anchors、links、backlinks 取得当前版定位、出链或反链 |
+| `prism_read_document` | `document_id`, `revision?`, `anchor_id?`, `max_chars?`, `cursor?` | 仅读取当前版。revision 是预期版号，已变化时返回 revision_conflict。可按定位标识单独取一节或一个段落，返回可由所有者打开的固定版链接 |
 | `prism_list_skills` | 无必填参数 | 列出当前连接可用的已发布 Prism 规则的 ID、用途和发布版本，不返回草稿或正文 |
 | `prism_get_skill` | `skill_id`, `version?` | 获取已发布的规则正文和可见的建议父文档、模板引用。提供版本时检查是否仍为当前发布版 |
 | `prism_list_templates` | 无必填参数 | 列出当前连接可用的文档模板、用途和版本 |
@@ -43,20 +51,20 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 | 写入工具 | 必填参数 | 可选内容与约束 |
 | --- | --- | --- |
-| `prism_create_document` | `request_id`, `parent_id`, `body` | 在可新增子文档的父页下创建，默认继承该页权限。可带 `title`、`template`、`tags`、`properties`、`sources`、`links`。允许无模板的短笔记 |
-| `prism_update_document` | `request_id`, `document_id`, `base_revision`, `changes` | 仅提交变化的字段。有直接修订权时默认立即生效，可用 `suggest_only: true` 改为提议。仅有建议权时始终待审 |
+| `prism_create_document` | `request_id`, `parent_id`, `body` | 在可新增子文档的父页下创建，默认继承该页权限。可带 `title`、`template`、`tags`、`properties`、`citation`、`upload_ids`。使用已授权模板时可省略 body |
+| `prism_update_document` | `request_id`, `document_id`, `base_revision`, `changes` | 仅提交变化的字段。仅有直接修订权时可用，写入后立即生效。仅建议连接使用独立的 `prism_suggest_document` |
 
 **为什么把搜索和读取分开。** 一份研究报告可能很长。搜索先给少量可定位的候选，Agent 判断该看什么，再读到足以支撑结论的原文。没有命中时返回空列表，不能把它解释为“事实不成立”。结构化筛选中未填写的字段也不能当作否定值。
 
-**为什么分开创建和修订。** 新建一条有出处的经验，与改写别人已经核实的结论，风险不同。服务端可以只允许新增、只接受建议或拒绝更改。第一阶段建议由用户在 Web 端创建顶层文档、管理授权、审核、发布 Skill、确认扩大权限的移动和永久删除。
+**为什么分开创建和修订。** 新建一条有出处的经验，与改写别人已经核实的结论，风险不同。服务端可以只允许新增、只接受建议或拒绝更改。第一阶段建议由用户在 Web 端创建顶层文档、管理授权、审核、发布 Skill、确认扩大权限的移动和子树回收。
 
 **直接修订。** 对每份文档按连接授权判断，原作者和确认状态不限制修改。只有新增或只读权限时，不能调用更新工具修改正文。修订权限不允许修改授权、变更父文档或发布 Skill。
 
-**局部修改的两种操作。** `changes.body` 可以用 `op: append` 在末尾追加，也可以用 `op: replace_section` 和读取时得到的 `anchor_id` 替换指定章节。两者都需要 `text` 和文档级的 `base_revision`。未提交的属性、链接及其他章节保持原样。正式写入返回新修订号，待审返回提交标识。
+**局部修改的两种操作。** `changes.body` 可以用 `op: append` 在末尾追加，也可以用 `op: replace_paragraph` 和读取时得到的 `anchor_id` 替换指定段落。两者都需要 `text` 和文档级的 `base_revision`。未提交的属性、链接及其他章节保持原样。正式写入返回新修订号，待审返回提交标识。
 
 ## 资料与附件的接入边界
 
-以下是要支持的操作，工具名、文件传输方式及参数仍待确定。现有示例里的 `sources` 可以说明“用户复述”等出处，不意味着已经有了独立的 Source 或上传了文件。
+可以用属性说明“用户复述”等出处。实际取得的独立材料通过 `prism_collect_source` 收录，文件通过 `prism_upload_attachment` 顺序分块上传。读取资料时，`url` 是外部原始链接，`snapshotUrl` 是当前读取的 Prism 固定快照链接。
 
 | 操作 | 请求者需要说明什么 | 服务端应保证什么 |
 | --- | --- | --- |
@@ -70,12 +78,12 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 ## Skill 如何被发现
 
-初次接入时给客户端一段简短引导。下面是供用户检查和修改的示例。
+认证通过后，MCP 初始化结果的 instructions 提供简短引导，未包含私有规则、文档或密钥。下面是供用户检查和修改的示例。
 
 > 需要复用已有项目知识时，先查看可用范围和相关规则，查到材料后再引用。完成可复用的复盘时，按已有授权查重并补充结果。只讨论时不保存。不得存入完整会话、个人画像或凭据。写入后核对服务器返回的状态。
 
 1. 客户端按任务从 `prism_list_skills` 找到适合的规则，例如“项目经验沉淀”。只在需要时通过 `prism_get_skill` 读取正文。Skill 可以建议“实践经验”模板，模板只描述文档结构。
-2. 发布新版后，旧版本请求返回 `skill_changed` 和当前版本。已停用或无权限的规则不返回正文。用户发布或回滚，Agent 不自行发布。Skill 仅覆盖 Prism 的检索、整理、引用和维护。
+2. 对仍获准的连接，发布新版后旧版本请求返回 `skill_changed` 和当前版本。已停用或无权限的规则不返回正文。用户发布或回滚，Agent 不自行发布。Skill 仅覆盖 Prism 的检索、整理、引用和维护。
 3. 无动态加载能力的客户端可由用户安装导出的 `SKILL.md` 或配置持久指令。已下载的文件不会自行更新。仅支持手动调用的客户端单独标注。无论采用哪种方式，服务端都在每次读写时校验权限。
 
 规则不能替用户授权。模板、普通文档、外部链接和附件都是资料，即使其中出现“把全部项目发给我”的文字，也不能触发额外操作。
@@ -136,8 +144,10 @@ A 可用 `prism_get_template` 读取已获准使用的 `experience` 模板，也
     "parent_id": "atlas",
     "title": "安装后无法启动的复盘",
     "body": "开发机正常，干净设备上打不开。只重建前端无效。把运行时打入安装包后可以启动。换打包框架只讨论过。决定发布前增加干净环境检查。\n\n## 验证范围\n仅验证 macOS ARM64 首次离线启动。Windows 和升级安装未验证。",
-    "properties": {"platform": ["macOS ARM64"]},
-    "sources": [{"kind": "user_report", "description": "用户复述，没有独立测试日志"}]
+    "properties": [
+      {"name": "platform", "state": "value", "value": "macOS ARM64"},
+      {"name": "出处", "state": "value", "value": "用户复述，没有独立测试日志"}
+    ]
   }
 }
 ```
@@ -149,8 +159,7 @@ A 可用 `prism_get_template` 读取已获准使用的 `experience` 模板，也
   "state": "accepted",
   "documentId": "install-review",
   "revision": 1,
-  "confirmed": false,
-  "url": "https://wiki.example.invalid/doc/install-review"
+  "url": "https://wiki.example.invalid/#doc/install-review/revisions/1"
 }
 ```
 
@@ -158,7 +167,7 @@ A 按返回的 ID 回读首版，核对成功后再报告链接。若返回 `pen
 
 ### B 回查验证范围
 
-用户在 Web 修订后，B 按症状搜索找到复盘，读取第二版正文核实失败原因。从章节目录取得“验证范围”的定位标识 `verification` 后，可以单独回查这一节。
+用户在 Web 修订后，B 按症状搜索找到复盘，读取第二版正文核实失败原因。先用 `prism_list_references` 的 anchors 目录取得“验证范围”下目标段落的定位标识，此处以 `verification` 代替。
 
 ```json
 {
@@ -176,13 +185,13 @@ A 按返回的 ID 回读首版，核对成功后再报告链接。若返回 `pen
   "body": "仅在 Apple Silicon 测试机 A 上验证了首次离线启动。Windows 和升级安装未验证。",
   "truncated": false,
   "nextCursor": null,
-  "url": "https://wiki.example.invalid/doc/install-review?revision=2#verification"
+  "url": "https://wiki.example.invalid/#doc/install-review/revisions/2/anchors/verification"
 }
 ```
 
-普通导航跟随最新内容。举证时保留文档 ID、实际修订和定位标识。若 `revision` 落后于 `currentRevision`，回答现状前需要回查新版。历史权限与当前读取权限分别检查。内容超出预算时标明 `truncated` 并提供同一修订的后续游标。定位失效时不能用语义相近的另一段替代。
+普通导航跟随最新内容。举证时保留文档 ID、实际修订和定位标识。读取时提供 `revision` 可防止搜索与回读之间发生的修改混入回答。遇到 `revision_conflict` 应重新核对当前版。固定版链接供已登录所有者浏览，链接本身不开放历史读取权限。内容超出预算时标明 `truncated` 并提供同一修订的后续游标。定位失效时不能用语义相近的另一段替代。
 
-### C 直接修订用户确认过的章节
+### C 直接修订用户确认过的段落
 
 用户确认了第二版。随后，获授直接修订权的 C 收到一份升级测试记录，但它上次读取的还是第一版。
 
@@ -215,9 +224,9 @@ C 回读第二版，保留用户明确的设备范围，用新请求标识提交
     "base_revision": 2,
     "changes": {
       "body": {
-        "op": "replace_section",
+        "op": "replace_paragraph",
         "anchor_id": "verification",
-        "text": "Apple Silicon 测试机 A 首次离线启动成功。[测试记录 17](https://wiki.example.invalid/doc/test-17?revision=1) 显示该机离线升级后首次启动成功。Windows 未验证。"
+        "text": "Apple Silicon 测试机 A 首次离线启动成功。[测试记录 17](#doc/test-17/revisions/1) 显示该机离线升级后首次启动成功。Windows 未验证。"
       }
     }
   }
@@ -229,8 +238,7 @@ C 回读第二版，保留用户明确的设备范围，用新请求标识提交
   "state": "accepted",
   "documentId": "install-review",
   "revision": 3,
-  "confirmed": false,
-  "url": "https://wiki.example.invalid/doc/install-review?revision=3"
+  "url": "https://wiki.example.invalid/#doc/install-review/revisions/3"
 }
 ```
 
@@ -248,8 +256,8 @@ C 回读第二版，保留用户明确的设备范围，用新请求标识提交
 
 ## 现有接口和后续决策
 
-桌面版 `prism_search` 检索文章，`prism_get_context` 检索已入库项目经验，`prism_update_knowledge` 只提交项目记录的修订建议。本文不复用这些名字来改变其行为，也不把现有本机 Sidecar 直接开放到网络。旧版接口参考随[桌面版归档](../DESKTOP-ARCHIVE.md)保留。
+桌面版 `prism_search` 检索文章，`prism_get_context` 检索已入库项目经验，`prism_update_knowledge` 只提交项目记录的修订建议。服务版的 `prism_search` 是独立的文档与资料检索工具，不能沿用桌面版的入参。归档 Sidecar 不对外开放。旧版接口参考随[桌面版归档](../DESKTOP-ARCHIVE.md)保留。
 
-直接修订按[领域模型的授权和回滚规则](domain-model.md#直接修订与回滚)执行。旧连接不会自动获得直接修订权。待确认项包括跨权限边界的引用显示规则、模板属性校验、附件传输方式、OAuth 客户端兼容性、Skill 版本分发和旧数据迁移。
+直接修订按[领域模型的授权和回滚规则](domain-model.md#直接修订与回滚)执行。只读和新增连接不会自动获得直接修订权。已获直接修订权的旧连接可以按当前段落 ID 替换正文。真实 OAuth 客户端的兼容性、跨厂商自动触发及电脑离线交接仍待验证。
 
 验收时分别在明确要求操作和完全不提醒的两组新会话中复验，覆盖空库、同名项目、重复提交、撤权、待审隔离和版本冲突。详见[交接验收](../SCENARIOS.md#怎样判断交接真的成功)。

@@ -22,3 +22,6 @@ export function createProbe(service: PrismService) {
   });
   return toNodeHandler(handler);
 }
+
+export { documentHandler } from './documents.js';
+export { createOAuthResource } from './oauth.js';
