@@ -38,7 +38,7 @@ pnpm start
 | 忘记密码 | `pnpm owner:recover` | `docker compose exec prism node apps/server/dist/owner.js recover` |
 
 1. 把终端的一次性码粘贴到本机 Web 页面。码在 10 分钟内有效，重新生成会使旧码失效。请勿将码写入 URL、日志或聊天。
-2. 设置用户名和 15 至 128 个字符的密码。实例只允许一名所有者，没有默认密码或公开注册。登录后进入“我的知识库”，在侧栏可阅读导览或退出。
+2. 设置用户名和 15 至 128 个字符的密码。实例只允许一名所有者，没有默认密码或公开注册。登录后进入“我的知识库”，可在侧栏底部退出登录。
 3. 忘记密码时，在登录页点“忘记密码？”并使用恢复码设置新密码。用户名和用户 ID 保留，其他会话立即失效。恢复账户访问不恢复数据库文件。
 
 ## 第一次写文档
@@ -54,7 +54,7 @@ pnpm start
 
 | 目录 | 当前职责 |
 | --- | --- |
-| [apps/web](apps/web/) | React + Vite，账户、文档树、编辑器、导览、语言与主题 |
+| [apps/web](apps/web/) | React + Vite，账户、文档树、编辑器、语言与主题 |
 | [apps/server](apps/server/) | Fastify 入口、同源 API、Cookie、终端命令和 Web 静态资源 |
 | [packages/core](packages/core/) · [contracts](packages/contracts/) | 认证、文档写入规则、版本冲突和共享类型 |
 | [packages/database](packages/database/) | SQLite、文档与修订、事务、备份恢复和升级 |

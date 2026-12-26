@@ -11,7 +11,7 @@
 - 新库使用 Schema 3，早期服务库通过显式命令先备份后升级。旧程序无法打开升级后的数据库。
 - 测试及配置归入 tests，安全与贡献指南、运行时许可、英文说明与更新日志归入 docs，品牌说明归入 assets。
 - 共享的 TypeScript 配置和 ESLint 规则集中到 config，Docker 构建规则集中到 deploy。根目录保留 `.nvmrc` 指定 Node 版本。
-- 建立 TypeScript 工作区、React 只读导览和 Fastify 同源服务。
+- 建立 TypeScript 工作区和 Fastify 同源服务。登录后直接在“我的知识库”浏览或创建文档。
 - 增加独立 SQLite 启动检查与隔离的 MCP 资源探针。
 - 增加自动检查、浏览器测试、容器配置和[交付计划](PLAN-0.1.0.md)。
 

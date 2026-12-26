@@ -1,9 +1,8 @@
 import {
-  BookOpen, ChevronRight, FilePenLine, FilePlus2, Files, LockKeyhole, LogOut, Pencil, Plus,
+  ChevronRight, FilePenLine, FilePlus2, Files, LockKeyhole, LogOut, Pencil, Plus,
 } from 'lucide-react';
 import type { useSession } from '@/auth/useSession';
 import { useLanguage } from '@/hooks/useLanguage';
-import { Guide } from '@/components/Guide';
 import { Preferences } from '@/components/Preferences';
 import { ServiceStatus } from '@/components/ServiceStatus';
 import { Editor } from './Editor';
@@ -16,7 +15,7 @@ type Auth = ReturnType<typeof useSession>;
 export function Workspace({ username, auth }: { username: string; auth: Auth }) {
   const { t, language } = useLanguage();
   const library = useLibrary(auth);
-  const { key, tree, drafts, draft, page, guide, path, refresh, expired } = library;
+  const { key, tree, drafts, draft, page, path, refresh, expired } = library;
   const list = { refresh, expired };
   const locale = language === 'zh' ? 'zh-CN' : 'en';
   function logout() {
@@ -57,9 +56,6 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
               {t('auth.testNotice')}
             </p>
           )}
-          <a href="#welcome" className="mb-3 flex items-center gap-2 text-sm text-muted hover:text-accent">
-            <BookOpen size={15} />{t('nav')}
-          </a>
           <div className="flex items-center gap-2 text-sm">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-selected font-semibold text-accent">
               {Array.from(username)[0]?.toUpperCase()}
@@ -75,60 +71,58 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
       <main className="min-w-0">
         <header className="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-2 md:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap text-sm text-muted">
-            <a href="#home" className="hover:text-accent">{t(guide ? 'nav' : 'pages.library')}</a>
+            <a href="#home" className="hover:text-accent">{t('pages.library')}</a>
             {path.map(item => (
               <a href={'#doc/' + item.id} key={item.id} className="flex items-center gap-2 hover:text-accent">
                 <ChevronRight size={14} /><span className="max-w-40 truncate">{item.title}</span>
               </a>
             ))}
-            {(guide || library.creating) && <><ChevronRight size={14} />{t(guide ? key + '.title' : 'pages.new')}</>}
+            {library.creating && <><ChevronRight size={14} />{t('pages.new')}</>}
           </div>
           <Preferences />
         </header>
-        {guide ? <Guide section={key} /> : (
-          <article className="mx-auto max-w-[55rem] px-6 py-10 md:px-12 md:py-14">
-            {library.loading ? <p className="text-muted">{t('pages.loading')}</p> :
-              library.error ? <div role="alert">
-                <p>{t('pages.' + library.error)}</p>
-                <button className="mt-4 text-accent" onClick={library.retry}>{t('auth.retry')}</button>
-              </div> : draft ? (
-                <Editor key={key} draft={draft} busy={library.saving} change={library.change}
-                  save={library.save} cancel={library.cancel} />
-              ) : page ? (
-                <>
-                  <div className="mb-6 flex flex-wrap items-center gap-3 text-sm">
-                    <span className="mr-auto flex items-center gap-1.5 text-xs text-muted">
-                      <LockKeyhole size={14} />{t('pages.private')}
-                    </span>
-                    <a href={'#new/' + page.id} className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 hover:bg-sidebar">
-                      <Plus size={15} />{t('pages.newChild')}
-                    </a>
-                    <button className="primary" onClick={library.start}><Pencil size={14} />{t('pages.edit')}</button>
-                  </div>
-                  <h1 className="wrap-break-word text-4xl font-bold leading-tight tracking-tight text-ink">{page.title}</h1>
-                  <p className="mb-9 mt-3 wrap-break-word text-xs leading-6 text-muted">
-                    {t('pages.metadata', { username, version: page.version,
-                      time: new Date(page.updatedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}
-                  </p>
-                  <Preview source={page.markdown} />
-                  <section className="mt-14 border-t border-line pt-6">
-                    <h2 className="mb-2 text-sm font-semibold text-ink">{t('pages.children')}</h2>
-                    <PageList key={page.id + refresh} parent={page.id} {...list} />
-                  </section>
-                </>
-              ) : (
-                <>
-                  <div className="mb-12 flex flex-wrap items-start justify-between gap-5">
-                    <h1 className="text-3xl font-bold tracking-tight text-ink">{t('pages.library')}</h1>
-                    <span className="flex items-center gap-1.5 py-2 text-xs text-muted">
-                      <LockKeyhole size={14} />{t('pages.private')}
-                    </span>
-                  </div>
-                  <PageList key={refresh} {...list} parent={null} />
-                </>
-              )}
-          </article>
-        )}
+        <article className="mx-auto max-w-[55rem] px-6 py-10 md:px-12 md:py-14">
+          {library.loading ? <p className="text-muted">{t('pages.loading')}</p> :
+            library.error ? <div role="alert">
+              <p>{t('pages.' + library.error)}</p>
+              <button className="mt-4 text-accent" onClick={library.retry}>{t('auth.retry')}</button>
+            </div> : draft ? (
+              <Editor key={key} draft={draft} busy={library.saving} change={library.change}
+                save={library.save} cancel={library.cancel} />
+            ) : page ? (
+              <>
+                <div className="mb-6 flex flex-wrap items-center gap-3 text-sm">
+                  <span className="mr-auto flex items-center gap-1.5 text-xs text-muted">
+                    <LockKeyhole size={14} />{t('pages.private')}
+                  </span>
+                  <a href={'#new/' + page.id} className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 hover:bg-sidebar">
+                    <Plus size={15} />{t('pages.newChild')}
+                  </a>
+                  <button className="primary" onClick={library.start}><Pencil size={14} />{t('pages.edit')}</button>
+                </div>
+                <h1 className="wrap-break-word text-4xl font-bold leading-tight tracking-tight text-ink">{page.title}</h1>
+                <p className="mb-9 mt-3 wrap-break-word text-xs leading-6 text-muted">
+                  {t('pages.metadata', { username, version: page.version,
+                    time: new Date(page.updatedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}
+                </p>
+                <Preview source={page.markdown} />
+                <section className="mt-14 border-t border-line pt-6">
+                  <h2 className="mb-2 text-sm font-semibold text-ink">{t('pages.children')}</h2>
+                  <PageList key={page.id + refresh} parent={page.id} {...list} />
+                </section>
+              </>
+            ) : (
+              <>
+                <div className="mb-12 flex flex-wrap items-start justify-between gap-5">
+                  <h1 className="text-3xl font-bold tracking-tight text-ink">{t('pages.library')}</h1>
+                  <span className="flex items-center gap-1.5 py-2 text-xs text-muted">
+                    <LockKeyhole size={14} />{t('pages.private')}
+                  </span>
+                </div>
+                <PageList key={refresh} {...list} parent={null} />
+              </>
+            )}
+        </article>
       </main>
     </div>
   );

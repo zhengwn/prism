@@ -61,13 +61,15 @@ test('opening the editor directly allows a tree retry without losing input', asy
   await expect(editor.getByRole('heading', { level: 1 })).toHaveText('直接打开');
 });
 
-test('reads the built guide and retains language and theme', async ({ page }) => {
+test('returns to the library for unknown links and retains language and theme', async ({ page }) => {
   await createOwner(page);
   await expect(page.getByRole('status')).toHaveCount(0);
   await expect(page.getByLabel('重新检查服务')).toHaveCount(0);
-  await page.getByText('服务版导览', { exact: true }).click();
-  await page.getByRole('link', { name: '文档与资料', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('文档与资料');
+  await createDocument(page, 'Atlas', '项目概览', true);
+  await page.goto(url + '/#unknown-section');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
+  await expect(page.getByRole('navigation').getByRole('link', { name: '我的知识库' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('article').getByRole('link', { name: /Atlas/ })).toBeVisible();
   const background = () => page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
   const light = await background();
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -77,7 +79,8 @@ test('reads the built guide and retains language and theme', async ({ page }) =>
   await expect.poll(background).toBe(light);
   await page.getByLabel('语言').selectOption('en');
   await page.reload();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Documents and sources');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('My library');
+  await expect(page).toHaveTitle('My library · Prism');
   await expect(page.locator('html')).not.toHaveClass('dark');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.setViewportSize({ width: 360, height: 800 });
