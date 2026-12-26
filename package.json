@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "license": "GPL-3.0-or-later",
-  "packageManager": "pnpm@11.21.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24.14.0 <25 || >=26.11.0 <27",
-    "pnpm": ">=11 <12"
+    "pnpm": ">=12 <13"
   },
   "scripts": {
     "dev": "tsc -b && concurrently -k -n types,api,web \"tsc -b -w --preserveWatchOutput\" \"node --watch apps/server/dist/main.js\" \"pnpm --filter @prism/web dev\"",
@@ -19,7 +19,7 @@
     "owner:init": "node apps/server/dist/owner.js setup",
     "owner:recover": "node apps/server/dist/owner.js recover",
     "typecheck": "tsc -b",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "eslint --config config/eslint.config.js . --max-warnings=0",
     "test": "tsc -b && vitest run --config tests/vitest.config.ts",
     "docs:check": "node scripts/check-docs.mjs",
     "check": "pnpm docs:check && pnpm lint && pnpm test && pnpm build",
@@ -28,12 +28,12 @@
     "licenses:check": "node scripts/licenses.mjs --check"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.5",
+    "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
-    "concurrently": "10.0.7",
-    "eslint": "9.39.5",
-    "eslint-plugin-react-hooks": "5.2.0",
+    "concurrently": "10.1.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.1",
     "typescript": "6.0.3",

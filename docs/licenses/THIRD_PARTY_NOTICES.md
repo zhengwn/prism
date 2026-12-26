@@ -79,7 +79,7 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | html-parse-stringify@4.0.1 | MIT | e11877630c33 |
 | html-url-attributes@3.0.1 | MIT | 2cf2d507c76c |
 | http-errors@2.0.1 | MIT | 6a119a98281d |
-| i18next@27.2.13 | MIT | 95745ba564f1 |
+| i18next@27.2.16 | MIT | 95745ba564f1 |
 | inherits@2.0.4 | ISC | 3a395674c5c9 |
 | inline-style-parser@0.2.10 | MIT | 9cac2500def4 |
 | ip-address@10.7.8 | MIT | 02d42589c644 |
@@ -94,7 +94,7 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | light-my-request@6.8.4 | BSD-3-Clause | 0cc109fca1b0 |
 | longest-streak@3.1.0 | MIT | 4be46afa7981 |
 | lru-cache@11.6.6 | BlueOak-1.0.0 | 1a9975c75cfc |
-| lucide-react@1.95.0 | ISC | ee35498e6684 |
+| lucide-react@1.96.0 | ISC | ee35498e6684 |
 | markdown-table@3.1.0 | MIT | ea559213e0e9 |
 | mdast-util-find-and-replace@3.0.5 | MIT | ea559213e0e9 |
 | mdast-util-from-markdown@2.1.0 | MIT | ea559213e0e9 |
@@ -154,7 +154,7 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | property-information@7.2.0 | MIT | c74f9c5a522f |
 | quick-format-unescaped@4.0.4 | MIT | 244826c05d1c |
 | react-dom@19.3.1 | MIT | cf9b17822d1f |
-| react-i18next@18.0.3 | MIT | a7748879aa4d |
+| react-i18next@18.0.4 | MIT | a7748879aa4d |
 | react-markdown@10.1.0 | MIT | b7972f57b949 |
 | react@19.3.1 | MIT | cf9b17822d1f |
 | real-require@1.0.0 | MIT | c07895728da9 |
@@ -179,13 +179,12 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | statuses@2.0.2 | MIT | c67453393a42 |
 | stringify-entities@4.0.5 | MIT | c74f9c5a522f |
 | style-to-object@2.0.3 | MIT | 20b25fb4d9ba |
-| supports-color@10.2.2 | MIT | 1529f88b3675 |
+| supports-color@11.0.0 | MIT | 1529f88b3675 |
 | thread-stream@4.2.1 | MIT | faa656659f2f |
 | toad-cache@3.7.4 | MIT | e369e4f95e07 |
 | toidentifier@1.0.1 | MIT | 8d512baec1ac |
 | trim-lines@3.0.1 | MIT | 4be46afa7981 |
 | trough@2.2.0 | MIT | e1da326aaf68 |
-| typescript@6.0.3 | Apache-2.0 | d446a8c73d7b |
 | unified@11.0.5 | MIT | e453dafb35c9 |
 | unist-util-is@6.0.1 | MIT | a1563f431b1f |
 | unist-util-position@5.0.0 | MIT | c37a32dd1cd4 |

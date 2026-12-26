@@ -1,10 +1,11 @@
 import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import hooks from 'eslint-plugin-react-hooks';
 import refresh from 'eslint-plugin-react-refresh';
 import ts from 'typescript-eslint';
 
-export default ts.config(
+export default defineConfig(
   { ignores: ['**/dist/**', '**/node_modules/**', '**/.pnpm-store/**', 'release/**', 'data/**', 'test-results/**', 'playwright-report/**', 'coverage/**'] },
   {
     files: ['**/*.{js,cjs,mjs}'],

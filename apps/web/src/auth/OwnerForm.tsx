@@ -30,7 +30,7 @@ function CodeCommand({ action }: { action: 'setup' | 'recover' }) {
         ))}
       </div>
       <div className="flex items-center justify-between gap-2">
-        <code className="select-all break-words text-[13px] text-ink">{command}</code>
+        <code className="select-all wrap-break-word text-[13px] text-ink">{command}</code>
         <button type="button" aria-label={t('auth.copy')} onClick={copy}
           className="rounded-md p-2 text-muted hover:bg-selected hover:text-accent">
           {feedback === 'copied' ? <Check size={16} /> : <Copy size={16} />}

@@ -100,8 +100,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
                     </a>
                     <button className="primary" onClick={library.start}><Pencil size={14} />{t('pages.edit')}</button>
                   </div>
-                  <h1 className="break-words text-4xl font-bold leading-tight tracking-tight text-ink">{page.title}</h1>
-                  <p className="mb-9 mt-3 break-words text-xs leading-6 text-muted">
+                  <h1 className="wrap-break-word text-4xl font-bold leading-tight tracking-tight text-ink">{page.title}</h1>
+                  <p className="mb-9 mt-3 wrap-break-word text-xs leading-6 text-muted">
                     {t('pages.metadata', { username, version: page.version,
                       time: new Date(page.updatedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}
                   </p>

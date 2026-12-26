@@ -4,7 +4,7 @@
 
 ## 产品与设计
 
-[升级、备份与恢复](OPERATIONS.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](licenses/THIRD_PARTY_NOTICES.md) · [品牌资料](../assets/BRAND.md)
+[English](README.en.md) · [更新日志](CHANGELOG.md) · [升级、备份与恢复](OPERATIONS.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](licenses/THIRD_PARTY_NOTICES.md) · [品牌资料](../assets/BRAND.md)
 
 | 想了解什么 | 文档 |
 | --- | --- |

@@ -8,28 +8,32 @@ export function useSession() {
   const [busy, setBusy] = useState(false);
   const current = useRef<AbortController | null>(null);
 
-  const run = useCallback(async (action: AuthAction | 'logout' | 'session', input: object = {}) => {
+  const request = useCallback((action: AuthAction | 'logout' | 'session', input: object = {}) => {
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
-    setBusy(action !== 'session');
-    setError('');
-    const result = await sessionRequest(action, input, controller.signal).catch(() => 'unavailable');
-    if (controller.signal.aborted) return;
-    current.current = null;
-    setBusy(false);
-    if (typeof result !== 'string') setSession(result);
-    else {
-      // A failed background refresh must not unmount an editor with unsaved text.
-      // A confirmed sign-out or the absolute deadline still clears the workspace.
-      setError(action === 'logout' ? 'logoutFailed' : result);
-    }
+    return sessionRequest(action, input, controller.signal)
+      .catch(() => 'unavailable')
+      .then(result => {
+        if (controller.signal.aborted) return;
+        current.current = null;
+        setBusy(false);
+        // Keep unsaved drafts mounted on a transient background refresh failure.
+        if (typeof result === 'string') setError(action === 'logout' ? 'logoutFailed' : result);
+        else setSession(result);
+      });
   }, []);
 
+  const run = useCallback((action: AuthAction | 'logout' | 'session', input?: object) => {
+    setBusy(action !== 'session');
+    setError('');
+    return request(action, input);
+  }, [request]);
+
   useEffect(() => {
-    void run('session');
+    void request('session');
     return () => current.current?.abort();
-  }, [run]);
+  }, [request]);
 
   useEffect(() => {
     if (session?.state !== 'authenticated') return;

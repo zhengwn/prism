@@ -11,7 +11,6 @@ export function ServiceStatus() {
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
-    setHealth('checking');
     void getHealth(signal).then(
       result => { if (!controller.signal.aborted) setHealth(result); },
       () => { if (!controller.signal.aborted) setHealth('offline'); },
@@ -23,7 +22,10 @@ export function ServiceStatus() {
     <div className="flex items-center gap-2 text-xs text-muted">
       <span className={`h-2 w-2 rounded-full ${state === 'ok' ? 'bg-ready' : state === 'checking' ? 'bg-muted' : 'bg-warning'}`} />
       <span role="status">{t('health.' + state)}{typeof health !== 'string' && ' · ' + health.version}</span>
-      <button type="button" aria-label={t('health.retry')} onClick={() => setAttempt(n => n + 1)}
+      <button type="button" aria-label={t('health.retry')} onClick={() => {
+        setHealth('checking');
+        setAttempt(n => n + 1);
+      }}
         className="rounded-md p-2 hover:bg-selected hover:text-accent" disabled={state === 'checking'}>
         <RefreshCw size={14} />
       </button>

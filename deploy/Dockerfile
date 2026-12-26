@@ -1,7 +1,7 @@
 FROM node:26-bookworm-slim AS base
 WORKDIR /opt/prism
-RUN npm install --global pnpm@11.21.0 --no-fund --no-audit
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
+RUN npm install --global pnpm@12.31.0 --no-fund --no-audit
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 COPY packages/contracts/package.json packages/contracts/

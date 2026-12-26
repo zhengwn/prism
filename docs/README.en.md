@@ -1,6 +1,6 @@
 # Prism
 
-[中文](README.md) · [0.1.0 plan](docs/PLAN-0.1.0.md) · [Architecture](docs/ARCHITECTURE.md) · [Desktop archive](docs/DESKTOP-ARCHIVE.md)
+[中文](../README.md) · [0.1.0 plan](PLAN-0.1.0.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md)
 
 **Self-hosted edition 0.1.0 is an unreleased engineering preview.** Prism is being built as a personal wiki where people can read and correct knowledge in a browser while authorized agents contribute and reuse work through remote MCP.
 
@@ -8,7 +8,7 @@ The preview supports owner sign-in and recovery, nested documents, Markdown sour
 
 ## Run from source
 
-Use Node.js 26 LTS and pnpm 11.21.0. From the repository root, run `nvm install` once and `nvm use` in new shells. Node 24.x from 24.14.0 is also tested.
+Use Node.js 26 LTS and pnpm 12.31.0. From the repository root, run `nvm install` once and `nvm use` in new shells. Node 24.x from 24.14.0 is also tested.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -35,8 +35,8 @@ Enter the private code in the Web form, choose a username and set a password of 
 
 Select **New document**, save an overview, then add child documents. Use the arrow to expand a branch and the title to open a page. Switch between source and preview. Save with Ctrl/Cmd + S. If another tab saves first, compare both versions, edit your draft and choose the new base before saving. Unsaved drafts live in the current tab only. Save before reload, closing, sign-out or session expiry.
 
-Run `pnpm db:backup ./backups` and keep the full snapshot folder private. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory. Restored copies require a fresh login. Never serve backups as static files. See the [operations guide](docs/OPERATIONS.md).
+Run `pnpm db:backup ./backups` and keep the full snapshot folder private. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory. Restored copies require a fresh login. Never serve backups as static files. See the [operations guide](OPERATIONS.md).
 
 ## Verification
 
-Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](docs/CONTRIBUTING.md), [Security](docs/SECURITY.md) and [License](LICENSE).
+Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [License](../LICENSE).

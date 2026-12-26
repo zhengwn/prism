@@ -27,8 +27,6 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setError(false);
-    setLoading(true);
     void listPages(parent, after, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       setPages(previous => after && previous
@@ -49,10 +47,10 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
       <div aria-hidden className="relative mb-6 h-24 w-24">
         <div className="absolute left-1 top-2 h-20 w-16 -rotate-12 rounded-lg border border-line bg-selected" />
         <div className="absolute left-5 top-1 h-20 w-16 rotate-6 rounded-lg border border-line bg-paper p-3">
-          <div className="mb-3 h-1 w-5 rounded bg-accent" />
-          <div className="mb-2 h-1 rounded bg-line" />
-          <div className="mb-2 h-1 rounded bg-line" />
-          <div className="h-1 w-6 rounded bg-line" />
+          <div className="mb-3 h-1 w-5 rounded-sm bg-accent" />
+          <div className="mb-2 h-1 rounded-sm bg-line" />
+          <div className="mb-2 h-1 rounded-sm bg-line" />
+          <div className="h-1 w-6 rounded-sm bg-line" />
         </div>
         <PenLine size={34} className="absolute bottom-1 right-0 rounded-full bg-accent p-2 text-paper" />
       </div>
@@ -85,7 +83,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
             <div className={`group flex items-center rounded-lg px-1 hover:bg-selected ${tree.current === id ? 'bg-selected text-accent' : ''}`}>
               {item.hasChildren ? (
                 <button type="button" aria-label={t(open ? 'pages.collapse' : 'pages.expand', { title })}
-                  aria-expanded={open} className="rounded p-1 text-muted hover:text-accent" onClick={() => tree.toggle(id)}>
+                  aria-expanded={open} className="rounded-sm p-1 text-muted hover:text-accent" onClick={() => tree.toggle(id)}>
                   <ChevronRight className={open ? 'rotate-90' : ''} size={15} />
                 </button>
               ) : <span className="w-[23px] shrink-0" />}
@@ -94,7 +92,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
                 <FileText size={15} className="shrink-0" /><span className="truncate">{title}</span>
               </a>
               <a aria-label={t('pages.childOf', { title })} href={'#new/' + id}
-                className="rounded p-1 text-muted opacity-0 hover:text-accent focus:opacity-100 group-hover:opacity-100">
+                className="rounded-sm p-1 text-muted opacity-0 hover:text-accent focus:opacity-100 group-hover:opacity-100">
                 <Plus size={15} />
               </a>
             </div>
@@ -107,9 +105,16 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
         );
       })}
       {loading && <p className="px-3 py-2 text-xs text-muted">{t('pages.loading')}</p>}
-      {error && <button onClick={() => setRetry(n => n + 1)} className="p-2 text-warning">{t('pages.retry')}</button>}
+      {error && <button onClick={() => {
+        setError(false);
+        setLoading(true);
+        setRetry(n => n + 1);
+      }} className="p-2 text-warning">{t('pages.retry')}</button>}
       {!loading && !error && pages?.next && (
-        <button className="p-2 text-accent" onClick={() => setAfter(pages.next)}>{t('pages.more')}</button>
+        <button className="p-2 text-accent" onClick={() => {
+          setLoading(true);
+          setAfter(pages.next);
+        }}>{t('pages.more')}</button>
       )}
       {pages?.items.length === 0 && (
         <p className="px-2 py-2 text-xs text-muted">{t(tree ? 'pages.noPages' : 'pages.noChildren')}</p>
