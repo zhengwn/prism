@@ -52,6 +52,11 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
           <PageList key={refresh} parent={null} tree={tree} {...list} />
         </nav>
         <div className="mt-5 border-t border-line px-2 pt-3">
+          {auth.session?.temporary && (
+            <p className="mb-3 rounded-lg bg-selected px-3 py-2 text-xs leading-5 text-accent">
+              {t('auth.testNotice')}
+            </p>
+          )}
           <a href="#welcome" className="mb-3 flex items-center gap-2 text-sm text-muted hover:text-accent">
             <BookOpen size={15} />{t('nav')}
           </a>

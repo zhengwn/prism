@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +51,32 @@ test('the deployment code is required, replaced, single-use and scoped to one in
   expect((await post('setup', { ...credentials, code })).statusCode).toBe(401);
   expect((await post('register', credentials)).statusCode).toBe(404);
   expect((await get()).json()).toEqual({ state: 'anonymous' });
+});
+
+test('the test account cannot be activated by a normal setup, recovery or login request', async () => {
+  const { auth, post, get } = instance();
+  const weak = { username: 'admin', password: 'admin', temporary: true };
+  const code = auth.issueCode('setup');
+  expect((await post('setup', { ...weak, code })).statusCode).toBe(400);
+  expect((await get()).json()).toEqual({ state: 'setup' });
+  expect((await post('setup', { username: 'admin', password, code })).statusCode).toBe(200);
+  expect((await post('recover', { ...weak, code: auth.issueCode('recover') })).statusCode).toBe(400);
+  expect((await post('login', weak)).statusCode).toBe(401);
+  const login = await post('login', { username: 'admin', password });
+  expect(login.statusCode).toBe(200);
+  expect(login.json()).not.toHaveProperty('temporary');
+  expect(login.cookies[0]?.name).toBe('prism_session');
+});
+
+test('the local launcher refuses production and container environments', () => {
+  for (const guard of [{ NODE_ENV: 'production' }, { PRISM_SERVER_CONTAINER: '1' }]) {
+    const result = spawnSync(process.execPath, ['scripts/dev-admin.mjs'], {
+      env: { ...process.env, NODE_ENV: 'test', PRISM_DEV_PORT: '0', ...guard },
+      encoding: 'utf8', timeout: 5000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('unavailable in production and containers');
+  }
 });
 
 test('credentials and codes stay out of responses and session secrets stay out of SQLite', async () => {

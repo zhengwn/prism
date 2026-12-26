@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,7 +63,8 @@ test('opening the editor directly allows a tree retry without losing input', asy
 
 test('reads the built guide and retains language and theme', async ({ page }) => {
   await createOwner(page);
-  await expect(page.getByRole('status')).toContainText('服务已就绪');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  await expect(page.getByLabel('重新检查服务')).toHaveCount(0);
   await page.getByText('服务版导览', { exact: true }).click();
   await page.getByRole('link', { name: '文档与资料', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('文档与资料');
@@ -126,12 +128,18 @@ test('the access page retries a failed session check and stays readable in both 
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('recovers when readiness fails', async ({ page }) => {
+test('shows retry only while the service is unavailable', async ({ page }) => {
   await page.route('**/health', route => route.abort(), { times: 1 });
   await page.goto(url);
   await expect(page.getByRole('status')).toHaveText('无法连接服务');
+  await page.route('**/health', route => route.fulfill({
+    status: 503, json: { service: 'prism', status: 'unavailable', version: '0.1.0' },
+  }), { times: 1 });
   await page.getByLabel('重新检查服务').click();
-  await expect(page.getByRole('status')).toContainText('服务已就绪');
+  await expect(page.getByRole('status')).toHaveText('数据库不可用');
+  await page.getByLabel('重新检查服务').click();
+  await expect(page.getByRole('status')).toHaveCount(0);
+  await expect(page.getByLabel('重新检查服务')).toHaveCount(0);
 });
 
 const example = [
@@ -149,6 +157,47 @@ async function createDocument(page: Page, title: string, markdown: string, root 
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
 }
+
+test('the local admin launcher isolates data and cookies from a signed-in server', async ({ page, context }) => {
+  await createOwner(page);
+  await createDocument(page, '独立的持久库', '持久库正文', true);
+  const child = spawn(process.execPath, ['scripts/dev-admin.mjs'], {
+    env: { ...process.env, NODE_ENV: 'development', PRISM_DEV_PORT: '0', PRISM_SERVER_DATA_DIR: directory },
+  });
+  const tab = await context.newPage();
+  try {
+    const [output] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10_000) });
+    const address = String(output).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (!address) throw new Error('Expected a loopback test server');
+    await tab.goto(address);
+    await expect(tab.getByRole('heading', { level: 1 })).toHaveText('登录 Prism');
+    await expect(tab.getByText(/本机测试环境/)).toBeVisible();
+    await expect(tab.getByText('忘记密码？')).toHaveCount(0);
+    await tab.getByLabel('用户名').fill('admin');
+    await tab.getByLabel('密码', { exact: true }).fill('wrong');
+    await tab.getByRole('button', { name: '登录', exact: true }).click();
+    await expect(tab.getByRole('alert')).toHaveText('用户名或密码错误。');
+    await tab.getByLabel('密码', { exact: true }).fill('admin');
+    await tab.getByRole('button', { name: '登录', exact: true }).click();
+    await expect(tab.getByText('写下第一篇文档')).toBeVisible();
+    await expect(tab.getByText(/停止服务后数据将清空/)).toBeVisible();
+    await createDocument(tab, '临时库', '测试正文', true);
+    await tab.reload();
+    await expect(tab.getByText('测试正文')).toBeVisible();
+    await tab.getByRole('button', { name: '退出登录' }).click();
+    await expect(tab.getByText(/本机测试环境/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('持久库正文')).toBeVisible();
+    await expect(page.getByText('临时库')).toHaveCount(0);
+  } finally {
+    await tab.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
+  }
+});
 
 test('writes nested pages, previews Markdown without remote loads and restarts with the same IDs', async ({ page }) => {
   const external: string[] = [];

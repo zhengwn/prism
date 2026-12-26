@@ -30,7 +30,7 @@ function derive(password: string, salt: string): Promise<Buffer> {
   });
 }
 
-async function hashPassword(password: string) {
+export async function hashPassword(password: string) {
   const salt = randomBytes(16).toString('hex');
   return ['scrypt-v1', salt, (await derive(password, salt)).toString('hex')].join('$');
 }

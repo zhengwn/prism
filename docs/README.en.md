@@ -20,6 +20,10 @@ Open [Prism](http://127.0.0.1:8787) or [health](http://127.0.0.1:8787/health). U
 
 The Compose configuration publishes port 8787 on loopback and mounts a named volume. Use `docker compose up --build --wait` to start it and `docker compose down` to stop it while keeping data. Restart and volume reuse were verified on Linux ARM64. New installations create schema 3. Startup stops on earlier service schemas. Stop the service and run `pnpm db:upgrade` to create a verified backup and upgrade explicitly. Older builds cannot open the upgraded database.
 
+## Local test account
+
+After installing dependencies, run `pnpm dev:admin` and open [the local test instance](http://127.0.0.1:8788). Use `admin` for both username and password. No setup code is required. This instance has a separate session and an in-memory database. Refreshing or signing out preserves the test documents until the process stops. Use synthetic content only and keep this port private. The regular service, Vite development server and Docker deployment have no preset account.
+
 ## Owner access
 
 In a second terminal, use the project root and the same `PRISM_SERVER_DATA_DIR` as the service. For a container deployment, use the Compose commands.

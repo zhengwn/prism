@@ -1,6 +1,7 @@
 import type { Health } from '@prism/contracts';
 
 export interface Storage {
+  readonly temporary?: boolean;
   check(): boolean;
   close(): void;
 }

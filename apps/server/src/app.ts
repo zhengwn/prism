@@ -23,7 +23,7 @@ interface AppOptions {
 export function buildApp({ storage, webRoot, protocolProbe }: AppOptions) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   const service = new PrismService(version, storage);
-  registerAuth(app, new OwnerAuth(storage.auth));
+  registerAuth(app, new OwnerAuth(storage.auth), storage.temporary);
   registerDocuments(app, new Documents(storage.documents));
   app.addHook('onClose', async () => service.close());
   app.get('/health', async (_request, reply) => {

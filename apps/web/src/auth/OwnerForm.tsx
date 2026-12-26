@@ -72,7 +72,9 @@ export function OwnerForm({ auth }: { auth: ReturnType<typeof useSession> }) {
   return (
     <form method="post" key={action} onSubmit={submit} className="w-full max-w-[24rem]">
       <h1 className="text-3xl font-semibold tracking-tight text-ink">{t('auth.' + action + 'Title')}</h1>
-      <p className="mb-6 mt-2 text-sm leading-6 text-muted">{t('auth.' + action + 'Hint')}</p>
+      <p className="mb-6 mt-2 text-sm leading-6 text-muted">
+        {t(session.temporary ? 'auth.testHint' : 'auth.' + action + 'Hint')}
+      </p>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 text-sm font-medium text-body">
         {settingPassword && <>
           <CodeCommand action={action} />
@@ -98,7 +100,7 @@ export function OwnerForm({ auth }: { auth: ReturnType<typeof useSession> }) {
         <button type="submit" className="mt-1 flex items-center justify-center gap-2 rounded-lg bg-accent px-4 py-3 font-semibold text-paper hover:opacity-90 disabled:opacity-60">
           {t(busy ? 'auth.busy' : 'auth.' + action)}<ArrowRight size={16} />
         </button>
-        {action !== 'setup' && <button type="button" className="self-center py-1 text-accent hover:underline"
+        {action !== 'setup' && !session.temporary && <button type="button" className="self-center py-1 text-accent hover:underline"
           onClick={() => { setError(''); setRecover(!recover); }}>{t(recover ? 'auth.back' : 'auth.forgot')}</button>}
       </fieldset>
     </form>

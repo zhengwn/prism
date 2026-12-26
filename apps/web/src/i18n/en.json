@@ -7,7 +7,6 @@
   "system": "System",
   "health": {
     "checking": "Checking service",
-    "ok": "Service ready",
     "unavailable": "Database unavailable",
     "offline": "Service unreachable",
     "retry": "Check service again"
@@ -49,6 +48,8 @@
     "recoverTitle": "Recover access",
     "setupHint": "Run this command on the Prism server and enter the one-time code below. It expires in 10 minutes.",
     "loginHint": "Use your owner account to open your personal wiki.",
+    "testHint": "Local testing only. Use admin for both fields. Data is cleared when the service stops. Keep private information out of this instance.",
+    "testNotice": "Local test · Data is cleared when the service stops",
     "recoverHint": "Run this command on the server for a code valid for 10 minutes. Resetting your password ends all existing sessions on every device.",
     "source": "From source",
     "docker": "Docker Compose",
