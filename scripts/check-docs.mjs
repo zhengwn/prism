@@ -16,7 +16,7 @@ for (const parent of ['apps', 'packages']) {
     assert.equal(json(file).version, version, file);
   }
 }
-for (const file of ['README.md', 'README.en.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md']) {
+for (const file of ['README.md', 'docs/README.en.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md']) {
   assert(read(file).includes(version), file + ' missing service version');
 }
 assert(existsSync('docs/PLAN-' + version + '.md'), 'Missing development plan');

@@ -1,6 +1,6 @@
 # Prism
 
-[English](README.en.md) · [开发计划](docs/PLAN-0.1.0.md) · [文档目录](docs/README.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](LICENSE)
+[English](docs/README.en.md) · [开发计划](docs/PLAN-0.1.0.md) · [文档目录](docs/README.md) · [更新日志](docs/CHANGELOG.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](LICENSE)
 
 **自托管服务版 0.1.0 · 工程预览，未发布。** Prism 的目标是让人和不同厂商的 Agent 共同维护一部可追溯的个人百科。用户通过浏览器阅读和编辑，Agent 通过远程 MCP 按授权查找资料、提交成果。
 
@@ -53,6 +53,7 @@ pnpm start
 | [packages/core](packages/core/) · [contracts](packages/contracts/) | 认证、文档写入规则、版本冲突和共享类型 |
 | [packages/database](packages/database/) | SQLite、文档与修订、事务、备份恢复和升级 |
 | [packages/mcp](packages/mcp/) | 官方 TypeScript SDK 的隔离协议探针，默认未挂载 |
+| [config](config/) | TypeScript 共享配置与 ESLint 规则 |
 | [tests/integration](tests/integration/) · [tests/e2e](tests/e2e/) | 存储和 HTTP 测试、Chromium 端到端测试 |
 | [deploy](deploy/) · [scripts](scripts/) | 容器镜像、文档与第三方许可检查 |
 | [docs](docs/) · [assets](assets/) | 产品与运维文档、许可清单、品牌资料 |

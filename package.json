@@ -19,7 +19,7 @@
     "owner:init": "node apps/server/dist/owner.js setup",
     "owner:recover": "node apps/server/dist/owner.js recover",
     "typecheck": "tsc -b",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "eslint --config config/eslint.config.js . --max-warnings=0",
     "test": "tsc -b && vitest run --config tests/vitest.config.ts",
     "docs:check": "node scripts/check-docs.mjs",
     "check": "pnpm docs:check && pnpm lint && pnpm test && pnpm build",

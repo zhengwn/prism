@@ -2,8 +2,8 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
-!.npmrc
-!tsconfig*.json
+!tsconfig.json
+!config/tsconfig.base.json
 !LICENSE
 !docs/licenses/THIRD_PARTY_*
 !apps/
