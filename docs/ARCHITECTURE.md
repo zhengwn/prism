@@ -11,7 +11,7 @@
 隔离测试 → MCP 资源探针 ────┘
 ```
 
-- apps/web 使用 React、TypeScript、Vite 8、Tailwind CSS 4 和 i18next。通过 `@tailwindcss/vite` 构建样式，扫描范围和主题变量在 [globals.css](../apps/web/src/styles/globals.css) 中配置。导览随 Web 构建，不向用户数据库写入样例。健康状态从同源请求取得，可手动重试。
+- apps/web 使用 React、TypeScript、Vite 8、Tailwind CSS 4 和 i18next。通过 `@tailwindcss/vite` 构建样式，扫描范围和主题变量在 [globals.css](../apps/web/src/styles/globals.css) 中配置。导览随 Web 构建，不向用户数据库写入样例。页面可见时每 30 秒检查服务，恢复可见和手动重试时也会检查。只在异常时显示提示和重试入口。
 - apps/server 用 Fastify 启动。普通进程绑定 127.0.0.1，开发容器在自身网络中监听，Compose 只向宿主机回环地址发布。Web 仅从 apps/web/dist 提供主页、图标和构建后的 JS/CSS。不得把数据卷作为静态根目录。
 - `GET /health` 成功返回 200，存储未就绪时返回 503。响应含 service、version 和 status，无数据路径、账户或凭据。数据库无法安全初始化时进程启动失败，不开放端口。
 - 默认运行时和容器使用 Node 26 LTS。packages/database 使用内置的 `node:sqlite`，优先使用 Node 26.11 起提供的 `Database`，兼容 Node 24 的 `DatabaseSync`。数据库名为 prism.db，系统标记为 PRSM。Schema 1 创建迁移记录，Schema 2 增加 users、owner_code 与 web_sessions。Schema 3 增加知识库、文档与修订。新实例从空库初始化。遇到早期服务库，启动会提示显式升级。升级命令先生成已验证副本再在事务内升级。启用 WAL 和外键。拒绝桌面版 data.db 所在目录、符号链接目标、已有的其他格式或高版本库。不会读取桌面凭据或走旧库升级流程。
@@ -20,7 +20,9 @@
 
 ## 本机所有者与会话
 
-部署者通过[终端命令](../README.md#首次登录与恢复访问)签发一次性码。初始化和恢复各有指定用途，仅最新一枚可用，10 分钟过期。服务没有发码接口、预设账户或公开注册。所有者 ID 在服务端生成，部分唯一索引限制一个所有者，改密保留 ID。
+部署者通过[终端命令](../README.md#首次登录与恢复访问)签发一次性码。初始化和恢复各有指定用途，仅最新一枚可用，10 分钟过期。常规服务没有发码接口、预设账户或公开注册。所有者 ID 在服务端生成，部分唯一索引限制一个所有者，改密保留 ID。
+
+仅[本机测试入口](../scripts/dev-admin.mjs)在新的 SQLite 内存库中创建固定测试账号。它绑定 127.0.0.1，端口默认为 8788，可用 `PRISM_DEV_PORT` 调整。忽略常规服务的数据路径和端口，拒绝生产及 Prism 容器环境，启动脚本不随镜像分发。登录仍通过原有校验和限速。测试实例使用 `prism_test_session`，常规服务使用 `prism_session`。服务端在测试会话响应中标明 `temporary`，供界面提示数据生命周期。
 
 | 同源接口 | 行为 |
 | --- | --- |

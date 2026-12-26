@@ -1,9 +1,9 @@
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
+import type { Session } from '@prism/contracts';
 import { sessionLifetime, type OwnerAuth } from '@prism/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
-const name = 'prism_session';
 const cookieOptions = { path: '/api', httpOnly: true, sameSite: 'strict' } as const;
 const prefix = '/api/v1/auth/';
 const actions = ['login', 'setup', 'recover'] as const;
@@ -19,7 +19,10 @@ function localRequest(request: FastifyRequest) {
   return sameOrigin && request.headers['x-prism-request'] === 'web';
 }
 
-export function registerAuth(app: FastifyInstance, auth: OwnerAuth) {
+export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = false) {
+  // Browsers share cookies across ports on the same host.
+  const name = temporary ? 'prism_test_session' : 'prism_session';
+  const present = (session: Session): Session => temporary ? { ...session, temporary: true } : session;
   app.register(cookie);
   app.decorateRequest('ownerId', null);
   app.addHook('onRequest', async (request, reply) => {
@@ -45,7 +48,7 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth) {
       return reply.code(503).send({ error: 'unavailable' });
     });
     await api.register(rateLimit, { global: false });
-    api.get(prefix + 'session', async request => auth.status(request.cookies[name]));
+    api.get(prefix + 'session', async request => present(auth.status(request.cookies[name])));
     for (const action of actions) {
       api.post(prefix + action, {
         bodyLimit: 4096,
@@ -57,13 +60,13 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth) {
         }
         return reply.setCookie(name, result.token, {
           ...cookieOptions, secure: request.protocol === 'https', maxAge: sessionLifetime / 1000,
-        }).send(result.session);
+        }).send(present(result.session));
       });
     }
     api.post(prefix + 'logout', async (request, reply) => {
       auth.logout(request.cookies[name]);
       reply.clearCookie(name, cookieOptions);
-      return auth.status(undefined);
+      return present(auth.status(undefined));
     });
   });
 }

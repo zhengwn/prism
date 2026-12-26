@@ -7,7 +7,6 @@
   "system": "跟随系统",
   "health": {
     "checking": "正在检查服务",
-    "ok": "服务已就绪",
     "unavailable": "数据库不可用",
     "offline": "无法连接服务",
     "retry": "重新检查服务"
@@ -49,6 +48,8 @@
     "recoverTitle": "恢复访问",
     "setupHint": "在部署 Prism 的服务器上运行以下命令，输入生成的一次性码。有效期为 10 分钟。",
     "loginHint": "使用所有者账户打开你的个人知识库。",
+    "testHint": "本机测试环境，用户名和密码都是 admin。服务停止后数据会清空，请勿存放私人资料。",
+    "testNotice": "本机测试 · 停止服务后数据将清空",
     "recoverHint": "在服务器上运行以下命令获取一次性码，10 分钟内有效。重置密码后，所有设备上的旧会话都会失效。",
     "source": "源码部署",
     "docker": "Docker Compose",

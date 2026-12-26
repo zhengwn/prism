@@ -12,12 +12,14 @@ export function isHealth(value: unknown): value is Health {
     && 'status' in value && (value.status === 'ok' || value.status === 'unavailable');
 }
 
-export type Session =
+export type Session = (
   | { state: 'setup' | 'anonymous' }
-  | { state: 'authenticated'; username: string; remainingMs: number };
+  | { state: 'authenticated'; username: string; remainingMs: number }
+) & { temporary?: true };
 
 export function isSession(value: unknown): value is Session {
   if (typeof value !== 'object' || !value || !('state' in value)) return false;
+  if ('temporary' in value && value.temporary !== true) return false;
   return value.state === 'setup' || value.state === 'anonymous'
     || (value.state === 'authenticated' && 'username' in value && typeof value.username === 'string'
       && 'remainingMs' in value && typeof value.remainingMs === 'number'
