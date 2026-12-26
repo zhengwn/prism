@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from '../../packages/database/src/sqlite.js';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { OwnerAuth, sessionLifetime } from '../../packages/core/src/index.js';
@@ -55,7 +55,7 @@ test('the deployment code is required, replaced, single-use and scoped to one in
 test('credentials and codes stay out of responses and session secrets stay out of SQLite', async () => {
   const { dir, auth, post, get, storage, app } = instance();
   const code = auth.issueCode('setup')!;
-  const db = new DatabaseSync(join(dir, 'prism.db'), { readOnly: true });
+  const db = new Database(join(dir, 'prism.db'), { readOnly: true });
   try {
     expect(db.prepare('SELECT digest FROM owner_code').get()?.digest).not.toBe(code);
     const response = await post('setup', { ...credentials, code });

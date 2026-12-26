@@ -1,7 +1,8 @@
-import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import type { SQLOutputValue } from 'node:sqlite';
+import type { Database } from './sqlite.js';
 import { writer } from './transaction.js';
 
-export function createDocumentTables(db: DatabaseSync) {
+export function createDocumentTables(db: Database) {
   db.exec(`
     CREATE TABLE libraries (
       id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -67,7 +68,7 @@ function page(row: Row) {
   return { ...summary(row), markdown: String(row.markdown), authorId: String(row.author_id) };
 }
 
-export function documentStore(db: DatabaseSync) {
+export function documentStore(db: Database) {
   const fields = 'd.id, d.parent_id, d.created_at, r.title, r.version, r.updated_at';
   const join = 'FROM documents d JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id';
   const lookup = db.prepare(`SELECT ${fields}, r.markdown, r.author_id ${join}

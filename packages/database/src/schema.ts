@@ -1,6 +1,6 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { Database } from './sqlite.js';
 import { createAuthTables } from './auth.js';
 import { createDocumentTables } from './documents.js';
 
@@ -17,7 +17,7 @@ export function databaseFile(directory: string, required = true) {
   return file;
 }
 
-export function inspectSchema(db: DatabaseSync, allowEmpty = false) {
+export function inspectSchema(db: Database, allowEmpty = false) {
   const id = db.prepare('PRAGMA application_id').get()?.application_id;
   const version = db.prepare('PRAGMA user_version').get()?.user_version;
   if (allowEmpty && id === 0 && version === 0 && !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
@@ -33,7 +33,7 @@ export function inspectSchema(db: DatabaseSync, allowEmpty = false) {
   return version;
 }
 
-export function migrate(db: DatabaseSync, from: number) {
+export function migrate(db: Database, from: number) {
   if (from === 0) {
     db.exec(`CREATE TABLE schema_migrations (
       version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

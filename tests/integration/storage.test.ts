@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from '../../packages/database/src/sqlite.js';
 import { openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
 const scratch: string[] = [];
@@ -24,7 +24,7 @@ test('initialization is persistent, restart-safe, and closes the connection', ()
   expect(storage.check()).toBe(false);
   storage.close();
   openStorage(dir).close();
-  const db = new DatabaseSync(join(dir, 'prism.db'), { readOnly: true });
+  const db = new Database(join(dir, 'prism.db'), { readOnly: true });
   try {
     expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
     expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([{version: 1}, {version: 2}, {version: 3}]);
@@ -34,7 +34,7 @@ test('initialization is persistent, restart-safe, and closes the connection', ()
 });
 
 function schemaOne(dir: string) {
-  const db = new DatabaseSync(join(dir, 'prism.db'));
+  const db = new Database(join(dir, 'prism.db'));
   db.exec(`
     PRAGMA application_id = 0x5052534d;
     PRAGMA user_version = 1;
@@ -53,7 +53,7 @@ test('upgrades the service baseline once without overwriting migration history',
   expect(upgradeStorage(dir)).toBeUndefined();
   openStorage(dir).close();
   openStorage(dir).close();
-  const db = new DatabaseSync(join(dir, 'prism.db'), { readOnly: true });
+  const db = new Database(join(dir, 'prism.db'), { readOnly: true });
   try {
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 1').get()?.applied_at).toBe('initial');
@@ -89,7 +89,7 @@ test('never adopts the desktop data directory', () => {
 test('rejects an unrelated SQLite file without changing it', () => {
   const dir = tempDir();
   const file = join(dir, 'prism.db');
-  const db = new DatabaseSync(file);
+  const db = new Database(file);
   db.exec('CREATE TABLE unrelated (name TEXT)');
   db.close();
   const original = readFileSync(file);
@@ -100,7 +100,7 @@ test('rejects an unrelated SQLite file without changing it', () => {
 test('refuses to downgrade a newer schema', () => {
   const dir = tempDir();
   openStorage(dir).close();
-  const db = new DatabaseSync(join(dir, 'prism.db'));
+  const db = new Database(join(dir, 'prism.db'));
   db.exec('PRAGMA user_version = 99');
   db.close();
   expect(() => openStorage(dir)).toThrow(/unsupported schema/);

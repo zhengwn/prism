@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from '../../packages/database/src/sqlite.js';
 import { expect, onTestFinished, test } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { Documents, OwnerAuth } from '../../packages/core/src/index.js';
@@ -17,7 +17,7 @@ async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'prism-pages-'));
   const storage = openStorage(dir);
   const app = buildApp({ storage });
-  const db = new DatabaseSync(join(dir, 'prism.db'));
+  const db = new Database(join(dir, 'prism.db'));
   onTestFinished(async () => {
     db.close();
     await app.close();

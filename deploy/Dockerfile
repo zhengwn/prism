@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS base
+FROM node:26-bookworm-slim AS base
 WORKDIR /opt/prism
 RUN npm install --global pnpm@11.21.0 --no-fund --no-audit
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
@@ -17,7 +17,7 @@ RUN pnpm build
 FROM base AS production-deps
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 WORKDIR /opt/prism
 ENV NODE_ENV=production PRISM_SERVER_CONTAINER=1 PRISM_SERVER_DATA_DIR=/data
 RUN mkdir -p /data && chown node:node /data
