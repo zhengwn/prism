@@ -1,7 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { Database } from './sqlite.js';
 
 // Synchronous callbacks only. Never yield while holding SQLite's writer lock.
-export function writer(db: DatabaseSync) {
+export function writer(db: Database) {
   return function transaction<T>(work: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try {

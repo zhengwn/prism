@@ -4,7 +4,7 @@ import {
   readFileSync, readSync, renameSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from './sqlite.js';
 import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
 import { writer } from './transaction.js';
 
@@ -21,7 +21,7 @@ function checksum(file: string) {
   }
 }
 
-function verify(db: DatabaseSync) {
+function verify(db: Database) {
   db.exec('PRAGMA trusted_schema = OFF');
   const version = inspectSchema(db);
   if (db.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok'
@@ -36,14 +36,14 @@ function verify(db: DatabaseSync) {
 
 // VACUUM INTO includes committed WAL pages. Keep the snapshot separate from live filenames.
 export function backupStorage(directory: string, root = join(directory, 'backups')) {
-  const db = new DatabaseSync(databaseFile(directory), { readOnly: true });
+  const db = new Database(databaseFile(directory), { readOnly: true });
   try {
     inspectSchema(db);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const folder = mkdtempSync(join(root, 'prism-' + Date.now() + '-'));
     const file = join(folder, 'snapshot.sqlite');
     db.prepare('VACUUM INTO ?').run(file);
-    const copy = new DatabaseSync(file, { readOnly: true });
+    const copy = new Database(file, { readOnly: true });
     try {
       verify(copy);
     } finally {
@@ -67,7 +67,7 @@ export function restoreStorage(folder: string, destination: string) {
   const staging = join(destination, 'restoring.sqlite');
   copyFileSync(file, staging, constants.COPYFILE_EXCL);
   if (checksum(staging) !== readFileSync(digest, 'utf8').trim()) throw new Error('Backup checksum mismatch.');
-  const db = new DatabaseSync(staging);
+  const db = new Database(staging);
   try {
     const version = verify(db);
     db.exec('PRAGMA journal_mode = DELETE');
@@ -82,7 +82,7 @@ export function restoreStorage(folder: string, destination: string) {
 }
 
 export function upgradeStorage(directory: string) {
-  const db = new DatabaseSync(databaseFile(directory));
+  const db = new Database(databaseFile(directory));
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
     return writer(db)(() => {

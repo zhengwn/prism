@@ -8,7 +8,7 @@
 
 ## Quick Start
 
-使用 Node.js 24（至少 24.14.0）和 pnpm 11.21.0。使用 nvm 时可先运行 `nvm use`。从仓库根目录运行。
+默认使用 Node.js 26 LTS 和 pnpm 11.21.0。使用 nvm 时，首次在仓库根目录运行 `nvm install`，以后运行 `nvm use`。本项目也测试 Node 24.14.0 及以上的 24.x 版本。
 
 ```sh
 pnpm install --frozen-lockfile

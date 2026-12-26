@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from './sqlite.js';
 import { authStore } from './auth.js';
 import { documentStore } from './documents.js';
 import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
@@ -9,7 +9,7 @@ export { backupStorage, restoreStorage, upgradeStorage } from './maintenance.js'
 
 export function openStorage(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(databaseFile(directory, false));
+  const db = new Database(databaseFile(directory, false));
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
     writer(db)(() => {

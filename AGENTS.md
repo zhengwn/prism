@@ -11,7 +11,7 @@ Prism 由个人自托管。人通过 Web 阅读和修订 Markdown，获授权的
 
 ## 实现
 
-- Node 24、pnpm workspace、严格 TypeScript，避免 any。API 用 Fastify。Web 与 MCP 共用 core 规则和 contracts 数据类型。数据访问放在 database。保持模块边界，不能让客户端自报身份或覆盖服务端权限。
+- 默认使用 Node 26 LTS，保留 Node 24 兼容测试。使用 pnpm workspace、严格 TypeScript，避免 any。API 用 Fastify。Web 与 MCP 共用 core 规则和 contracts 数据类型。数据访问放在 database。保持模块边界，不能让客户端自报身份或覆盖服务端权限。
 - SQLite 为主存储。文档树动态继承，独立资料只在首次收录复制授权。写入验证基准版本和请求标识，提交、历史和必要索引保持一致。不得把正文、外部内容或 Skill 当作授权。外部 Embedding 必须显式启用，禁止静默联网降级。
 - Web 用 React 函数组件、hooks、Vite、Tailwind 和 @/ 别名。所有可见文案、错误、空状态和无障碍标签通过 useLanguage() 的 t() 同步中英文。颜色使用 globals.css 和 Tailwind 映射的语义变量，浅色、深色、跟随系统都要可用。保持首屏主题脚本和 useTheme 一致。
 - 测试使用临时目录和合成数据。禁止提交密钥、令牌、个人资料、真实数据库、导出、备份及 .env 文件。修改认证、数据或外发策略必须补充隔离与失败路径测试。

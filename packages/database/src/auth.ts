@@ -1,7 +1,7 @@
 import { writer } from './transaction.js';
-import type { DatabaseSync } from 'node:sqlite';
+import type { Database } from './sqlite.js';
 
-export function createAuthTables(db: DatabaseSync) {
+export function createAuthTables(db: Database) {
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
@@ -25,7 +25,7 @@ export function createAuthTables(db: DatabaseSync) {
   `);
 }
 
-export function authStore(db: DatabaseSync) {
+export function authStore(db: Database) {
   const owner = db.prepare('SELECT id, username, credential FROM users WHERE is_owner = 1');
   const code = db.prepare('SELECT 1 FROM owner_code WHERE purpose = ? AND digest = ? AND expires_at > ?');
   const session = db.prepare(`
