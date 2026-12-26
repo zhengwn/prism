@@ -26,3 +26,15 @@ export class PrismService {
 export { OwnerAuth, sessionLifetime, type AuthStore } from './auth.js';
 
 export { Documents, PageError, type DocumentStore } from './documents.js';
+
+export { Agents, AgentError, oauthDigest, type AgentSession, type AgentStore } from './agents.js';
+
+export { TemplateConflict, Templates } from './templates.js';
+
+export type { EmbeddingProvider } from './semantic.js';
+
+export { SkillChanged } from './skills.js';
+
+export { migrateAttachments, type ObjectBackend, type StoredObject, type DeliveryStore, type ExportDigest } from './delivery.js';
+
+export { markdownExport, type ExportFile } from './markdown-export.js';

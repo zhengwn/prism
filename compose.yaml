@@ -8,6 +8,8 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - prism-data:/data
+    environment:
+      PRISM_MAX_ATTACHMENT_BYTES: "${PRISM_MAX_ATTACHMENT_BYTES:-67108864}"
     init: true
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

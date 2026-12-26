@@ -45,7 +45,8 @@ test('only a live session can read or write, and executable-looking Markdown rem
   expect((await read('?parentId=' + root.id)).json().items[0]).not.toHaveProperty('markdown');
   expect((await read()).json().items[0].hasChildren).toBe(true);
   expect((await write({ ...input(), baseVersion: 1, parentId: child.id }, root.id)).statusCode).toBe(400);
-  expect(() => db.prepare('UPDATE documents SET parent_id=? WHERE id=?').run(child.id, root.id)).toThrow(/immutable/);
+  expect(() => db.prepare("UPDATE documents SET parent_id=?, access='inherit' WHERE id=?").run(child.id, root.id))
+    .toThrow(/cycle/);
   owner.logout(token);
   expect((await read('/' + root.id)).statusCode).toBe(401);
   expect((await write(input())).statusCode).toBe(401);

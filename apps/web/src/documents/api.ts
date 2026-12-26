@@ -1,4 +1,6 @@
-import type { Children, LibraryPage, PageWrite } from '@prism/contracts';
+import type { DocumentSources, SourceAssociation, DocumentMatches, PageReferences } from '@prism/contracts';
+import type { Children, HistoricalPage, LibraryPage, PageWrite, RestoreRevision, RevisionList } from '@prism/contracts';
+import type { MovePreview, MoveRequest, PagePermissions, PermissionChange, TreeResult } from '@prism/contracts';
 
 export class RequestError extends Error {
   constructor(readonly reason: string, readonly latest?: LibraryPage) {
@@ -43,5 +45,64 @@ export function savePage(id: string | null, input: PageWrite) {
     method: id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
     body: JSON.stringify(input),
+  });
+}
+
+export function listRevisions(id: string, before: number | null, signal: AbortSignal) {
+  return request<RevisionList>('/' + encodeURIComponent(id) + '/revisions' + (before ? '?before=' + before : ''), { signal });
+}
+
+export function readRevision(id: string, version: number, signal: AbortSignal) {
+  return request<HistoricalPage>('/' + encodeURIComponent(id) + '/revisions/' + version, { signal });
+}
+
+export function restoreRevision(id: string, input: RestoreRevision) {
+  return request<LibraryPage>('/' + encodeURIComponent(id) + '/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function readPermissions(id: string, signal: AbortSignal) {
+  return request<PagePermissions>('/' + encodeURIComponent(id) + '/permissions', { signal });
+}
+
+export function previewMove(id: string, parentId: string | null, signal: AbortSignal) {
+  return request<MovePreview>('/' + encodeURIComponent(id) + '/move/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
+    body: JSON.stringify({ parentId }), signal,
+  });
+}
+
+export function changeTree(id: string, input: PermissionChange | MoveRequest, signal: AbortSignal) {
+  const action = 'agentId' in input ? '/permissions' : '/move';
+  return request<TreeResult>('/' + encodeURIComponent(id) + action, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
+    body: JSON.stringify(input), signal,
+  });
+}
+
+export function getReferences(id: string, version: number, signal: AbortSignal) {
+  return request<PageReferences>('/' + encodeURIComponent(id) + '/references?version=' + version, { signal });
+}
+
+export function findPages(query: string, after: string | null, signal: AbortSignal) {
+  const params = new URLSearchParams({ query });
+  if (after) params.set('after', after);
+  return request<DocumentMatches>('/lookup?' + params, { signal });
+}
+
+export function linkedSources(id: string, signal: AbortSignal, input?: SourceAssociation) {
+  return request<DocumentSources>('/' + encodeURIComponent(id) + '/sources', {
+    signal,
+    ...(input && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
+      body: JSON.stringify(input) }),
+  });
+}
+
+export function addEvidence(id: string, input: Pick<PageWrite, 'requestId' | 'baseVersion' | 'citation' | 'uploadIds'>, signal: AbortSignal) {
+  return request<LibraryPage>('/' + encodeURIComponent(id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
+    body: JSON.stringify(input), signal,
   });
 }

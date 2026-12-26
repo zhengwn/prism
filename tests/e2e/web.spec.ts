@@ -34,6 +34,7 @@ function issueCode(purpose: 'setup' | 'recover') {
 
 const password = randomBytes(24).toString('base64url');
 const username = '测试账户';
+const sourceMode = (page: Page) => page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
 
 async function createOwner(page: Page) {
   await page.goto(url);
@@ -53,6 +54,7 @@ test('opening the editor directly allows a tree retry without losing input', asy
   await editor.route(url => url.pathname === '/api/v1/documents', route => route.abort(), { times: 1 });
   await editor.goto(url + '/#new');
   await editor.getByLabel('文档标题').fill('直接打开');
+  await sourceMode(editor);
   await editor.getByLabel('文档正文').fill('待保存');
   await editor.getByRole('button', { name: '载入失败，点击重试' }).click();
   await expect(editor.getByRole('navigation').getByText('还没有文档')).toBeVisible();
@@ -69,7 +71,7 @@ test('returns to the library for unknown links and retains language and theme', 
   await page.goto(url + '/#unknown-section');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
   await expect(page.getByRole('navigation').getByRole('link', { name: '我的知识库' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('article').getByRole('link', { name: /Atlas/ })).toBeVisible();
+  await expect(page.getByRole('article').getByRole('link', { name: /^Atlas / })).toBeVisible();
   const background = () => page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
   const light = await background();
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -156,6 +158,7 @@ const example = [
 async function createDocument(page: Page, title: string, markdown: string, root = false) {
   await page.getByRole('main').getByRole('link', { name: root ? '新建文档' : '新建子文档', exact: true }).click();
   await page.getByLabel('文档标题').fill(title);
+  await sourceMode(page);
   await page.getByLabel('文档正文').fill(markdown);
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
@@ -221,13 +224,14 @@ test('writes nested pages, previews Markdown without remote loads and restarts w
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Atlas');
   await page.getByRole('article').getByText('发布检查清单', { exact: true }).click();
   await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await sourceMode(page);
   await expect(page.getByLabel('文档正文')).toHaveValue(example);
   await page.getByRole('button', { name: '预览' }).click();
   await expect(page.getByRole('table')).toBeVisible();
-  await page.getByRole('button', { name: 'Markdown 源码' }).click();
+  await sourceMode(page);
   await expect(page.getByLabel('文档正文')).toHaveValue(example);
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.getByText(/第 2 版/)).toBeVisible();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
   await page.getByText('退出登录').click();
   await expect(page.getByLabel('用户名')).toBeVisible();
   await page.goto('about:blank');
@@ -242,6 +246,7 @@ test('writes nested pages, previews Markdown without remote loads and restarts w
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('发布检查清单');
   await expect(page.getByRole('navigation').getByText('Atlas', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await sourceMode(page);
   await expect(page.getByLabel('文档正文')).toHaveValue(example);
   expect(external).toEqual([]);
 });
@@ -251,11 +256,14 @@ test('two tabs reconcile a conflict without dropping drafts or submitting twice'
   await createDocument(page, 'Atlas', '共同起点', true);
   const second = await context.newPage();
   await second.goto(page.url());
-  for (const tab of [page, second]) await tab.getByRole('button', { name: '编辑', exact: true }).click();
+  for (const tab of [page, second]) {
+    await tab.getByRole('button', { name: '编辑', exact: true }).click();
+    await sourceMode(tab);
+  }
   await page.getByLabel('文档正文').fill('先保存的编辑');
   await second.getByLabel('文档正文').fill('第二份草稿');
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.getByText(/第 2 版/)).toBeVisible();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
   await second.getByRole('button', { name: '保存', exact: true }).click();
   await expect(second.getByRole('alert')).toContainText('草稿已保留');
   await expect(second.getByText('先保存的编辑')).toBeVisible();
@@ -270,7 +278,7 @@ test('two tabs reconcile a conflict without dropping drafts or submitting twice'
   await expect(second.getByRole('alert')).toContainText('重新保存');
   await expect(second.getByLabel('文档正文')).toHaveValue('合并后的内容');
   await second.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(second.getByText(/第 3 版/)).toBeVisible();
+  await expect(second.getByText(/更新 · 第 3 版$/)).toBeVisible();
   await expect(second.getByText('合并后的内容')).toBeVisible();
 });
 
@@ -279,10 +287,12 @@ test('switching pages and a failed focus refresh preserve the current tab draft'
   await createDocument(page, '首页', '开始', true);
   await page.getByRole('main').getByText('新建子文档').click();
   await page.getByLabel('文档标题').fill('实践记录');
+  await sourceMode(page);
   await page.getByLabel('文档正文').fill('保留未保存的正文');
   await page.getByRole('navigation').getByText('首页', { exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('首页');
   await page.getByRole('navigation').getByText('实践记录').click();
+  await sourceMode(page);
   await expect(page.getByLabel('文档正文')).toHaveValue('保留未保存的正文');
   await page.route('**/api/v1/auth/session', r => r.abort(), { times: 1 });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));

@@ -1,6 +1,17 @@
+import { filterDocumentTargets } from '@prism/contracts';
+import { pageMetadata, templateStore } from './templates.js';
 import type { SQLOutputValue } from 'node:sqlite';
 import type { Database } from './sqlite.js';
 import { writer } from './transaction.js';
+import { treeStore } from './tree.js';
+import { referenceStore } from './references.js';
+import { sourceStore } from './sources.js';
+import { attachmentStore } from './attachments.js';
+import { trashStore } from './trash.js';
+import { searchIndex, searchWriter } from './search.js';
+import { skillStore } from './skills.js';
+import { deliveryStore } from './delivery.js';
+import { reviewStore, revisionAuthor } from './reviews.js';
 
 export function createDocumentTables(db: Database) {
   db.exec(`
@@ -56,6 +67,23 @@ export function createDocumentTables(db: Database) {
   `);
 }
 
+export function createRevisionRestores(db: Database) {
+  db.exec(`
+    CREATE TABLE revision_restores (
+      library_id TEXT NOT NULL,
+      document_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      source_version INTEGER NOT NULL CHECK (source_version > 0 AND source_version < version),
+      reason TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (library_id, document_id, version),
+      FOREIGN KEY (library_id, document_id, version)
+        REFERENCES revisions(library_id, document_id, version),
+      FOREIGN KEY (library_id, document_id, source_version)
+        REFERENCES revisions(library_id, document_id, version)
+    ) STRICT;
+  `);
+}
+
 type Row = Record<string, SQLOutputValue>;
 function summary(row: Row) {
   return {
@@ -65,30 +93,81 @@ function summary(row: Row) {
   };
 }
 function page(row: Row) {
-  return { ...summary(row), markdown: String(row.markdown), authorId: String(row.author_id) };
+  return { ...summary(row), markdown: String(row.markdown), ...revisionAuthor(row), ...pageMetadata(row) };
 }
 
-export function documentStore(db: Database) {
+export function documentStore(db: Database, directory?: string) {
+  const indexing = searchWriter(db);
+  const attachments = attachmentStore(db, directory);
+  const reviews = reviewStore(db);
   const fields = 'd.id, d.parent_id, d.created_at, r.title, r.version, r.updated_at';
-  const join = 'FROM documents d JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id';
-  const lookup = db.prepare(`SELECT ${fields}, r.markdown, r.author_id ${join}
+  const join = 'FROM live_documents d JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id';
+  const lookup = db.prepare(`SELECT ${fields}, r.markdown, r.author_id, r.agent_id, a.name AS agent_name,
+      m.tags, m.properties, m.template_id, m.template_version, c.confirmed_at ${join}
+    LEFT JOIN revision_confirmations c ON c.library_id=r.library_id AND c.document_id=r.document_id AND c.version=r.version
+    LEFT JOIN revision_metadata m ON m.library_id=r.library_id AND m.document_id=r.document_id AND m.version=r.version
+    LEFT JOIN agent_connections a ON a.library_id=r.library_id AND a.id=r.agent_id
     WHERE d.library_id=? AND d.id=? AND r.version=coalesce(?, d.current_version)`);
+  // The caller appends the target and records its source in the same write transaction.
+  const recordRestore = db.prepare(`INSERT INTO revision_restores (library_id, document_id, version, source_version, reason)
+    SELECT r.library_id, r.document_id, r.version, s.version, $reason FROM revisions r
+    JOIN revisions s ON s.library_id=r.library_id AND s.document_id=r.document_id AND s.version=$sourceVersion
+    WHERE r.library_id=$library AND r.document_id=$id AND r.version=$version
+      AND r.title=s.title AND r.markdown=s.markdown`);
   const list = db.prepare(`SELECT ${fields},
-    EXISTS(SELECT 1 FROM documents sub WHERE sub.library_id=d.library_id AND sub.parent_id=d.id) has_children
+    EXISTS(SELECT 1 FROM live_documents sub WHERE sub.library_id=d.library_id AND sub.parent_id=d.id) has_children
     ${join} WHERE d.library_id=? AND d.parent_id IS ? AND r.version=d.current_version
-    AND d.seq > coalesce((SELECT seq FROM documents WHERE library_id=? AND id=?),0)
+    AND d.seq > coalesce((SELECT seq FROM live_documents WHERE library_id=? AND id=?),0)
     ORDER BY d.seq LIMIT ?`);
   const ownerLibrary = db.prepare('SELECT id FROM libraries WHERE owner_id=?');
+  // Fetch content only from the IDs resolved by the core permission projection.
+  const permitted = `FROM json_each($ids) visible
+    CROSS JOIN live_documents d ON d.library_id=$library AND d.id=visible.value
+    JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=d.current_version`;
+  const summaries = db.prepare(`SELECT ${fields} ${permitted} ORDER BY d.seq`);
+  db.function('prism_search_text', { deterministic: true }, source => filterDocumentTargets(String(source)));
+  const search = db.prepare(`
+    SELECT d.id, prism_search_text(r.title) AS title, r.version,
+      substr(prism_search_text(r.markdown), max(1, instr(lower(prism_search_text(r.markdown)), lower($query)) - 50),
+        max(180, 50 + length($query))) snippet
+    ${permitted}
+    WHERE (instr(lower(prism_search_text(r.title)), lower($query)) OR instr(lower(prism_search_text(r.markdown)), lower($query)))
+      AND d.seq > coalesce((SELECT seq FROM live_documents WHERE library_id=$library AND id=$cursor),0)
+    ORDER BY d.seq LIMIT $limit`);
   const replay = db.prepare('SELECT document_id, version, fingerprint FROM revisions WHERE library_id=? AND request_id=?');
   return {
     transaction: writer(db),
+    tree: treeStore(db),
+    trash: trashStore(db),
+    references: referenceStore(db),
+    searchIndex: searchIndex(db),
+    skills: skillStore(db),
+    sources: sourceStore(db, indexing.source),
+    attachments,
+    delivery: deliveryStore(db, attachments.read),
+    reviews,
+    templates: templateStore(db, indexing.metadata),
     library(owner: string) {
       const row = ownerLibrary.get(owner);
       return row && String(row.id);
     },
+    summaries(library: string, ids: string[]) {
+      return summaries.all({ library, ids: JSON.stringify(ids) }).map(summary);
+    },
+    search(library: string, ids: string[], query: string, cursor: string | null, limit: number) {
+      return search.all({ library, ids: JSON.stringify(ids), query, cursor, limit }).map(row => ({
+        documentId: String(row.id), title: String(row.title), revision: Number(row.version), snippet: String(row.snippet),
+      }));
+    },
     read(library: string, id: string, version?: number) {
       const row = lookup.get(library, id, version ?? null);
       return row && page(row);
+    },
+    history: reviews.history,
+    recordRestore(library: string, id: string, version: number, sourceVersion: number, reason: string) {
+      if (!recordRestore.run({ library, id, version, sourceVersion, reason }).changes) {
+        throw new Error('Restored revision must match its source.');
+      }
     },
     children(library: string, parent: string | null, after: string | null, limit: number) {
       return list.all(library, parent, library, after, limit)
@@ -98,8 +177,8 @@ export function documentStore(db: Database) {
       const row = replay.get(library, request);
       return row && { id: String(row.document_id), version: Number(row.version), fingerprint: String(row.fingerprint) };
     },
-    append(library: string, value: ReturnType<typeof page>, request: string, fingerprint: string) {
-      const { id, parentId, title, markdown, createdAt, updatedAt, version, authorId } = value;
+    append(library: string, value: ReturnType<typeof page>, request: string, fingerprint: string, owner: string, agent: string | null) {
+      const { id, parentId, title, markdown, createdAt, updatedAt, version } = value;
       if (version === 1) {
         db.prepare(`INSERT INTO documents (library_id, id, parent_id, access, created_at, current_version)
           VALUES (?, ?, ?, ?, ?, 1)`).run(library, id, parentId, parentId ? 'inherit' : 'private', createdAt);
@@ -109,9 +188,10 @@ export function documentStore(db: Database) {
         if (result.changes !== 1) throw new Error('Invalid revision sequence');
       }
       db.prepare(`INSERT INTO revisions
-        (library_id, document_id, version, title, markdown, author_id, updated_at, request_id, fingerprint)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(library, id, version, title, markdown, authorId, updatedAt, request, fingerprint);
+        (library_id, document_id, version, title, markdown, author_id, agent_id, updated_at, request_id, fingerprint)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(library, id, version, title, markdown, owner, agent, updatedAt, request, fingerprint);
+      indexing.document(library, value);
     },
   };
 }

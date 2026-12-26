@@ -8,6 +8,7 @@ COPY packages/contracts/package.json packages/contracts/
 COPY packages/core/package.json packages/core/
 COPY packages/database/package.json packages/database/
 COPY packages/mcp/package.json packages/mcp/
+COPY packages/markdown/package.json packages/markdown/
 
 FROM base AS builder
 RUN pnpm install --frozen-lockfile
@@ -28,6 +29,7 @@ COPY --from=builder /opt/prism/packages/contracts/dist/ packages/contracts/dist/
 COPY --from=builder /opt/prism/packages/core/dist/ packages/core/dist/
 COPY --from=builder /opt/prism/packages/database/dist/ packages/database/dist/
 COPY --from=builder /opt/prism/packages/mcp/dist/ packages/mcp/dist/
+COPY --from=builder /opt/prism/packages/markdown/dist/ packages/markdown/dist/
 COPY LICENSE docs/licenses/THIRD_PARTY_NOTICES.md docs/licenses/THIRD_PARTY_LICENSES.txt ./
 USER node
 EXPOSE 8787

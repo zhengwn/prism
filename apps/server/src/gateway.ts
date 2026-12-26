@@ -1,0 +1,87 @@
+import { timingSafeEqual } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { isIP } from 'node:net';
+import { isAbsolute } from 'node:path';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+
+export type Gateway = {
+  readonly origin: string;
+  matchesToken(value: string): boolean;
+};
+
+const tokenHeader = 'x-prism-proxy-token';
+const required = new Set(['host', tokenHeader, 'x-forwarded-for', 'x-forwarded-proto']);
+
+function readToken(file: string) {
+  if (!isAbsolute(file) || realpathSync.native(file) !== file) throw new Error('Invalid secret path');
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || ![0o400, 0o600].includes(info.mode & 0o7777)
+        || info.size < 64 || info.size > 65) throw new Error('Invalid secret file');
+    // Bound the read even if the file grows between fstat and read.
+    const bytes = Buffer.alloc(66);
+    const count = readSync(fd, bytes);
+    if (count !== info.size || !/^[0-9a-fA-F]{64}\n?$/.test(bytes.toString('latin1', 0, count))) {
+      throw new Error('Invalid secret format');
+    }
+    return bytes.subarray(0, 64);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function gatewayFromEnv(env: NodeJS.ProcessEnv): Gateway | undefined {
+  const { PRISM_HTTPS_ORIGIN: origin, PRISM_PROXY_SECRET_FILE: file } = env;
+  if (origin === undefined && file === undefined) return undefined;
+  try {
+    const url = origin && URL.parse(origin);
+    if (!file || !url || url.protocol !== 'https:' || url.origin !== origin || url.port === '0'
+        || url.hostname.includes('*')) throw new Error('Invalid gateway');
+    // Keep the credential out of configuration dumps and exception messages.
+    const expected = readToken(file);
+    return {
+      origin,
+      matchesToken(value) {
+        const supplied = Buffer.from(value);
+        return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+      },
+    };
+  } catch {
+    throw new Error('Invalid PRISM_HTTPS_ORIGIN or PRISM_PROXY_SECRET_FILE.');
+  }
+}
+
+function trusted(request: FastifyRequest, gateway: Gateway, host: string) {
+  // Node can discard duplicate Host values. Inspect the wire headers before
+  // Fastify and the OAuth provider interpret forwarded fields differently.
+  const { headers, headersDistinct, rawHeaders } = request.raw;
+  const token = headers[tokenHeader];
+  delete headers[tokenHeader];
+  delete headersDistinct?.[tokenHeader];
+  const seen = new Set<string>();
+  let valid = true;
+  for (let i = rawHeaders.length - 2; i >= 0; i -= 2) {
+    const name = rawHeaders[i]!.toLowerCase();
+    if (name === tokenHeader) rawHeaders.splice(i, 2);
+    if (required.has(name)) {
+      if (seen.has(name)) valid = false;
+      seen.add(name);
+    } else if (name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-')) {
+      valid = false;
+    }
+  }
+  const ip = headers['x-forwarded-for'];
+  return valid && seen.size === required.size && request.raw.socket.remoteAddress === '127.0.0.1'
+    && headers.host === host && headers['x-forwarded-proto'] === 'https'
+    && typeof ip === 'string' && !ip.includes('%') && isIP(ip) !== 0
+    && typeof token === 'string' && gateway.matchesToken(token);
+}
+
+export function registerGateway(app: FastifyInstance, gateway: Gateway) {
+  const host = new URL(gateway.origin).host;
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!trusted(request, gateway, host)) return reply.code(403).send({ error: 'forbidden' });
+  });
+}

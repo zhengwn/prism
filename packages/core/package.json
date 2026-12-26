@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
-    "@prism/contracts": "workspace:*"
+    "@prism/contracts": "workspace:*",
+    "@prism/markdown": "workspace:*"
   }
 }

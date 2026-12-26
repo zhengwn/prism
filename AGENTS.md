@@ -1,6 +1,6 @@
 # Prism 服务版开发指南
 
-Prism 由个人自托管。人通过 Web 阅读和修订 Markdown，获授权的 Agent 通过远程 MCP 维护有依据的文档和资料。以[产品定位](docs/PRODUCT.md)、[领域模型](docs/design/domain-model.md)和[当前计划](docs/PLAN-0.1.0.md)为准。只管理 Prism 自身的 Skill，不建立个人画像或会话记忆，不引入通用 Agent、订阅采集和生成式提炼。
+Prism 由个人自托管。人通过 Web 阅读和修订 Markdown，获授权的 Agent 通过远程 MCP 维护有依据的文档和资料。以[产品定位](docs/PRODUCT.md)、[领域模型](docs/design/domain-model.md)和[当前计划](docs/PLAN-1.0.0.md)为准。只管理 Prism 自身的 Skill，不建立个人画像或会话记忆，不引入通用 Agent、订阅采集和生成式提炼。
 
 ## 边界
 

@@ -2,10 +2,22 @@ import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Database } from './sqlite.js';
 import { createAuthTables } from './auth.js';
-import { createDocumentTables } from './documents.js';
+import { createAgentTables } from './agents.js';
+import { createDocumentTables, createRevisionRestores } from './documents.js';
+import { createOAuthTables } from './oauth.js';
+import { createTemplateTables } from './templates.js';
+import { createTreeTables } from './tree.js';
+import { createReferenceTables } from './references.js';
+import { createSourceTables } from './sources.js';
+import { createAttachmentTables } from './attachments.js';
+import { createTrashTables } from './trash.js';
+import { createSearchTables } from './search.js';
+import { createSkillTables } from './skills.js';
+import { createDeliveryTables } from './delivery.js';
+import { createReviewTables } from './reviews.js';
 
 const applicationId = 0x5052534d; // PRSM
-export const schemaVersion = 3;
+export const schemaVersion = 15;
 
 export function databaseFile(directory: string, required = true) {
   const file = join(directory, 'prism.db');
@@ -48,6 +60,57 @@ export function migrate(db: Database, from: number) {
   if (from < 3) {
     createDocumentTables(db);
     db.exec('INSERT INTO schema_migrations(version) VALUES (3)');
+  }
+  if (from < 4) {
+    createAgentTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (4)');
+  }
+  if (from < 5) {
+    db.exec(`ALTER TABLE agent_connections ADD COLUMN oauth_client_id TEXT
+      CHECK (oauth_client_id IS NULL OR length(oauth_client_id) > 0);
+      INSERT INTO schema_migrations(version) VALUES (5)`);
+  }
+  if (from < 6) {
+    createOAuthTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (6)');
+  }
+  if (from < 7) {
+    createRevisionRestores(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (7)');
+  }
+  if (from < 8) {
+    createTreeTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (8)');
+  }
+  if (from < 9) {
+    createReferenceTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (9)');
+  }
+  if (from < 10) {
+    createTemplateTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (10)');
+  }
+  if (from < 11) {
+    createSourceTables(db);
+    createAttachmentTables(db);
+    createTrashTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (11)');
+  }
+  if (from < 12) {
+    createSearchTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (12)');
+  }
+  if (from < 13) {
+    createSkillTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (13)');
+  }
+  if (from < 14) {
+    createDeliveryTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (14)');
+  }
+  if (from < 15) {
+    createReviewTables(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (15)');
   }
   db.exec(`PRAGMA user_version = ${schemaVersion}`);
 }

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
+import { schemaVersion } from '../../packages/database/src/schema.js';
 import { openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
 const scratch: string[] = [];
@@ -27,7 +28,8 @@ test('initialization is persistent, restart-safe, and closes the connection', ()
   const db = new Database(join(dir, 'prism.db'), { readOnly: true });
   try {
     expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-    expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([{version: 1}, {version: 2}, {version: 3}]);
+    expect(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all())
+      .toEqual(Array.from({ length: schemaVersion }, (_, i) => ({ version: i + 1 })));
   } finally {
     db.close();
   }
@@ -55,7 +57,7 @@ test('upgrades the service baseline once without overwriting migration history',
   openStorage(dir).close();
   const db = new Database(join(dir, 'prism.db'), { readOnly: true });
   try {
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(schemaVersion);
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 1').get()?.applied_at).toBe('initial');
     expect(db.prepare('SELECT * FROM users').all()).toEqual([]);
   } finally {

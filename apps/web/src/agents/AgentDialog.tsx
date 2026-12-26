@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Bot, Check, Copy, KeyRound, X } from 'lucide-react';
+import type { AgentConnection, AgentDirectory, IssuedKey, LibraryPage } from '@prism/contracts';
+import { useLanguage } from '@/hooks/useLanguage';
+import { AgentFields } from './AgentFields';
+import { request } from './api';
+
+function CopyValue({ label, value }: { label: string; value: string }) {
+  const { t } = useLanguage();
+  const [state, setState] = useState<'copy' | 'copied' | 'manual'>('copy');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setState('copied');
+    } catch {
+      setState('manual');
+    }
+  }
+  return (
+    <div className="mt-3">
+      <p className="mb-1 text-xs font-medium text-muted">{label}</p>
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-paper px-3 py-2">
+        <code className="min-w-0 flex-1 select-all break-all text-xs text-ink">{value}</code>
+        <button type="button" className="flex items-center gap-1 text-xs text-accent"
+          aria-label={t('agents.copyLabel', { label })} onClick={copy}>
+          {state === 'copied' ? <Check size={14} /> : <Copy size={14} />}{t('agents.' + state)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface Props {
+  page: LibraryPage | undefined;
+  onClose: () => void;
+  expired: () => void;
+}
+
+export function AgentDialog({ page, onClose, expired }: Props) {
+  const { t } = useLanguage();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [directory, setDirectory] = useState<AgentDirectory>();
+  const [issued, setIssued] = useState<IssuedKey>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<AgentDirectory>('/agents', controller.signal).then(setDirectory, reason => {
+      if (controller.signal.aborted) return;
+      if (reason.message === 'expired') expired();
+      setError(true);
+    });
+    return () => controller.abort();
+  }, [expired, reload]);
+
+  async function submit(action: 'create' | 'rotate' | 'revoke', id: string, input: object) {
+    if (busy || !directory) return;
+    setBusy(true);
+    setError(false);
+    try {
+      const path = action === 'create' ? '' : '/' + encodeURIComponent(id) + '/' + action;
+      const response = await request<IssuedKey | AgentConnection>('/agents' + path, AbortSignal.timeout(10000), input);
+      const connection = 'connection' in response ? response.connection : response;
+      setDirectory({ ...directory, items: [connection, ...directory.items.filter(item => item.id !== connection.id)] });
+      if ('apiKey' in response) setIssued(response);
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === 'expired') expired();
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!page) return;
+    const fields = new FormData(event.currentTarget);
+    void submit('create', '', { rootId: page.id, name: fields.get('name'), access: fields.get('access') });
+  }
+
+  function manage(action: 'rotate' | 'revoke', item: AgentConnection) {
+    const prompt = (item.rootTrashed ? 'trash.' : 'agents.') + action + 'Confirm';
+    if (window.confirm(t(prompt, { name: item.name, title: item.rootTitle }))) {
+      void submit(action, item.id, {});
+    }
+  }
+
+  return (
+    <dialog ref={dialog} aria-labelledby="agents-title" className="m-auto max-h-[90vh] w-[min(38rem,94vw)] rounded-2xl border border-line bg-paper text-sm text-body shadow-xl backdrop:bg-scrim"
+      onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+      <header className="flex items-center gap-3 border-b border-line px-6 py-4">
+        <Bot className="text-accent" size={21} />
+        <h2 id="agents-title" className="flex-1 text-lg font-semibold text-ink">{t('agents.manage')}</h2>
+        <button onClick={onClose} disabled={busy} aria-label={t('agents.close')} className="rounded-lg p-2 hover:bg-sidebar"><X size={18} /></button>
+      </header>
+      <div className="p-6">
+        {error && <p role="alert" className="mb-4 text-warning">{t('agents.failed')}{' '}
+          <button className="underline" onClick={() => { setError(false); setDirectory(undefined); setReload(n => n + 1); }}>
+            {t('agents.reload')}
+          </button>
+        </p>}
+        {!directory && !error && <p>{t('pages.loading')}</p>}
+        {directory && issued ? (
+          <section>
+            <h3 className="flex items-center gap-2 font-semibold text-ink"><KeyRound size={16} />{t('agents.ready')}</h3>
+            <p className="mt-2 wrap-anywhere">
+              {issued.connection.name} · {issued.connection.rootTrashed ? t('trash.initial') :
+                t('agents.initial') + ' ' + issued.connection.rootTitle}
+              {' · '}{t('agents.maximum', { access: t('agents.' + (issued.connection.suggestOnly ? 'suggest' : issued.connection.access)) })}
+            </p>
+            <p className="mt-4 rounded-lg bg-selected p-3 leading-6 text-accent">{t('agents.once')}</p>
+            <CopyValue label={t('agents.endpoint')} value={directory.endpoint} />
+            <CopyValue label={t('agents.key')} value={issued.apiKey} />
+            <p className="mt-3 text-xs leading-5 text-muted">{t('agents.transport')}</p>
+            <button className="primary mt-5" onClick={() => setIssued(undefined)}>{t('agents.done')}</button>
+          </section>
+        ) : directory && <>
+          {page ? <form onSubmit={create} className="mb-6">
+            <h3 className="font-semibold text-ink">{t('agents.scope')}</h3>
+            <p className="mt-2 break-all rounded-lg bg-sidebar p-3 font-medium">{t('agents.subtree', { title: page.title })}</p>
+            <p className="mt-2 text-xs leading-5 text-muted">{t('agents.warning')}</p>
+            <fieldset disabled={busy || error} className="mt-4 flex flex-col gap-4">
+              <AgentFields allowSuggestions />
+              <button className="primary self-start disabled:opacity-50" type="submit">{t('agents.createKey')}</button>
+            </fieldset>
+          </form> : <p className="mb-5 leading-6">{t('agents.choose')}</p>}
+          {!busy && <a className="mb-5 inline-block text-accent hover:underline" href="#skills" onClick={onClose}>
+            {t('skills.manage')}
+          </a>}
+          <h3 className="border-t border-line pt-5 font-semibold text-ink">{t('agents.all')}</h3>
+          {!directory.items.length && <p className="mt-3 text-muted">{t('agents.empty')}</p>}
+          {directory.items.map(item => <div key={item.id} className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="wrap-anywhere font-medium text-ink">{item.name}</p>
+              {item.oauthClientId && <p className="mt-1 wrap-anywhere text-xs text-muted">
+                {t('oauth.label')} · <bdi dir="ltr">{item.oauthClientId}</bdi>
+              </p>}
+              <p className="mt-1 wrap-anywhere text-xs text-muted">
+                {item.rootTrashed ? <span>{t('trash.initial')}</span> : <>
+                  {t('agents.initial')}{' '}
+                  <a href={'#doc/' + item.rootId} onClick={onClose} className="hover:underline">{item.rootTitle}</a>
+                </>}
+                {' · '}{t('agents.maximum', { access: t('agents.' + (item.suggestOnly ? 'suggest' : item.access)) })}
+              </p>
+            </div>
+            {item.revokedAt !== null ? <span className="text-xs text-muted">{t('agents.revoked')}</span> : <>
+              {!item.oauthClientId && <button disabled={busy || error} className="text-accent hover:underline"
+                onClick={() => manage('rotate', item)}>{t('agents.rotate')}</button>}
+              <button disabled={busy || error} className="text-warning hover:underline" onClick={() => manage('revoke', item)}>{t('agents.revoke')}</button>
+            </>}
+          </div>)}
+          <CopyValue label={t('agents.endpoint')} value={directory.endpoint} />
+        </>}
+      </div>
+    </dialog>
+  );
+}

@@ -1,10 +1,19 @@
+import type { ExportStatus } from '@prism/contracts';
 import fastifyStatic from '@fastify/static';
-import { Documents, OwnerAuth, PrismService, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
+import { type ObjectBackend, type EmbeddingProvider, AgentError, Agents, Documents, OwnerAuth, PrismService, type AgentStore, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
 import { createProbe } from '@prism/mcp';
 import Fastify from 'fastify';
 import { createRequire } from 'node:module';
-import { registerDocuments } from './documents.js';
+import { registerTemplates } from './templates.js';
+import { registerSkills } from './skills.js';
+import { registerSources } from './sources.js';
+import { documentErrors, registerDocuments } from './documents.js';
 import { registerAuth } from './auth.js';
+import { registerAgents } from './agents.js';
+import type { OAuthStore } from '@prism/database';
+import { registerOAuth } from './oauth.js';
+import { registeredClients, type OAuthClient } from './oauth-clients.js';
+import { registerGateway, type Gateway } from './gateway.js';
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
@@ -15,17 +24,64 @@ declare module 'fastify' {
 }
 
 interface AppOptions {
-  storage: Storage & { auth: AuthStore; documents: DocumentStore };
+  storage: Storage & { auth: AuthStore; documents: DocumentStore; agents: AgentStore; oauth: OAuthStore };
+  exportStatus?: () => ExportStatus;
+  backend?: ObjectBackend | undefined;
+  embedding?: EmbeddingProvider | undefined;
+  maxAttachmentBytes?: number;
   webRoot?: string;
   protocolProbe?: boolean;
+  localMcp?: boolean;
+  oauthRedirectUri?: string;
+  oauthClients?: OAuthClient[];
+  gateway?: Gateway;
+  gatewayMcp?: boolean;
 }
 
-export function buildApp({ storage, webRoot, protocolProbe }: AppOptions) {
-  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
+export function buildApp({ storage, exportStatus, backend, embedding, maxAttachmentBytes, webRoot, protocolProbe, localMcp = false, oauthRedirectUri,
+    oauthClients, gateway, gatewayMcp = false }: AppOptions) {
+  if ((protocolProbe && (localMcp || gateway)) || (gateway && (localMcp || storage.temporary)) || (gatewayMcp && !gateway)) {
+    throw new Error('Incompatible local, test or gateway configuration.');
+  }
+  const clients = registeredClients(oauthClients, oauthRedirectUri, gateway?.origin);
+  if (clients && !(localMcp || gatewayMcp)) throw new Error('OAuth requires explicit MCP enablement.');
+  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: gateway ? '127.0.0.1' : false });
+  if (gateway) registerGateway(app, gateway);
   const service = new PrismService(version, storage);
-  registerAuth(app, new OwnerAuth(storage.auth), storage.temporary);
-  registerDocuments(app, new Documents(storage.documents));
-  app.addHook('onClose', async () => service.close());
+  const target = storage.documents.delivery.target();
+  if (target && backend?.fingerprint !== target) throw new Error('Configure the current S3 target or switch back to local storage offline.');
+  const documents = new Documents(storage.documents, maxAttachmentBytes, embedding, backend);
+  const current = registerAuth(app, new OwnerAuth(storage.auth), storage.temporary, localMcp || gatewayMcp, gateway?.origin);
+  registerDocuments(app, documents);
+  app.register(async routes => {
+    documentErrors(routes);
+    registerSources(routes, documents, current);
+    registerSkills(routes, documents);
+    routes.get('/api/v1/exports', async (): Promise<ExportStatus> => exportStatus?.() ?? {
+      state: 'disabled', generation: 0, completedGeneration: null, completedAt: null, files: 0,
+    });
+    routes.post('/api/v1/search', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+      const owner = request.ownerId;
+      if (!owner) return reply.code(401).send({ error: 'unauthorized' });
+      try {
+        return await documents.discovery.run(owner, request.body, request.signal, () => {
+          if (!current(request)) throw new AgentError('unauthorized');
+        });
+      } catch (error) {
+        if (error instanceof AgentError) return reply.code(401).send({ error: 'unauthorized' });
+        throw error;
+      }
+    });
+  });
+  registerTemplates(app, documents.templates);
+  if (localMcp || gatewayMcp) {
+    const agents = new Agents(storage.agents);
+    const oauth = clients && registerOAuth(app, agents, storage.auth, storage.oauth, clients, gateway?.origin);
+    registerAgents(app, agents, documents, version, oauth, gateway?.origin);
+  }
+  app.addHook('onClose', async () => {
+    try { documents.attachments.close(); } finally { service.close(); }
+  });
   app.get('/health', async (_request, reply) => {
     const result = service.health();
     return reply.header('Cache-Control', 'no-store')

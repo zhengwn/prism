@@ -1,11 +1,19 @@
 import { createHash } from 'node:crypto';
-import {
-  closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+import fs, {
+  closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync,
   readFileSync, readSync, renameSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from './sqlite.js';
 import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
+import { verifyReferences } from './references.js';
+import { verifySources } from './sources.js';
+import { copyAttachments, verifyAttachments } from './attachments.js';
+import { verifyTrash } from './trash.js';
+import { createSearchTables, verifySearch } from './search.js';
+import { verifySkills } from './skills.js';
+import { resetDelivery, verifyDelivery } from './delivery.js';
+import { verifyReviews } from './reviews.js';
 import { writer } from './transaction.js';
 
 function checksum(file: string) {
@@ -31,6 +39,39 @@ function verify(db: Database) {
       ON d.library_id=r.library_id AND d.id=r.document_id
     GROUP BY d.seq HAVING count(r.version) <> d.current_version OR max(r.version) <> d.current_version
   `).get()) throw new Error('Incomplete revision history.');
+  // A cycle can satisfy every parent foreign key, but no node in it is reachable from a root.
+  if (version >= 3 && db.prepare(`
+    WITH RECURSIVE reachable(library_id, id) AS (
+      SELECT library_id, id FROM documents WHERE parent_id IS NULL
+      UNION
+      SELECT d.library_id, d.id FROM reachable p JOIN documents d
+        ON d.library_id=p.library_id AND d.parent_id=p.id
+    )
+    SELECT 1 WHERE (SELECT count(*) FROM reachable) <> (SELECT count(*) FROM documents)
+  `).get()) throw new Error('Invalid document hierarchy.');
+  if (version >= 7 && db.prepare(`
+    SELECT 1 FROM revision_restores h
+    JOIN revisions r ON r.library_id=h.library_id AND r.document_id=h.document_id AND r.version=h.version
+    JOIN revisions s ON s.library_id=h.library_id AND s.document_id=h.document_id AND s.version=h.source_version
+    WHERE r.title<>s.title OR r.markdown<>s.markdown LIMIT 1
+  `).get()) throw new Error('Restored revision does not match its source.');
+  if (version >= 9) verifyReferences(db);
+  if (version >= 10 && db.prepare(`
+    SELECT 1 FROM revision_restores h
+    LEFT JOIN revision_metadata m ON m.library_id=h.library_id AND m.document_id=h.document_id AND m.version=h.version
+    LEFT JOIN revision_metadata s ON s.library_id=h.library_id AND s.document_id=h.document_id AND s.version=h.source_version
+    WHERE m.tags IS NOT s.tags OR m.properties IS NOT s.properties OR m.template_id IS NOT s.template_id
+      OR m.template_version IS NOT s.template_version LIMIT 1
+  `).get()) throw new Error('Restored metadata does not match its source.');
+  if (version >= 11) {
+    verifySources(db);
+    verifyAttachments(db);
+    verifyTrash(db);
+  }
+  if (version >= 12) verifySearch(db);
+  if (version >= 13) verifySkills(db);
+  if (version >= 14) verifyDelivery(db);
+  if (version >= 15) verifyReviews(db);
   return version;
 }
 
@@ -43,9 +84,10 @@ export function backupStorage(directory: string, root = join(directory, 'backups
     const folder = mkdtempSync(join(root, 'prism-' + Date.now() + '-'));
     const file = join(folder, 'snapshot.sqlite');
     db.prepare('VACUUM INTO ?').run(file);
-    const copy = new Database(file, { readOnly: true });
+    // FTS5's integrity-check command needs write access to this private copy.
+    const copy = new Database(file);
     try {
-      verify(copy);
+      if (verify(copy) >= 11) copyAttachments(copy, directory, folder);
     } finally {
       copy.close();
     }
@@ -65,14 +107,24 @@ export function restoreStorage(folder: string, destination: string) {
   }
   mkdirSync(destination, { mode: 0o700 });
   const staging = join(destination, 'restoring.sqlite');
-  copyFileSync(file, staging, constants.COPYFILE_EXCL);
+  // copyFileSync can unlink its destination on failure. Keep the startup
+  // guard separate until we can replace it atomically with the copied file.
+  writeFileSync(staging, '', { mode: 0o600, flag: 'wx', flush: true });
+  const incoming = join(destination, 'incoming.sqlite');
+  fs.copyFileSync(file, incoming, constants.COPYFILE_EXCL);
+  renameSync(incoming, staging);
   if (checksum(staging) !== readFileSync(digest, 'utf8').trim()) throw new Error('Backup checksum mismatch.');
   const db = new Database(staging);
   try {
     const version = verify(db);
+    if (version >= 11) copyAttachments(db, folder, destination);
     db.exec('PRAGMA journal_mode = DELETE');
     if (version >= 2) writer(db)(() => {
       db.exec('DELETE FROM web_sessions; DELETE FROM owner_code');
+      if (version >= 6) db.exec('DELETE FROM oauth_records');
+      if (version >= 14) resetDelivery(db);
+      if (version >= 4) db.prepare(`UPDATE agent_connections SET key_digest=NULL, revoked_at=?
+        WHERE revoked_at IS NULL`).run(Date.now());
     });
     verify(db);
   } finally {
@@ -92,6 +144,22 @@ export function upgradeStorage(directory: string) {
       migrate(db, version);
       verify(db);
       return snapshot;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Stop the service first. Only derived data is rebuilt, without contacting a model.
+export function rebuildSearchIndex(directory: string) {
+  const db = new Database(databaseFile(directory));
+  try {
+    db.exec('PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
+    writer(db)(() => {
+      if (inspectSchema(db) !== schemaVersion) throw new Error('Upgrade the database before rebuilding search.');
+      db.exec('DROP TABLE IF EXISTS search_fts; DROP TABLE IF EXISTS search_rows; DROP TABLE IF EXISTS embedding_cache');
+      createSearchTables(db);
+      verifySearch(db);
     });
   } finally {
     db.close();

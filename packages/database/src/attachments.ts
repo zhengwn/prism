@@ -1,0 +1,304 @@
+import { createHash } from 'node:crypto';
+import fs, { constants } from 'node:fs';
+import { join } from 'node:path';
+import type { SQLOutputValue } from 'node:sqlite';
+import type { Attachment } from '@prism/contracts';
+import type { Database } from './sqlite.js';
+
+type Kind = 'source' | 'document';
+type BlobInfo = Pick<Attachment, 'size' | 'sha256'>;
+
+export function createAttachmentTables(db: Database) {
+  db.exec(`
+    CREATE TABLE attachments (
+      library_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('document', 'source')),
+      target_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 0),
+      name TEXT NOT NULL CHECK (length(name) > 0),
+      size INTEGER NOT NULL CHECK (size BETWEEN 0 AND 9007199254740991),
+      sha256 TEXT NOT NULL CHECK (length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+      PRIMARY KEY (library_id, id),
+      UNIQUE (library_id, kind, target_id, id),
+      FOREIGN KEY (library_id, kind, target_id, version, id)
+        REFERENCES attachment_bindings(library_id, kind, target_id, version, attachment_id)
+    ) STRICT;
+    CREATE TABLE attachment_bindings (
+      seq INTEGER PRIMARY KEY,
+      library_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('document', 'source')),
+      target_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 0),
+      attachment_id TEXT NOT NULL,
+      document_id TEXT AS (CASE WHEN kind='document' THEN target_id END),
+      source_id TEXT AS (CASE WHEN kind='source' THEN target_id END),
+      UNIQUE (library_id, kind, target_id, version, attachment_id),
+      FOREIGN KEY (library_id, kind, target_id, attachment_id)
+        REFERENCES attachments(library_id, kind, target_id, id),
+      FOREIGN KEY (library_id, document_id, version)
+        REFERENCES revisions(library_id, document_id, version),
+      FOREIGN KEY (library_id, source_id, version)
+        REFERENCES source_snapshots(library_id, source_id, version)
+    ) STRICT;
+    CREATE TRIGGER attachment_origin AFTER INSERT ON attachments BEGIN
+      INSERT INTO attachment_bindings(library_id, kind, target_id, version, attachment_id)
+        VALUES (NEW.library_id, NEW.kind, NEW.target_id, NEW.version, NEW.id);
+    END;
+  `);
+}
+
+// Each version contains exactly its new files plus those of its predecessor.
+// A restore inherits the earlier revision's complete set without creating any files.
+export function verifyAttachments(db: Database) {
+  const mismatch = db.prepare(`
+    WITH history(library_id, kind, target_id, version, prior) AS (
+      SELECT r.library_id, 'document', r.document_id, r.version, coalesce(h.source_version, r.version-1)
+        FROM revisions r LEFT JOIN revision_restores h
+        ON h.library_id=r.library_id AND h.document_id=r.document_id AND h.version=r.version
+      UNION ALL
+      SELECT library_id, 'source', source_id, version, version-1 FROM source_snapshots
+    ), balance(library_id, kind, target_id, version, attachment_id, delta) AS (
+      SELECT library_id, kind, target_id, version, attachment_id, -1 FROM attachment_bindings
+      UNION ALL
+      SELECT a.library_id, a.kind, a.target_id, a.version, a.id, 1 FROM attachments a
+      WHERE a.kind='source' OR NOT EXISTS (
+        SELECT 1 FROM revision_restores h WHERE h.library_id=a.library_id
+          AND h.document_id=a.target_id AND h.version=a.version
+      )
+      UNION ALL
+      SELECT h.library_id, h.kind, h.target_id, h.version, b.attachment_id, 1
+        FROM history h JOIN attachment_bindings b ON b.library_id=h.library_id
+          AND b.kind=h.kind AND b.target_id=h.target_id AND b.version=h.prior
+    )
+    SELECT 1 FROM balance GROUP BY library_id, kind, target_id, version, attachment_id
+    HAVING sum(delta)<>0 LIMIT 1
+  `).get();
+  if (mismatch) throw new Error('Invalid attachment history.');
+}
+
+const exclusive = constants.O_CREAT | constants.O_EXCL | constants.O_RDWR;
+
+function safe<T>(work: () => T): T {
+  try {
+    return work();
+  } catch {
+    // Filesystem errors may contain private storage paths.
+    throw new Error('Attachment storage unavailable.');
+  }
+}
+
+function folder(directory: string | undefined, create = false) {
+  if (!directory || !fs.lstatSync(directory).isDirectory()) throw new Error('Missing storage directory');
+  const root = join(directory, 'attachments');
+  if (create && !fs.lstatSync(root, { throwIfNoEntry: false })) fs.mkdirSync(root, { mode: 0o700 });
+  if (!fs.lstatSync(root).isDirectory()) throw new Error('Invalid attachment directory');
+  return root;
+}
+
+function staged(directory: string | undefined, key: string, create = false) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key)) throw new Error('Invalid upload key');
+  return join(folder(directory, create), '.upload-' + key);
+}
+
+function object(directory: string | undefined, file: BlobInfo, create = false) {
+  if (!/^[0-9a-f]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.size) || file.size < 0) {
+    throw new Error('Invalid file metadata');
+  }
+  return join(folder(directory, create), file.sha256);
+}
+
+function withFile<T>(path: string, flags: number, work: (fd: number) => T): T {
+  if (!(flags & constants.O_EXCL) && !fs.lstatSync(path).isFile()) throw new Error('Not a regular file');
+  const fd = fs.openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    return work(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function syncFolder(path: string) {
+  const fd = fs.openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function stamp(fd: number, size: number) {
+  const stat = fs.fstatSync(fd, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(size)) throw new Error('Invalid attachment');
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+function writeAll(fd: number, bytes: Uint8Array, offset: number) {
+  let written = 0;
+  while (written < bytes.length) {
+    const count = fs.writeSync(fd, bytes, written, bytes.length - written, offset + written);
+    if (!count) throw new Error('Incomplete write');
+    written += count;
+  }
+}
+
+function verify(fd: number, file: BlobInfo, output?: number) {
+  const initial = stamp(fd, file.size);
+  const buffer = Buffer.allocUnsafe(65536);
+  const hash = createHash('sha256');
+  for (let offset = 0; offset < file.size;) {
+    const length = fs.readSync(fd, buffer, 0, Math.min(file.size - offset, buffer.length), offset);
+    if (!length) throw new Error('Incomplete attachment');
+    const chunk = buffer.subarray(0, length);
+    hash.update(chunk);
+    if (output !== undefined) writeAll(output, chunk, offset);
+    offset += length;
+  }
+  if (hash.digest('hex') !== file.sha256 || initial !== stamp(fd, file.size)) throw new Error('Corrupt attachment');
+  return initial;
+}
+
+// Use the snapshot's rows, never a live directory walk. This includes historical
+// objects but excludes interrupted uploads and unreferenced objects.
+export function copyAttachments(db: Database, source: string, destination: string) {
+  safe(() => {
+    let copied = false;
+    for (const row of db.prepare('SELECT DISTINCT sha256, size FROM attachments').iterate()) {
+      const file = { sha256: String(row.sha256), size: Number(row.size) };
+      withFile(object(source, file), constants.O_RDONLY, input => {
+        withFile(object(destination, file, true), exclusive, output => {
+          verify(input, file, output);
+          fs.fsyncSync(output);
+          verify(output, file);
+        });
+      });
+      copied = true;
+    }
+    if (copied) syncFolder(folder(destination));
+  });
+}
+
+function physicalStore(directory?: string) {
+  // Repeated range reads reuse a verified digest only for the same unchanged inode.
+  const verified = new Map<string, string>();
+  function remember(file: BlobInfo, verifiedStamp: string) {
+    if (verified.size >= 64) verified.clear();
+    verified.set(file.sha256, verifiedStamp);
+  }
+
+  function read(file: BlobInfo, offset: number, length: number) {
+    return safe(() => {
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0
+          || offset > file.size - length) throw new Error('Invalid attachment range');
+      return withFile(object(directory, file), constants.O_RDONLY, fd => {
+        const initial = stamp(fd, file.size);
+        if (verified.get(file.sha256) !== initial) {
+          remember(file, verify(fd, file));
+        }
+        const bytes = new Uint8Array(length);
+        let done = 0;
+        while (done < length) {
+          const count = fs.readSync(fd, bytes, done, length - done, offset + done);
+          if (!count) throw new Error('Incomplete range');
+          done += count;
+        }
+        if (stamp(fd, file.size) !== initial) throw new Error('Attachment changed');
+        return bytes;
+      });
+    });
+  }
+
+  return {
+    read,
+    writeChunk(key: string, offset: number, bytes: Uint8Array) {
+      safe(() => {
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid upload offset');
+        const path = staged(directory, key, offset === 0);
+        withFile(path, offset === 0 ? exclusive : constants.O_WRONLY, fd => {
+          stamp(fd, offset);
+          try {
+            writeAll(fd, bytes, offset);
+          } catch (error) {
+            if (offset === 0) fs.unlinkSync(path);
+            else fs.ftruncateSync(fd, offset);
+            throw error;
+          }
+        });
+      });
+    },
+    finish(key: string, size: number, sha256: string) {
+      safe(() => {
+        const file = { size, sha256 };
+        const path = staged(directory, key);
+        const target = object(directory, file);
+        withFile(path, constants.O_RDWR, fd => {
+          verify(fd, file);
+          fs.fsyncSync(fd);
+          try {
+            // Publish atomically on the same filesystem. Never overwrite an existing object.
+            fs.linkSync(path, target);
+          } catch (error) {
+            if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+          }
+          fs.unlinkSync(path);
+          syncFolder(folder(directory));
+          // Publication changes inode metadata. Cache only the verified final file.
+          withFile(target, constants.O_RDONLY, published => remember(file, verify(published, file)));
+        });
+      });
+    },
+    discard(key: string) {
+      safe(() => {
+        const path = staged(directory, key, true);
+        const entry = fs.lstatSync(path, { throwIfNoEntry: false });
+        if (!entry) return;
+        if (!entry.isFile()) throw new Error('Invalid upload');
+        fs.unlinkSync(path);
+      });
+    },
+  };
+}
+
+function attachment(row: Record<string, SQLOutputValue>): Attachment {
+  return { id: String(row.id), name: String(row.name), size: Number(row.size), sha256: String(row.sha256) };
+}
+
+export function attachmentStore(db: Database, directory?: string) {
+  const files = physicalStore(directory);
+  const visible = `(a.kind='source' OR EXISTS (
+    SELECT 1 FROM live_documents d WHERE d.library_id=a.library_id AND d.id=a.target_id
+  ))`;
+  const select = db.prepare(`SELECT * FROM attachments a WHERE a.library_id=? AND a.id=? AND ${visible}`);
+  const list = db.prepare(`SELECT a.* FROM attachment_bindings b JOIN attachments a
+    ON a.library_id=b.library_id AND a.id=b.attachment_id AND a.kind=b.kind
+      AND a.target_id=b.target_id AND a.version<=b.version
+    WHERE b.library_id=? AND b.kind=? AND b.target_id=? AND b.version=? AND ${visible} ORDER BY b.seq`);
+  const inherit = db.prepare(`INSERT INTO attachment_bindings(library_id,kind,target_id,version,attachment_id)
+    SELECT library_id,kind,target_id,?,attachment_id FROM attachment_bindings
+    WHERE library_id=? AND kind=? AND target_id=? AND version=? ORDER BY seq`);
+  const add = db.prepare(`INSERT INTO attachments(library_id,id,kind,target_id,version,name,size,sha256)
+    VALUES (?,?,?,?,?,?,?,?)`);
+  return {
+    ...files,
+    bind(library: string, kind: Kind, id: string, version: number, copyFrom: number | null, additions: Attachment[]) {
+      if (copyFrom !== null) {
+        if (copyFrom < 1 || copyFrom >= version) throw new Error('Invalid attachment source');
+        inherit.run(version, library, kind, id, copyFrom);
+      }
+      for (const file of additions) {
+        files.read(file, 0, 0);
+        add.run(library, file.id, kind, id, version, file.name, file.size, file.sha256);
+      }
+    },
+    list(library: string, kind: Kind, id: string, version: number) {
+      return list.all(library, kind, id, version).map(attachment);
+    },
+    get(library: string, attachmentId: string) {
+      const row = select.get(library, attachmentId);
+      if (!row) return undefined;
+      const kind = row.kind;
+      if (kind !== 'document' && kind !== 'source') throw new Error('Invalid attachment kind');
+      return { kind: kind as Kind, targetId: String(row.target_id), version: Number(row.version), file: attachment(row) };
+    },
+  };
+}

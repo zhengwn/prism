@@ -12,11 +12,27 @@ const packages = Object.values(inventory).flat();
 if (!packages.length) throw new Error('No runtime packages found. Install workspace dependencies first.');
 const rows = new Set();
 const texts = new Map();
+// These three distributions declare the SDK's Apache-2.0 license but omit the text.
+// Require the same repository and SPDX identifier as the packaged S3 client.
+const sdkWithoutText = new Set([
+  '@aws-sdk/credential-provider-http@3.973.2', '@aws-sdk/credential-provider-login@3.973.2',
+  '@aws-sdk/nested-clients@3.998.10',
+]);
+const sdkClient = 'apps/server/node_modules/@aws-sdk/client-s3';
 for (const item of packages) {
   for (const path of item.paths) {
     const pkg = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'));
     const name = pkg.name + '@' + pkg.version;
     const files = readdirSync(path).filter(file => /^(licen[cs]e|copying|notice)(\b|_)/i.test(file));
+    let source = path;
+    if (!files.length && sdkWithoutText.has(name)) {
+      const client = JSON.parse(readFileSync(join(sdkClient, 'package.json'), 'utf8'));
+      if (pkg.license !== 'Apache-2.0' || client.license !== pkg.license
+          || pkg.repository?.url !== 'https://github.com/aws/aws-sdk-js-v3.git'
+          || client.repository?.url !== pkg.repository.url) throw new Error('Check SDK license for ' + name);
+      source = sdkClient;
+      files.push('LICENSE');
+    }
     if (!files.length) {
       if (name !== 'abstract-logging@2.0.1') throw new Error('Check license for ' + name);
       // This package only publishes a link in Readme.md.
@@ -24,7 +40,7 @@ for (const item of packages) {
       continue;
     }
     for (const file of files) {
-      const content = readFileSync(join(path, file), 'utf8')
+      const content = readFileSync(join(source, file), 'utf8')
         .replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trimEnd();
       const hash = createHash('sha256').update(content).digest('hex').slice(0, 12);
       texts.set(hash, content);

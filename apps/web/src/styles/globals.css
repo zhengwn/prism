@@ -12,6 +12,7 @@
   --color-accent: var(--accent);
   --color-selected: var(--selected);
   --color-warning: var(--warning);
+  --color-scrim: var(--scrim);
 }
 
 @layer base {
@@ -26,6 +27,7 @@
     --accent: #3e54ba;
     --selected: #e8edff;
     --warning: #b14038;
+    --scrim: rgb(19 26 48 / 38%);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
   .dark {
@@ -39,6 +41,7 @@
     --accent: #b2bfff;
     --selected: #313a5c;
     --warning: #ffaca6;
+    --scrim: rgb(0 0 0 / 60%);
   }
   body { @apply bg-paper text-body; }
   button:enabled, select:enabled { cursor: pointer; }
