@@ -185,7 +185,7 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | toidentifier@1.0.1 | MIT | 8d512baec1ac |
 | trim-lines@3.0.1 | MIT | 4be46afa7981 |
 | trough@2.2.0 | MIT | e1da326aaf68 |
-| typescript@5.9.3 | Apache-2.0 | d446a8c73d7b |
+| typescript@6.0.3 | Apache-2.0 | d446a8c73d7b |
 | unified@11.0.5 | MIT | e453dafb35c9 |
 | unist-util-is@6.0.1 | MIT | a1563f431b1f |
 | unist-util-position@5.0.0 | MIT | c37a32dd1cd4 |
