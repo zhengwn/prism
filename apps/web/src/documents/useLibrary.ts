@@ -5,7 +5,10 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { readPath, RequestError, savePage } from './api';
 import type { Draft } from './Editor';
 
-const route = () => window.location.hash.slice(1) || 'home';
+function route() {
+  const key = window.location.hash.slice(1);
+  return key === 'new' || key.startsWith('new/') || key.startsWith('doc/') ? key : 'home';
+}
 
 function edit(page?: LibraryPage, parentId?: string): Draft {
   return {
@@ -35,7 +38,6 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
   const path = loaded?.key === key ? loaded.path : [];
   const page = creating ? undefined : path.at(-1);
   const draft = Object.hasOwn(drafts, key) ? drafts[key] : undefined;
-  const guide = ['welcome', 'library', 'handoff'].includes(key);
   const dirty = Object.keys(drafts).length > 0;
 
   useEffect(() => {
@@ -77,9 +79,9 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
   }, [key, target, creating, refresh, expired]);
 
   useEffect(() => {
-    const title = guide ? t(key + '.title') : draft?.title || page?.title || t(creating ? 'pages.new' : 'pages.library');
+    const title = draft?.title || page?.title || t(creating ? 'pages.new' : 'pages.library');
     document.title = title + ' · Prism';
-  }, [guide, key, draft, page, creating, t]);
+  }, [draft, page, creating, t]);
 
   function toggle(item: string) {
     setExpanded(previous => {
@@ -135,7 +137,7 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
   }
 
   return {
-    key, guide, page, path, drafts, draft, dirty, saving, creating, refresh, expired,
+    key, page, path, drafts, draft, dirty, saving, creating, refresh, expired,
     error: loaded?.key === key ? loaded.error : undefined, loading: Boolean(target && loaded?.key !== key),
     retry: () => setRefresh(n => n + 1), start: () => change(edit(page)), change, save, cancel,
     tree: { current: page?.id ?? '', expanded, toggle },

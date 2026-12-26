@@ -1,5 +1,4 @@
 {
-  "nav": "Server guide",
   "appearance": "Appearance",
   "language": "Language",
   "light": "Light",
@@ -10,33 +9,6 @@
     "unavailable": "Database unavailable",
     "offline": "Service unreachable",
     "retry": "Check service again"
-  },
-  "welcome": {
-    "title": "Welcome to Prism",
-    "intro": "A personal wiki for you and your agents. Each document can explain a decision, the approaches you tried and the questions still open.",
-    "section": "Start with a project review",
-    "body": "Imagine an app that runs on your development machine but fails for someone else. Record the environment and failed attempts alongside the fix so the next person can judge whether it applies.",
-    "example": "Rebuilding the front end alone failed. Bundling the runtime fixed the first offline launch on test Mac A. Upgrades and Windows remain untested.",
-    "more": "Continue reading",
-    "note": "Open My library in the sidebar. Start with a project overview and create a child document for each review."
-  },
-  "library": {
-    "title": "Documents and sources",
-    "intro": "Documents explain what you learned. Sources preserve the evidence. Citations connect the two.",
-    "section": "One source, many references",
-    "body": "Several topics can link to the same paper. Browse the latest snapshot or follow a citation to the exact version and page behind an earlier conclusion.",
-    "example": "Child pages inherit permissions by default. Sources copy initial access from the selected document once and are then managed separately.",
-    "more": "Related guides",
-    "note": "Markdown editing and preview are available. Source management and source permissions are planned."
-  },
-  "handoff": {
-    "title": "Agent handoff",
-    "intro": "One agent records a fix, you correct a detail in the browser, and the next agent should find the revised test results.",
-    "section": "Preserve evidence and versions",
-    "body": "Direct edits require permission. Outdated submissions trigger a conflict. Restoring an earlier version creates a new revision while older citations remain traceable.",
-    "example": "You can share just one project with an agent. Other projects and private notes retain their own access rules.",
-    "more": "Related guides",
-    "note": "Remote MCP is disabled in this preview. Keep this development service off the public internet."
   },
   "auth": {
     "access": "Account access",
