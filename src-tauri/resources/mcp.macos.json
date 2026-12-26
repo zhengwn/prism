@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "prism": {
-      "command": "/Applications/Prism.app/Contents/MacOS/prism-sidecar",
-      "args": ["mcp"]
-    }
-  }
-}

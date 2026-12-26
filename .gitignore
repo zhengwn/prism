@@ -156,3 +156,12 @@ data/local/
 .claude.json
 .mcp.json
 auth.json
+
+# Self-hosted service state, exports and local backups
+/data/
+/backups/
+/exports/
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.bundle

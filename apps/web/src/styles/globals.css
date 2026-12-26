@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --paper: #ffffff;
+    --sidebar: #f6f7fa;
+    --ink: #202331;
+    --body: #454d61;
+    --muted: #626c80;
+    --line: #e1e5ed;
+    --accent: #3e54ba;
+    --selected: #e8edff;
+    --ready: #15805d;
+    --warning: #b14038;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+  .dark {
+    color-scheme: dark;
+    --paper: #1a1c21;
+    --sidebar: #21242b;
+    --ink: #eff1f8;
+    --body: #d2d7e2;
+    --muted: #aab2c1;
+    --line: #363b47;
+    --accent: #b2bfff;
+    --selected: #313a5c;
+    --ready: #72d4b3;
+    --warning: #ffaca6;
+  }
+  body { @apply bg-paper text-body; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; outline-style: solid; }
+  ::selection { background: var(--selected); color: var(--ink); }
+}
