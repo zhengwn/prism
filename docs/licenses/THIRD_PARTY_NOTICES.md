@@ -94,7 +94,7 @@ Desktop dependency records remain in the [desktop archive](../DESKTOP-ARCHIVE.md
 | light-my-request@6.8.4 | BSD-3-Clause | 0cc109fca1b0 |
 | longest-streak@3.1.0 | MIT | 4be46afa7981 |
 | lru-cache@11.6.6 | BlueOak-1.0.0 | 1a9975c75cfc |
-| lucide-react@0.460.0 | ISC | 092a9de2ea14 |
+| lucide-react@1.95.0 | ISC | ee35498e6684 |
 | markdown-table@3.1.0 | MIT | ea559213e0e9 |
 | mdast-util-find-and-replace@3.0.5 | MIT | ea559213e0e9 |
 | mdast-util-from-markdown@2.1.0 | MIT | ea559213e0e9 |
