@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 const read = file => readFileSync(file, 'utf8');
 const json = file => JSON.parse(read(file));
 const version = json('package.json').version;
+for (const obsolete of ['package-lock.json', 'python/uv.lock']) {
+  assert(!existsSync(obsolete), obsolete + ' belongs to the archived desktop workspace. Use pnpm here.');
+}
 assert.match(version, /^\d+\.\d+\.\d+$/);
 for (const parent of ['apps', 'packages']) {
   for (const item of readdirSync(parent, { withFileTypes: true })) {

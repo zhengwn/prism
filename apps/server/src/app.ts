@@ -1,13 +1,21 @@
 import fastifyStatic from '@fastify/static';
-import { PrismService, type Storage } from '@prism/core';
+import { Documents, OwnerAuth, PrismService, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
 import { createProbe } from '@prism/mcp';
 import Fastify from 'fastify';
 import { createRequire } from 'node:module';
+import { registerDocuments } from './documents.js';
+import { registerAuth } from './auth.js';
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
+declare module 'fastify' {
+  interface FastifyRequest {
+    ownerId: string | null;
+  }
+}
+
 interface AppOptions {
-  storage: Storage;
+  storage: Storage & { auth: AuthStore; documents: DocumentStore };
   webRoot?: string;
   protocolProbe?: boolean;
 }
@@ -15,6 +23,8 @@ interface AppOptions {
 export function buildApp({ storage, webRoot, protocolProbe }: AppOptions) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   const service = new PrismService(version, storage);
+  registerAuth(app, new OwnerAuth(storage.auth));
+  registerDocuments(app, new Documents(storage.documents));
   app.addHook('onClose', async () => service.close());
   app.get('/health', async (_request, reply) => {
     const result = service.health();

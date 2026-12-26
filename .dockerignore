@@ -5,15 +5,13 @@
 !.npmrc
 !tsconfig*.json
 !LICENSE
-!THIRD_PARTY_*
+!docs/licenses/THIRD_PARTY_*
 !apps/
 !apps/**
 !packages/
 !packages/**
 !tests/
 !tests/**
-!playwright.config.ts
-!vitest.config.ts
 **/node_modules
 **/dist
 **/*.tsbuildinfo

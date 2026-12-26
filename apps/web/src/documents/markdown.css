@@ -1,0 +1,22 @@
+.markdown { color: var(--body); line-height: 1.95; overflow-wrap: anywhere; }
+.markdown > * + * { margin-top: 1.1em; }
+.markdown :is(h1,h2,h3,h4,h5,h6) { font-weight: 650; line-height: 1.45; color: var(--ink); }
+.markdown h1 { font-size: 1.65em; }
+.markdown h2 { font-size: 1.38em; }
+.markdown h3 { font-size: 1.16em; }
+.markdown :not(:first-child):is(h1,h2,h3) { margin-top: 1.8em; }
+.markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.markdown ol { list-style: decimal; }
+.markdown ul { list-style: disc; }
+.markdown :is(ul,ol) { padding-inline-start: 1.5em; }
+.markdown .task-list-item { list-style: none; }
+.markdown input[type=checkbox] { margin-left: -1.4em; margin-right: .35em; }
+.markdown blockquote { padding-inline-start: 1em; color: var(--muted); border-left: 3px solid var(--accent); }
+.markdown :is(pre,code) { background: var(--sidebar); color: var(--ink); border-radius: 5px; }
+.markdown pre { overflow-x: auto; padding: 1em; line-height: 1.6; }
+.markdown code { font-size: .9em; }
+.markdown :not(pre) > code { padding: .16em .32em; }
+.markdown table { width: 100%; font-size: .94em; }
+.markdown th { background: var(--sidebar); text-align: start; }
+.markdown :is(th,td) { border: 1px solid var(--line); padding: .4em .8em; }
+.markdown hr { border-color: var(--line); }

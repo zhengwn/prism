@@ -1,0 +1,7 @@
+# Contributing · 参与开发
+
+从 [0.1.0 计划](PLAN-0.1.0.md)和[当前实现](ARCHITECTURE.md)开始。开发规范见 [AGENTS.md](../AGENTS.md)。请用虚构数据复验，安全问题按[安全报告](SECURITY.md)私下处理。
+
+Use Node 24.14+ within 24.x and pnpm 11.21.0. Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm licenses:check`, `pnpm exec playwright install chromium` and `pnpm test:e2e` from the root. Use temporary data directories. Include validation, changes to permissions and migration implications in the PR.
+
+修改依赖前请先讨论。更新依赖时一并运行 `pnpm licenses:refresh` 并核对[第三方声明](licenses/THIRD_PARTY_NOTICES.md)。当前开发分支基于 main 独立重建，旧版维护请从[归档](DESKTOP-ARCHIVE.md)恢复独立工作树。

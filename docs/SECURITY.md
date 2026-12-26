@@ -1,6 +1,8 @@
 # 安全报告 · Security policy
 
-Prism 自托管服务版 0.1.0 仅供本地工程验证，尚未实现登录和远程授权，不要公开部署。优先在当前开发版本复验问题，历史试用包没有持续安全更新承诺。
+Prism 自托管服务版 0.1.0 仅供本地工程验证。已有本机所有者登录，尚无远程授权、完整文档权限和生产部署保障，不要公开部署。优先在当前开发版本复验问题，历史试用包没有持续安全更新承诺。
+
+能写入服务数据目录或执行容器内命令的人具有恢复所有者访问的能力。请限制主机与数据卷访问，勿分享一次性码、Cookie 或数据库副本。若会话泄漏，使用[恢复访问](../README.md#首次登录与恢复访问)重置密码以撤销旧会话。仅生成恢复码不会撤销已有会话。
 
 ## 私下报告 · Report privately
 
@@ -20,6 +22,6 @@ Never attach real profiles, backups, raw logs, conversations, MCP configurations
 
 ## 范围 · Scope
 
-关注未经授权的访问、私人数据外发、旧库误用和恢复时的数据完整性。使用隔离目录。参见[当前实现](docs/ARCHITECTURE.md)和[部署设计](docs/design/deployment.md)。
+关注未经授权的访问、私人数据外发、旧库误用和恢复时的数据完整性。使用隔离目录。参见[当前实现](ARCHITECTURE.md)和[部署设计](design/deployment.md)。
 
 The service preview has no production authentication. Do not expose it publicly. Report unexpected access, data loss or data leaving your control.

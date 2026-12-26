@@ -1,8 +1,10 @@
 # Prism 文档目录
 
-**服务版 0.1.0 已完成工程初始化，尚未发布。** 先看[运行说明](../README.md)、[本版开发计划](PLAN-0.1.0.md)与[当前实现](ARCHITECTURE.md)。桌面版 1.0.0 的源码、测试、安装资料和验收记录见[归档与恢复](DESKTOP-ARCHIVE.md)。
+**服务版 0.1.0 已在本机验证文档读写、冲突处理与恢复，尚未发布。** 先看[运行说明](../README.md)、[本版开发计划](PLAN-0.1.0.md)与[当前实现](ARCHITECTURE.md)。桌面版 1.0.0 的源码、测试、安装资料和验收记录见[归档与恢复](DESKTOP-ARCHIVE.md)。
 
 ## 产品与设计
+
+[升级、备份与恢复](OPERATIONS.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](licenses/THIRD_PARTY_NOTICES.md) · [品牌资料](../assets/BRAND.md)
 
 | 想了解什么 | 文档 |
 | --- | --- |

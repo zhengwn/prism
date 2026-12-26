@@ -1,6 +1,6 @@
 # Prism — Logos & Icons
 
-> The [desktop icon master](prism-logo.svg) is separate from the [web and download-page mark](../../apps/web/public/favicon.svg). See the [brand guide](../../BRAND.md).
+> The [desktop icon master](prism-logo.svg) is separate from the [web and download-page mark](../../apps/web/public/favicon.svg). See the [brand guide](../BRAND.md).
 
 ## Files
 

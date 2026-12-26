@@ -2,11 +2,20 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
-import { buildApp } from '../apps/server/src/app.js';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { buildApp } from '../../apps/server/src/app.js';
+import { openStorage } from '../../packages/database/src/index.js';
 
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
-const storage = (ready = true) => ({ check: () => ready, close: vi.fn() });
+const { version } = createRequire(import.meta.url)('../../package.json') as { version: string };
+function storage(ready = true) {
+  const dir = mkdtempSync(join(tmpdir(), 'prism-server-'));
+  const db = openStorage(dir);
+  onTestFinished(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { ...db, check: () => ready, close: vi.fn(db.close) };
+}
 
 test('publishes minimal uncached health and closes the storage once', async () => {
   const db = storage();
@@ -40,7 +49,7 @@ test('only public build assets are reachable, MCP stays disabled', async () => {
   const app = buildApp({ storage: storage(), webRoot });
   try {
     expect((await app.inject('/')).body).toBe('Prism');
-    for (const path of ['/prism.db', '/.env', '/api/v1/documents', '/mcp']) {
+    for (const path of ['/prism.db', '/.env', '/backups/snapshot.sqlite', '/mcp']) {
       expect((await app.inject(path)).statusCode).toBe(404);
     }
     expect((await app.inject({ method: 'POST', url: '/mcp', payload: {} })).statusCode).toBe(404);

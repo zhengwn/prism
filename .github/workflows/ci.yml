@@ -29,7 +29,7 @@ jobs:
       - run: pnpm check
       - run: pnpm licenses:check
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm exec playwright test
+      - run: pnpm exec playwright test --config tests/playwright.config.ts
 
   container:
     runs-on: ubuntu-latest
@@ -41,11 +41,19 @@ jobs:
       - run: docker compose config --quiet
       - run: docker compose up --build --wait --wait-timeout 90
       - run: |
+          docker inspect --format '{{.Image}}' "$(docker compose ps -q prism)"
+          test "$(docker compose port prism 8787)" = "127.0.0.1:8787"
           curl -fsS http://127.0.0.1:8787/health
           curl -fsS http://127.0.0.1:8787/ | grep -q 'id="root"'
           docker compose exec -T prism test -s /data/prism.db
+          docker compose exec -T prism touch /data/ci-volume-marker
+          docker compose restart
+          docker compose up --wait --wait-timeout 90
+          docker compose exec -T prism test -f /data/ci-volume-marker
           docker compose down
           docker compose up --wait --wait-timeout 90
+          test "$(docker compose port prism 8787)" = "127.0.0.1:8787"
+          docker compose exec -T prism test -f /data/ci-volume-marker
           curl -fsS http://127.0.0.1:8787/health
       - if: always()
         run: docker compose down --volumes

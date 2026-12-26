@@ -3,7 +3,7 @@ description: Report a reproducible problem with synthetic data / 使用虚构数
 body:
   - type: markdown
     attributes:
-      value: "For security issues use SECURITY.md. 安全问题请私下报告。请勿上传日志原件、令牌、客户端配置、数据库或备份。"
+      value: "For security issues use docs/SECURITY.md. 安全问题请私下报告。请勿上传日志原件、令牌、客户端配置、数据库或备份。"
   - type: input
     id: version
     attributes:
