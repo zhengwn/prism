@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "noEmit": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tests.tsbuildinfo"
+  },
+  "include": ["**/*.ts"],
+  "references": [{ "path": "../apps/server" }, { "path": "../packages/database" }]
+}

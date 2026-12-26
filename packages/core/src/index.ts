@@ -21,3 +21,7 @@ export class PrismService {
     this.storage.close();
   }
 }
+
+export { OwnerAuth, sessionLifetime, type AuthStore } from './auth.js';
+
+export { Documents, PageError, type DocumentStore } from './documents.js';

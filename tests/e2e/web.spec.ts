@@ -1,0 +1,229 @@
+import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { buildApp } from '../../apps/server/dist/app.js';
+import { openStorage } from '../../packages/database/dist/index.js';
+
+let directory: string;
+let app: ReturnType<typeof buildApp>;
+let url: string;
+
+test.beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), 'prism-web-'));
+  app = buildApp({ storage: openStorage(directory), webRoot: resolve('apps/web/dist') });
+  url = await app.listen({ host: '127.0.0.1', port: 0 });
+});
+
+test.afterEach(async ({ context }) => {
+  // Close browser tabs and speculative connections before stopping the test server.
+  await context.close();
+  app?.server.closeAllConnections();
+  await app?.close();
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+function issueCode(purpose: 'setup' | 'recover') {
+  return execFileSync(process.execPath, ['apps/server/dist/owner.js', purpose], {
+    env: { ...process.env, PRISM_SERVER_DATA_DIR: directory }, encoding: 'utf8',
+  }).trim();
+}
+
+const password = randomBytes(24).toString('base64url');
+const username = '测试账户';
+
+async function createOwner(page: Page) {
+  await page.goto(url);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('设置所有者账户');
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+  await page.getByLabel('一次性码').fill(issueCode('setup'));
+  await page.getByLabel('用户名').fill(username);
+  await page.getByLabel('新密码', { exact: true }).fill(password);
+  await page.getByLabel('确认新密码').fill(password);
+  await page.getByRole('button', { name: '创建账户并登录' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
+}
+
+test('reads the built guide and retains language and theme', async ({ page }) => {
+  await createOwner(page);
+  await expect(page.getByRole('status')).toContainText('服务已就绪');
+  await page.getByText('服务版导览', { exact: true }).click();
+  await page.getByRole('link', { name: '文档与资料', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('文档与资料');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass('dark');
+  await page.getByLabel('浅色').click();
+  await page.getByLabel('语言').selectOption('en');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Documents and sources');
+  await expect(page.locator('html')).not.toHaveClass('dark');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('signs out, signs in and recovers from a fresh terminal code', async ({ page }) => {
+  await createOwner(page);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('登录 Prism');
+  await page.reload();
+  await page.getByLabel('用户名').fill(username);
+  await page.getByLabel('密码', { exact: true }).fill('incorrect');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('用户名或密码错误。');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.getByText('忘记密码？').click();
+  await page.getByRole('button', { name: 'Docker Compose' }).click();
+  await expect(page.locator('code')).toHaveText('docker compose exec prism node apps/server/dist/owner.js recover');
+  await page.getByLabel('一次性码').fill(issueCode('recover'));
+  const replacement = randomBytes(24).toString('base64url');
+  await page.getByLabel('新密码', { exact: true }).fill(replacement);
+  await page.getByLabel('确认新密码').fill(password);
+  await page.getByText('重置密码并登录').click();
+  await expect(page.getByRole('alert')).toHaveText('两次输入的密码不一致。');
+  await page.getByLabel('确认新密码').fill(replacement);
+  await page.getByText('重置密码并登录').click();
+  await expect(page.getByText(username)).toBeVisible();
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('登录 Prism');
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+});
+
+test('the access page retries a failed session check and stays readable in both themes', async ({ page }) => {
+  await page.route('**/api/v1/auth/session', route => route.abort(), { times: 1 });
+  await page.goto(url);
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await expect(page.getByText('Set up your account')).toBeVisible();
+  await expect(page.locator('html')).toHaveClass('dark');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByRole('button', { name: 'Docker Compose' }).click();
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('recovers when readiness fails', async ({ page }) => {
+  await page.route('**/health', route => route.abort(), { times: 1 });
+  await page.goto(url);
+  await expect(page.getByRole('status')).toHaveText('无法连接服务');
+  await page.getByLabel('重新检查服务').click();
+  await expect(page.getByRole('status')).toContainText('服务已就绪');
+});
+
+const example = [
+  '## 发布前', '', '- [x] 版本核对', '- 回滚演练', '',
+  '| 环境 | 状态 |', '| --- | --- |', '| 测试机 | 通过 |', '',
+  '```ts', "const label = 'Atlas';", '```', '',
+  '[说明](https://example.invalid/) ![示意图](https://example.invalid/private.png)',
+  '<script>window.unsafe = true</script>', '',
+].join('\n');
+
+async function createDocument(page: Page, title: string, markdown: string, root = false) {
+  await page.getByRole('main').getByRole('link', { name: root ? '新建文档' : '新建子文档', exact: true }).click();
+  await page.getByLabel('文档标题').fill(title);
+  await page.getByLabel('文档正文').fill(markdown);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+}
+
+test('writes nested pages, previews Markdown without remote loads and restarts with the same IDs', async ({ page }) => {
+  const external: string[] = [];
+  await page.route('https://example.invalid/**', r => { external.push(r.request().url()); return r.abort(); });
+  await createOwner(page);
+  await createDocument(page, '项目', '项目概览', true);
+  await createDocument(page, 'Atlas', 'Atlas 概览');
+  await createDocument(page, '发布检查清单', example);
+  const hash = new URL(page.url()).hash;
+  await expect(page.getByRole('table')).toContainText('测试机');
+  await expect(page.locator('pre code')).toContainText('Atlas');
+  await expect(page.locator('article script, article img')).toHaveCount(0);
+  await page.getByRole('button', { name: '收起「项目」' }).click();
+  await expect(page.getByRole('navigation').getByText('Atlas')).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe(hash);
+  await page.getByRole('button', { name: '展开「项目」' }).click();
+  await page.getByRole('navigation').getByText('Atlas', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Atlas');
+  await page.getByRole('article').getByText('发布检查清单', { exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect(page.getByLabel('文档正文')).toHaveValue(example);
+  await page.getByRole('button', { name: '预览' }).click();
+  await expect(page.getByRole('table')).toBeVisible();
+  await page.getByRole('button', { name: 'Markdown 源码' }).click();
+  await expect(page.getByLabel('文档正文')).toHaveValue(example);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText(/第 2 版/)).toBeVisible();
+  await page.getByText('退出登录').click();
+  await expect(page.getByLabel('用户名')).toBeVisible();
+  await page.goto('about:blank');
+  app.server.closeAllConnections();
+  await app.close();
+  app = buildApp({ storage: openStorage(directory), webRoot: resolve('apps/web/dist') });
+  url = await app.listen({ host: '127.0.0.1', port: 0 });
+  await page.goto(url + hash);
+  await page.getByLabel('用户名').fill(username);
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('发布检查清单');
+  await expect(page.getByRole('navigation').getByText('Atlas', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect(page.getByLabel('文档正文')).toHaveValue(example);
+  expect(external).toEqual([]);
+});
+
+test('two tabs reconcile a conflict without dropping drafts or submitting twice', async ({ page, context }) => {
+  await createOwner(page);
+  await createDocument(page, 'Atlas', '共同起点', true);
+  const second = await context.newPage();
+  await second.goto(page.url());
+  for (const tab of [page, second]) await tab.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByLabel('文档正文').fill('先保存的编辑');
+  await second.getByLabel('文档正文').fill('第二份草稿');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText(/第 2 版/)).toBeVisible();
+  await second.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(second.getByRole('alert')).toContainText('草稿已保留');
+  await expect(second.getByText('先保存的编辑')).toBeVisible();
+  await expect(second.getByLabel('文档正文')).toHaveValue('第二份草稿');
+  await second.getByRole('button', { name: '基于最新版继续编辑' }).click();
+  await second.getByLabel('文档正文').fill('合并后的内容');
+  await second.route('**/api/v1/documents/*', async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await second.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(second.getByRole('alert')).toContainText('重新保存');
+  await expect(second.getByLabel('文档正文')).toHaveValue('合并后的内容');
+  await second.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(second.getByText(/第 3 版/)).toBeVisible();
+  await expect(second.getByText('合并后的内容')).toBeVisible();
+});
+
+test('switching pages and a failed focus refresh preserve the current tab draft', async ({ page }) => {
+  await createOwner(page);
+  await createDocument(page, '首页', '开始', true);
+  await page.getByRole('main').getByText('新建子文档').click();
+  await page.getByLabel('文档标题').fill('实践记录');
+  await page.getByLabel('文档正文').fill('保留未保存的正文');
+  await page.getByRole('navigation').getByText('首页', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('首页');
+  await page.getByRole('navigation').getByText('实践记录').click();
+  await expect(page.getByLabel('文档正文')).toHaveValue('保留未保存的正文');
+  await page.route('**/api/v1/auth/session', r => r.abort(), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByLabel('文档正文')).toHaveValue('保留未保存的正文');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('实践记录');
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveClass('dark');
+});

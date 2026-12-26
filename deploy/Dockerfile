@@ -28,7 +28,7 @@ COPY --from=builder /opt/prism/packages/contracts/dist/ packages/contracts/dist/
 COPY --from=builder /opt/prism/packages/core/dist/ packages/core/dist/
 COPY --from=builder /opt/prism/packages/database/dist/ packages/database/dist/
 COPY --from=builder /opt/prism/packages/mcp/dist/ packages/mcp/dist/
-COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt ./
+COPY LICENSE docs/licenses/THIRD_PARTY_NOTICES.md docs/licenses/THIRD_PARTY_LICENSES.txt ./
 USER node
 EXPOSE 8787
 CMD ["node", "apps/server/dist/main.js"]

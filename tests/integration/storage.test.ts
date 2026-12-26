@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openStorage } from '../packages/database/src/index.js';
+import { openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
 const scratch: string[] = [];
 function tempDir() {
@@ -27,7 +27,52 @@ test('initialization is persistent, restart-safe, and closes the connection', ()
   const db = new DatabaseSync(join(dir, 'prism.db'), { readOnly: true });
   try {
     expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-    expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([{version: 1}]);
+    expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([{version: 1}, {version: 2}, {version: 3}]);
+  } finally {
+    db.close();
+  }
+});
+
+function schemaOne(dir: string) {
+  const db = new DatabaseSync(join(dir, 'prism.db'));
+  db.exec(`
+    PRAGMA application_id = 0x5052534d;
+    PRAGMA user_version = 1;
+    CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
+    INSERT INTO schema_migrations VALUES (1, 'initial');
+  `);
+  return db;
+}
+
+test('upgrades the service baseline once without overwriting migration history', () => {
+  const dir = tempDir();
+  schemaOne(dir).close();
+  expect(() => openStorage(dir)).toThrow(/db:upgrade/);
+  expect(upgradeStorage(dir)).toBeTruthy();
+  expect(upgradeStorage(dir)).toBeUndefined();
+  openStorage(dir).close();
+  openStorage(dir).close();
+  const db = new DatabaseSync(join(dir, 'prism.db'), { readOnly: true });
+  try {
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 1').get()?.applied_at).toBe('initial');
+    expect(db.prepare('SELECT * FROM users').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('rolls back an incomplete migration and refuses inconsistent history', () => {
+  const dir = tempDir();
+  const db = schemaOne(dir);
+  try {
+    db.exec('CREATE TABLE web_sessions (id INTEGER)');
+    expect(() => upgradeStorage(dir)).toThrow(/already exists/);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'users'").get()).toBeUndefined();
+    db.exec('DELETE FROM schema_migrations');
+    expect(() => openStorage(dir)).toThrow(/migration history/);
   } finally {
     db.close();
   }

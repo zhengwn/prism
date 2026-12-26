@@ -1,0 +1,69 @@
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import { sessionLifetime, type OwnerAuth } from '@prism/core';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+
+const name = 'prism_session';
+const cookieOptions = { path: '/api', httpOnly: true, sameSite: 'strict' } as const;
+const prefix = '/api/v1/auth/';
+const actions = ['login', 'setup', 'recover'] as const;
+const publicPaths = new Set([...actions, 'session', 'logout'].map(action => prefix + action));
+
+function localRequest(request: FastifyRequest) {
+  const { host, origin } = request.headers;
+  if (!host || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) return false;
+  const site = request.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+  const sameOrigin = origin === request.protocol + '://' + host;
+  if (request.method === 'GET' || request.method === 'HEAD') return !origin || sameOrigin;
+  return sameOrigin && request.headers['x-prism-request'] === 'web';
+}
+
+export function registerAuth(app: FastifyInstance, auth: OwnerAuth) {
+  app.register(cookie);
+  app.decorateRequest('ownerId', null);
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('X-Frame-Options', 'DENY').header('X-Content-Type-Options', 'nosniff');
+    if (!request.url.startsWith('/api/') && !request.routeOptions.url?.startsWith('/api/')) return;
+    reply.header('Cache-Control', 'no-store');
+    if (!localRequest(request)) return reply.code(403).send({ error: 'forbidden' });
+  });
+  // Every registered API route is private unless it is an explicit authentication endpoint.
+  app.addHook('preHandler', async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (!route?.startsWith('/api/') || publicPaths.has(route)) return;
+    const identity = auth.current(request.cookies[name]);
+    if (!identity) return reply.code(401).send({ error: 'unauthorized' });
+    request.ownerId = identity.id;
+  });
+
+  app.register(async api => {
+    api.setErrorHandler((error, _request, reply) => {
+      const status = error instanceof Error && 'statusCode' in error ? Number(error.statusCode) : 500;
+      if (status === 429) return reply.code(429).send({ error: 'limited' });
+      if (status >= 400 && status < 500) return reply.code(400).send({ error: 'invalid' });
+      return reply.code(503).send({ error: 'unavailable' });
+    });
+    await api.register(rateLimit, { global: false });
+    api.get(prefix + 'session', async request => auth.status(request.cookies[name]));
+    for (const action of actions) {
+      api.post(prefix + action, {
+        bodyLimit: 4096,
+        config: { rateLimit: { max: 5, timeWindow: 60_000 } },
+      }, async (request, reply) => {
+        const result = await auth.authenticate(action, request.body, request.cookies[name]);
+        if (typeof result === 'string') {
+          return reply.code(result === 'invalid' ? 400 : 401).send({ error: result });
+        }
+        return reply.setCookie(name, result.token, {
+          ...cookieOptions, secure: request.protocol === 'https', maxAge: sessionLifetime / 1000,
+        }).send(result.session);
+      });
+    }
+    api.post(prefix + 'logout', async (request, reply) => {
+      auth.logout(request.cookies[name]);
+      reply.clearCookie(name, cookieOptions);
+      return auth.status(undefined);
+    });
+  });
+}

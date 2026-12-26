@@ -11,6 +11,14 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/health': api, '/api': api },
+    cors: false,
+    // Do not expose the service data directory via Vite's workspace file server.
+    fs: {
+      allow: ['./', '../../node_modules/', '../../packages/contracts/dist/']
+        .map(path => fileURLToPath(new URL(path, import.meta.url))),
+      deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/*.db*', '**/*.sqlite*'],
+    },
+    // Keep the browser-facing Host so Fastify can compare it with Origin.
+    proxy: { '/health': api, '/api': { target: api, changeOrigin: false } },
   },
 });

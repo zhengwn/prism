@@ -11,3 +11,21 @@ export function isHealth(value: unknown): value is Health {
     && 'version' in value && typeof value.version === 'string'
     && 'status' in value && (value.status === 'ok' || value.status === 'unavailable');
 }
+
+export type Session =
+  | { state: 'setup' | 'anonymous' }
+  | { state: 'authenticated'; username: string; remainingMs: number };
+
+export function isSession(value: unknown): value is Session {
+  if (typeof value !== 'object' || !value || !('state' in value)) return false;
+  return value.state === 'setup' || value.state === 'anonymous'
+    || (value.state === 'authenticated' && 'username' in value && typeof value.username === 'string'
+      && 'remainingMs' in value && typeof value.remainingMs === 'number'
+      && Number.isSafeInteger(value.remainingMs) && value.remainingMs > 0);
+}
+
+export type AuthAction = 'setup' | 'recover' | 'login';
+export const passwordLimits = { min: 15, max: 128 } as const;
+export const usernameLimit = 64;
+
+export * from './documents.js';
