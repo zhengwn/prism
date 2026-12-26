@@ -1,0 +1,14 @@
+{
+  "name": "@prism/server",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@fastify/static": "11.0.0",
+    "@prism/contracts": "workspace:*",
+    "@prism/core": "workspace:*",
+    "@prism/database": "workspace:*",
+    "@prism/mcp": "workspace:*",
+    "fastify": "5.12.10"
+  }
+}

@@ -1,33 +1,7 @@
-# 参与 Prism 开发 · Contributing
+# Contributing · 参与开发
 
-欢迎使用中文或英文。请先阅读[产品定位](docs/PRODUCT.md)和[路线图](docs/ROADMAP.md)。安全问题请走[私密报告流程](SECURITY.md)。
+从 [0.1.0 计划](docs/PLAN-0.1.0.md)和[当前实现](docs/ARCHITECTURE.md)开始。开发规范见 [AGENTS.md](AGENTS.md)。请用虚构数据复验，安全问题按[安全报告](SECURITY.md)私下处理。
 
-Issues and pull requests are welcome in Chinese or English. For a feature, describe the task and what the user should be able to verify. For a bug, include the build, operating system, steps, expected result and actual result. Use synthetic examples.
+Use Node 24.14+ within 24.x and pnpm 11.21.0. Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm licenses:check`, `pnpm exec playwright install chromium` and `pnpm test:e2e` from the root. Use temporary data directories. Include validation, changes to permissions and migration implications in the PR.
 
-## 本地环境 · Setup
-
-Follow the [Chinese](README.md#quick-start) or [English](README.en.md#run-from-source) setup. Start a focused branch from `main`. Use a separate test profile for integration work. The default profile may contain real subscriptions and credentials. Never commit local databases, profiles, backups, provider keys, tokens, personal paths or raw logs.
-
-从 `main` 创建独立分支，一次 PR 处理一个问题。开发构建可能升级数据库。原生密钥库的路径与测试数据目录不一定相同，密钥测试请用[隔离探针](scripts/native_smoke.py)。不要让自动化测试读取真实钥匙串。
-
-## 复验 · Verification
-
-Run the relevant checks from the repository root after installing dependencies.
-
-| Area | Commands |
-| --- | --- |
-| Python | `uv run --project python --locked ruff check python` and `uv run --project python --locked pytest -q python/tests` |
-| Desktop UI | `npm run lint`, `npm test`, `npm run build` |
-| Rust | `cargo check --manifest-path src-tauri/Cargo.toml --all-targets` and `cargo test --manifest-path src-tauri/Cargo.toml --locked` |
-| Browser | Install Chromium with `npx playwright install chromium`, then run `npm run test:e2e`. These tests use a simulated Sidecar. |
-| Documentation and licenses | `npm run docs:check` and `npm run reference` |
-
-For native changes, build the appropriate trial package, then run `npm run test:package` and `npm run test:native`. The latter opens an isolated desktop window and may request an OS notification. See [the trial guide](docs/TRIAL.md#开发者复验).
-
-## 提交前 · Before opening a PR
-
-- Include a regression test for fixes. Cover migrations, restores and permission boundaries when affected.
-- Keep business logic in Python. Coordinate Pydantic and TypeScript fields. Keep Chinese and English strings, keyboard navigation and light/dark themes working. See [development conventions](AGENTS.md).
-- Document new data flows, external recipients and configuration defaults. Review third-party license changes with dependency updates.
-- Use a short Conventional Commits title. Explain what changed, how you tested it and what remains untested. Redact screenshots.
-- Only submit work you have the right to share under [GPL-3.0-or-later](LICENSE). Keep third-party credits and license files intact.
+修改依赖前请先讨论。更新依赖时一并运行 `pnpm licenses:refresh` 并核对[第三方声明](THIRD_PARTY_NOTICES.md)。当前开发分支基于 main 独立重建，旧版维护请从[归档](docs/DESKTOP-ARCHIVE.md)恢复独立工作树。

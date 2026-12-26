@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "prism": {
-      "command": "C:\\Users\\YOUR_NAME\\AppData\\Local\\Prism\\prism-sidecar.exe",
-      "args": ["mcp"]
-    }
-  }
-}
