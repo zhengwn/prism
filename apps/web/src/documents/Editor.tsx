@@ -60,8 +60,8 @@ export function Editor({ draft, busy, change, save, cancel }: Props) {
             {[latest, draft].map((version, index) => (
               <div key={index} className="min-w-0 rounded-lg border border-line bg-paper p-3">
                 <div className="text-xs text-muted">{t(index ? 'pages.mine' : 'pages.latest')}</div>
-                <strong className="my-2 block break-words">{version.title}</strong>
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-xs leading-6">{version.markdown}</pre>
+                <strong className="my-2 block wrap-break-word">{version.title}</strong>
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap wrap-break-word text-xs leading-6">{version.markdown}</pre>
               </div>
             ))}
           </div>
@@ -77,11 +77,11 @@ export function Editor({ draft, busy, change, save, cancel }: Props) {
         {t(tooLarge ? 'pages.large' : 'pages.' + draft.problem)}
       </p>}
       {preview ? <>
-        <h1 className="mb-8 break-words text-4xl font-bold text-ink">{title || t('pages.untitled')}</h1>
+        <h1 className="mb-8 wrap-break-word text-4xl font-bold text-ink">{title || t('pages.untitled')}</h1>
         <Preview source={markdown} />
       </> : <>
         <input autoFocus aria-label={t('pages.title')} placeholder={t('pages.untitled')} maxLength={titleLimit}
-          className="mb-6 w-full border-b border-line bg-transparent pb-5 text-3xl font-bold tracking-tight text-ink outline-none placeholder:text-muted focus:border-accent"
+          className="mb-6 w-full border-b border-line bg-transparent pb-5 text-3xl font-bold tracking-tight text-ink outline-hidden placeholder:text-muted focus:border-accent"
           value={title} disabled={busy} onChange={event => update({ title: event.target.value })} />
         <textarea aria-label={t('pages.body')} placeholder={t('pages.placeholder')}
           className="min-h-[48vh] w-full resize-y rounded-lg bg-transparent p-1 font-mono text-[15px] leading-7 text-ink placeholder:text-muted"

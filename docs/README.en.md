@@ -8,7 +8,7 @@ The preview supports owner sign-in and recovery, nested documents, Markdown sour
 
 ## Run from source
 
-Use Node.js 26 LTS and pnpm 11.21.0. From the repository root, run `nvm install` once and `nvm use` in new shells. Node 24.x from 24.14.0 is also tested.
+Use Node.js 26 LTS and pnpm 12.31.0. From the repository root, run `nvm install` once and `nvm use` in new shells. Node 24.x from 24.14.0 is also tested.
 
 ```sh
 pnpm install --frozen-lockfile

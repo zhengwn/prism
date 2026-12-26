@@ -11,7 +11,7 @@
 隔离测试 → MCP 资源探针 ────┘
 ```
 
-- apps/web 使用 React、TypeScript、Vite、Tailwind 和 i18next。导览是随 Web 构建的内容，不向用户数据库写入样例。健康状态从同源请求取得，可手动重试。
+- apps/web 使用 React、TypeScript、Vite 8、Tailwind CSS 4 和 i18next。通过 `@tailwindcss/vite` 构建样式，扫描范围和主题变量在 [globals.css](../apps/web/src/styles/globals.css) 中配置。导览随 Web 构建，不向用户数据库写入样例。健康状态从同源请求取得，可手动重试。
 - apps/server 用 Fastify 启动。普通进程绑定 127.0.0.1，开发容器在自身网络中监听，Compose 只向宿主机回环地址发布。Web 仅从 apps/web/dist 提供主页、图标和构建后的 JS/CSS。不得把数据卷作为静态根目录。
 - `GET /health` 成功返回 200，存储未就绪时返回 503。响应含 service、version 和 status，无数据路径、账户或凭据。数据库无法安全初始化时进程启动失败，不开放端口。
 - 默认运行时和容器使用 Node 26 LTS。packages/database 使用内置的 `node:sqlite`，优先使用 Node 26.11 起提供的 `Database`，兼容 Node 24 的 `DatabaseSync`。数据库名为 prism.db，系统标记为 PRSM。Schema 1 创建迁移记录，Schema 2 增加 users、owner_code 与 web_sessions。Schema 3 增加知识库、文档与修订。新实例从空库初始化。遇到早期服务库，启动会提示显式升级。升级命令先生成已验证副本再在事务内升级。启用 WAL 和外键。拒绝桌面版 data.db 所在目录、符号链接目标、已有的其他格式或高版本库。不会读取桌面凭据或走旧库升级流程。

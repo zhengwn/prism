@@ -14,11 +14,17 @@ function edit(page?: LibraryPage, parentId?: string): Draft {
   };
 }
 
+function withNewDraft(drafts: Record<string, Draft>, key: string) {
+  const [mode, parentId] = key.split('/');
+  if (mode !== 'new' || drafts[key]) return drafts;
+  return { ...drafts, [key]: edit(undefined, parentId) };
+}
+
 export function useLibrary({ run }: ReturnType<typeof useSession>) {
   const { t } = useLanguage();
   const [key, setKey] = useState(route);
   const [expanded, setExpanded] = useState(new Set<string>());
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState(() => withNewDraft({}, key));
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; path: LibraryPage[]; error?: string }>();
@@ -33,7 +39,13 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
   const dirty = Object.keys(drafts).length > 0;
 
   useEffect(() => {
-    const navigate = () => { setKey(route()); window.scrollTo(0, 0); };
+    const navigate = () => {
+      const next = route();
+      setKey(next);
+      setDrafts(all => withNewDraft(all, next));
+      setLoaded(current => current?.key === next ? current : undefined);
+      window.scrollTo(0, 0);
+    };
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
@@ -46,11 +58,7 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
   }, [dirty]);
 
   useEffect(() => {
-    if (creating) setDrafts(all => all[key] ? all : { ...all, [key]: edit(undefined, id) });
-    if (!target) {
-      setLoaded({ key, path: [] });
-      return;
-    }
+    if (!target) return;
     const controller = new AbortController();
     void readPath(target, controller.signal).then(items => {
       if (controller.signal.aborted) return;
@@ -66,7 +74,7 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
       setLoaded({ key, path: [], error: error instanceof RequestError && error.reason === 'missing' ? 'missing' : 'loadFailed' });
     });
     return () => controller.abort();
-  }, [key, target, creating, id, refresh, expired]);
+  }, [key, target, creating, refresh, expired]);
 
   useEffect(() => {
     const title = guide ? t(key + '.title') : draft?.title || page?.title || t(creating ? 'pages.new' : 'pages.library');
@@ -128,7 +136,7 @@ export function useLibrary({ run }: ReturnType<typeof useSession>) {
 
   return {
     key, guide, page, path, drafts, draft, dirty, saving, creating, refresh, expired,
-    error: loaded?.key === key ? loaded.error : undefined, loading: loaded?.key !== key,
+    error: loaded?.key === key ? loaded.error : undefined, loading: Boolean(target && loaded?.key !== key),
     retry: () => setRefresh(n => n + 1), start: () => change(edit(page)), change, save, cancel,
     tree: { current: page?.id ?? '', expanded, toggle },
   };

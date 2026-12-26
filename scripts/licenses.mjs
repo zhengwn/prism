@@ -4,12 +4,15 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const inventory = JSON.parse(execFileSync(process.execPath, [
-  process.env.npm_execpath, 'licenses', 'list', '--prod', '--json',
+// Run pnpm 12 directly and include production dependencies from every workspace.
+const inventory = JSON.parse(execFileSync(process.env.npm_execpath ?? 'pnpm', [
+  '-r', 'licenses', 'list', '--prod', '--json',
 ], { encoding: 'utf8' }));
+const packages = Object.values(inventory).flat();
+if (!packages.length) throw new Error('No runtime packages found. Install workspace dependencies first.');
 const rows = new Set();
 const texts = new Map();
-for (const item of Object.values(inventory).flat()) {
+for (const item of packages) {
   for (const path of item.paths) {
     const pkg = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'));
     const name = pkg.name + '@' + pkg.version;

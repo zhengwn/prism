@@ -1,6 +1,19 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+@source "../../index.html";
+@source "../**/*.{ts,tsx}";
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-sidebar: var(--sidebar);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-selected: var(--selected);
+  --color-ready: var(--ready);
+  --color-warning: var(--warning);
+}
 
 @layer base {
   :root {
@@ -31,6 +44,7 @@
     --warning: #ffaca6;
   }
   body { @apply bg-paper text-body; }
+  button:enabled, select:enabled { cursor: pointer; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; outline-style: solid; }
   ::selection { background: var(--selected); color: var(--ink); }
 }

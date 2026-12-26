@@ -46,15 +46,33 @@ async function createOwner(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
 }
 
+test('opening the editor directly allows a tree retry without losing input', async ({ page, context }) => {
+  await createOwner(page);
+  const editor = await context.newPage();
+  await editor.route(url => url.pathname === '/api/v1/documents', route => route.abort(), { times: 1 });
+  await editor.goto(url + '/#new');
+  await editor.getByLabel('文档标题').fill('直接打开');
+  await editor.getByLabel('文档正文').fill('待保存');
+  await editor.getByRole('button', { name: '载入失败，点击重试' }).click();
+  await expect(editor.getByRole('navigation').getByText('还没有文档')).toBeVisible();
+  await expect(editor.getByLabel('文档正文')).toHaveValue('待保存');
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(editor.getByRole('heading', { level: 1 })).toHaveText('直接打开');
+});
+
 test('reads the built guide and retains language and theme', async ({ page }) => {
   await createOwner(page);
   await expect(page.getByRole('status')).toContainText('服务已就绪');
   await page.getByText('服务版导览', { exact: true }).click();
   await page.getByRole('link', { name: '文档与资料', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('文档与资料');
+  const background = () => page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
+  const light = await background();
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveClass('dark');
+  await expect.poll(background).not.toBe(light);
   await page.getByLabel('浅色').click();
+  await expect.poll(background).toBe(light);
   await page.getByLabel('语言').selectOption('en');
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Documents and sources');
