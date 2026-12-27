@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowLeft, Check, FileStack, Plus, X } from 'lucide-react';
 import { metadataLimits as limits, type Template, type TemplateList, type TemplateWrite } from '@prism/contracts';
 import { editText, projectText } from '@prism/markdown';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { listTemplates, readTemplate, saveTemplate, templateAgents, TemplateError, type TemplateAgent } from './templateApi';
 
-type Props = { expired: () => void; onClose: () => void; onApply?: (template: Template) => void };
+export type ChooseTemplate = (apply: (item: Template) => void) => void;
+type Props = {
+  expired: () => void;
+  onClose: () => void;
+  onApply?: (template: Template) => void;
+  navigationGuardRef: RefObject<(() => boolean) | undefined>;
+};
 
 function Catalog({ expired, open, busy }: {
   expired: () => void;
@@ -86,12 +93,6 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
 }) {
   const { t } = useLanguage();
   const selected = new Set(draft.agentIds);
-  const names = new Set<string>();
-  const duplicate = new Set<string>();
-  for (const { name } of agents ?? []) {
-    if (names.has(name)) duplicate.add(name);
-    names.add(name);
-  }
   return <>
     <label className="block">{t('templates.name')}
       <input className={field} required maxLength={limits.name} value={draft.name}
@@ -119,13 +120,13 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
             agents.map(agent => <label className="flex cursor-pointer items-start gap-2" key={agent.id}>
               <input className="mt-1 accent-accent" type="checkbox" checked={selected.has(agent.id)} onChange={event =>
                 change({ agentIds: event.target.checked ? [...draft.agentIds, agent.id] : draft.agentIds.filter(id => id !== agent.id) })} />
-              <bdi className="wrap-anywhere">{agent.name}{duplicate.has(agent.name) && ' · ' + agent.id.slice(0, 8)}</bdi>
+              <bdi className="wrap-anywhere" title={agent.id}>{agentLabel(agent.name, agent.id)}</bdi>
             </label>)}
     </fieldset>
   </>;
 }
 
-export function Templates({ expired, onClose, onApply }: Props) {
+export function Templates({ expired, onClose, onApply, navigationGuardRef }: Props) {
   const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
@@ -165,12 +166,22 @@ export function Templates({ expired, onClose, onApply }: Props) {
     return () => controller.abort();
   }, [editing, attempt, expired]);
 
+  const canLeave = useCallback(() => {
+    if (busy && editing) return false;
+    return (!dirty && !unknown) || window.confirm(t(unknown ? 'templates.abandon' : 'templates.discard'));
+  }, [busy, editing, dirty, unknown, t]);
+
   useEffect(() => {
-    if (!dirty) return;
+    navigationGuardRef.current = canLeave;
+    return () => { navigationGuardRef.current = undefined; };
+  }, [navigationGuardRef, canLeave]);
+
+  useEffect(() => {
+    if (!dirty && !unknown && !(busy && editing)) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, unknown, busy, editing]);
 
   function reloadAgents() {
     setAgents(undefined);
@@ -196,7 +207,7 @@ export function Templates({ expired, onClose, onApply }: Props) {
   }
 
   function finish(close: boolean) {
-    if (busy || ((dirty || unknown) && !window.confirm(t(unknown ? 'templates.abandon' : 'templates.discard')))) return;
+    if (busy || !canLeave()) return;
     if (close) return onClose();
     setDraft(undefined);
     setDirty(false);

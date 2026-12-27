@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, onTestFinished, test } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
-import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
+import { Agents, Documents, markdownExport, OwnerAuth } from '../../packages/core/src/index.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
-import type { IssuedKey } from '../../packages/contracts/src/index.js';
+import type { AgentScope, IssuedKey } from '../../packages/contracts/src/index.js';
 
 const endpoint = '/api/v1/agents';
 const host = '127.0.0.1:8787';
@@ -13,9 +13,9 @@ const create = 'prism_create_document';
 const update = 'prism_update_document';
 const search = 'prism_search_documents';
 
-async function fixture() {
+async function fixture(vite = false) {
   const storage = openMemoryStorage();
-  const app = buildApp({ storage, localMcp: true });
+  const app = buildApp({ storage, localMcp: true, vite });
   onTestFinished(() => app.close());
   const docs = new Documents(storage.documents);
   const agents = new Agents(storage.agents);
@@ -56,6 +56,128 @@ async function fixture() {
   return { app, docs, agents, storage, owner, hidden, root, sibling, child, headers, post, issue, rpc, exchange, call, tools };
 }
 
+test('explicit Vite development uses the Web port for reading while the MCP endpoint stays on the API port', async () => {
+  const { issue, root, app, headers, call } = await fixture(true);
+  const { apiKey } = issue('write');
+  const web = 'http://127.0.0.1:5173';
+  expect((await app.inject({ url: endpoint, headers })).json().endpoint).toBe('http://' + host + '/mcp');
+  const pin = await call(apiKey, read, { document_id: root.id });
+  expect(pin.url).toBe(web + '/' + pin.referencePath);
+  const report = await call(apiKey, create, { parent_id: root.id, request_id: randomUUID(), body: '[pin](' + pin.url + ')' });
+  expect(report.url).toBe(web + '/' + report.referencePath);
+  const refs = await app.inject({ url: '/api/v1/documents/' + report.documentId + '/references', headers });
+  expect(refs.json()).toMatchObject({ readingOrigin: web, links: [{ documentId: root.id, version: 1 }] });
+  const history = await app.inject({ url: '/api/v1/documents/' + root.id + '/revisions/1', headers });
+  expect(history.json().readingOrigin).toBe(web);
+});
+
+test('MCP inferred titles normalize controls while preserving the original Markdown and explicit titles', async () => {
+  const { call, issue, root } = await fixture();
+  const { apiKey } = issue('create');
+  const body = 'Method\t\tDescription\r\nSteps\tTest';
+  const input = { parent_id: root.id, request_id: randomUUID(), body };
+  const created = await call(apiKey, create, input);
+  expect(created.state).toBe('accepted');
+  expect(await call(apiKey, create, input)).toEqual(created);
+  expect(await call(apiKey, read, { document_id: created.documentId })).toMatchObject({ title: 'Method Description', body });
+  expect(await call(apiKey, create, { ...input, request_id: randomUUID(), title: 'Invalid\ttitle' }))
+    .toEqual({ code: 'invalid_input' });
+});
+
+test('only independently granted snapshot links survive dynamic reads, paragraph edits and suggestion review', async () => {
+  const { call, issue, root, owner, docs } = await fixture();
+  const writer = issue('write');
+  const reviewer = issue('suggest');
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: 'Evidence', text: 'First', documentId: root.id, documentVersion: 1,
+  });
+  const late = issue('write');
+  const { snapshotUrl } = await call(writer.apiKey, 'prism_read_source', { source_id: source.id });
+  const path = '#source/' + source.id + '/snapshots/1';
+  const original = 'See [note](' + path + ') and [proof](' + snapshotUrl + ').';
+  const { documentId: document_id } = await call(writer.apiKey, create, {
+    request_id: randomUUID(), parent_id: root.id, title: 'Report', body: original,
+  });
+  const anchor = async (key: string) =>
+    (await call(key, 'prism_list_references', { document_id, kind: 'anchors' })).items[0].anchorId;
+  const replace = (key: string, anchor_id: string) => call(key, update, {
+    request_id: randomUUID(), document_id, base_revision: 1,
+    changes: { body: { op: 'replace_paragraph', anchor_id, text: 'Verified. ' + original } },
+  });
+  expect((await call(writer.apiKey, read, { document_id })).body).toBe(original);
+  const masked = await call(late.apiKey, read, { document_id });
+  expect(masked.body).toBe(original.replaceAll(path, '#unavailable'));
+  expect(await replace(late.apiKey, await anchor(late.apiKey))).toEqual({ code: 'unavailable' });
+  expect(await replace(writer.apiKey, await anchor(writer.apiKey))).toMatchObject({ revision: 2 });
+  const proposal = await call(reviewer.apiKey, 'prism_suggest_document', {
+    request_id: randomUUID(), document_id, base_revision: 2,
+    proposal: { kind: 'paragraph', anchor_id: await anchor(reviewer.apiKey), body: 'Recheck. ' + original },
+  });
+  expect(proposal.state).toBe('pending');
+  expect(docs.reviews.list(owner).items[0]?.canAccept).toBe(true);
+  const { sourceVersion, baseVersion } = docs.sources.permissions(owner, source.id);
+  docs.sources.grant(owner, source.id, { requestId: randomUUID(), agentId: reviewer.connection.id,
+    sourceVersion, baseVersion, access: 'none' });
+  expect(docs.reviews.list(owner).items[0]?.canAccept).toBe(false);
+  expect(() => docs.reviews.decide(owner, proposal.submissionId, {
+    requestId: randomUUID(), baseVersion: 2, decision: 'accept',
+  })).toThrow('conflict');
+  expect((await call(reviewer.apiKey, read, { document_id })).body).not.toContain(source.id);
+  expect((await call(writer.apiKey, read, { document_id })).body).toBe('Verified. ' + original);
+});
+
+test('document and source continuations bind the visible metadata as well as the text', async () => {
+  const { call, issue, owner, docs, root, child } = await fixture();
+  const { apiKey, connection } = issue('read');
+  const entry = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: 'Evidence', text: '🧪Original', documentId: root.id, documentVersion: 1,
+  });
+  const citation = { sourceId: entry.id, snapshot: 1, locator: 'p1' };
+  docs.write(owner, child.id, { requestId: randomUUID(), baseVersion: 1, citation });
+  const sourceArgs = { source_id: entry.id, snapshot: 1, max_chars: 1 };
+  const docArgs = { document_id: child.id, revision: 2, max_chars: 1 };
+  const first = await call(apiKey, read, docArgs);
+  const original = await call(apiKey, 'prism_read_source', sourceArgs);
+  expect(first.citations).toEqual([citation]);
+  expect(original.documents).toMatchObject([{ id: root.id }]);
+  const sourceNext = { ...sourceArgs, cursor: original.nextCursor };
+  expect((await call(apiKey, 'prism_read_source', sourceNext)).text).toBe('O');
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 1, title: 'Renamed' });
+  expect(await call(apiKey, 'prism_read_source', sourceNext)).toEqual({ code: 'cursor_changed' });
+  const docNext = { ...docArgs, cursor: first.nextCursor };
+  expect((await call(apiKey, read, docNext)).citations).toEqual([citation]);
+  const { baseVersion, sourceVersion } = docs.sources.permissions(owner, entry.id);
+  docs.sources.grant(owner, entry.id, { requestId: randomUUID(), baseVersion, sourceVersion, agentId: connection.id, access: 'none' });
+  expect(await call(apiKey, read, docNext)).toEqual({ code: 'cursor_changed' });
+  expect(await call(apiKey, 'prism_read_source', sourceNext)).toEqual({ code: 'unavailable' });
+  const masked = await call(apiKey, read, docArgs);
+  expect(masked).not.toHaveProperty('citations');
+  docs.reviews.confirm(owner, child.id, { requestId: randomUUID(), baseVersion: 2 });
+  expect(await call(apiKey, read, { ...docArgs, cursor: masked.nextCursor })).toEqual({ code: 'cursor_changed' });
+  expect((await call(apiKey, read, docArgs)).confirmed).toBe(true);
+});
+
+test('a removed change-page boundary returns cursor_changed instead of silently truncating the list', async () => {
+  const { app, headers, docs, root, issue, agents, owner } = await fixture();
+  const { apiKey, connection } = issue('create');
+  for (const title of ['First', 'Second', 'Third']) {
+    docs.write(agents.authenticate(apiKey), null, { requestId: randomUUID(), parentId: root.id, baseVersion: 0, title });
+  }
+  const url = '/api/v1/changes?limit=1&authorId=' + connection.id;
+  const first = (await app.inject({ url, headers })).json();
+  const next = () => app.inject({ url: url + '&after=' + first.next, headers });
+  expect((await next()).json().items).toHaveLength(1);
+  const id = first.items[0].documentId;
+  const { operation, baseVersion, treeVersion, sourceVersion, previewToken } = docs.trash.preview(owner, id, 'trash');
+  docs.trash.apply(owner, id, { requestId: randomUUID(), operation, baseVersion, treeVersion, sourceVersion, previewToken });
+  const stale = await next();
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json()).toEqual({ error: 'cursor_changed' });
+  const fresh = (await app.inject({ url, headers })).json();
+  expect(fresh.items[0].documentId).not.toBe(id);
+  expect(fresh.next).toBeTruthy();
+});
+
 test('architecture documents the actual MCP tools and registered HTTP routes', async () => {
   const architecture = readFileSync('docs/ARCHITECTURE.md', 'utf8');
   const { issue, tools } = await fixture();
@@ -84,6 +206,77 @@ test('architecture documents the actual MCP tools and registered HTTP routes', a
     }
     expect(app.hasRoute({ method, url }), method + ' ' + url).toBe(true);
   }
+});
+
+test('only the owner can audit live entry points, exceptions and independent grants for a specific connection', async () => {
+  const { app, headers, docs, owner, issue, agents, root, child, sibling } = await fixture();
+  const writer = issue('write', 'Atlas');
+  const other = issue('write', 'Atlas');
+  const id = writer.connection.id;
+  const scope = (agent = id, extra = {}) => app.inject({
+    url: endpoint + '/' + agent + '/scope', headers: { ...headers, ...extra },
+  });
+  const create = { baseVersion: 0, requestId: randomUUID() };
+  const add = (parentId: string, title: string) =>
+    docs.write(owner, null, { ...create, requestId: randomUUID(), parentId, title });
+  const reopened = add(child.id, 'Reopened');
+  add(reopened.id, 'Inherits read');
+  add(child.id, 'Hidden');
+  add(root.id, 'Inherits write');
+  const set = (doc: string, setting: 'read' | 'none' | 'inherit') => {
+    const { baseVersion, treeVersion } = docs.tree.permissions(owner, doc);
+    docs.tree.apply(owner, doc, 'permissions', { agentId: id, requestId: randomUUID(), baseVersion, treeVersion, setting });
+  };
+  set(child.id, 'none');
+  set(reopened.id, 'read');
+  set(sibling.id, 'read');
+  const material = docs.sources.write(owner, null, {
+    ...create, title: 'Evidence', text: 'Do not include in overview', documentId: sibling.id, documentVersion: 1,
+  });
+  const template = docs.templates.write(owner, null, {
+    ...create, requestId: randomUUID(), name: 'Steps', markdown: 'Do not include in overview', agentIds: [id],
+  });
+  const rule = { name: 'Verify', description: 'Verification', body: 'Do not include in overview' };
+  const released = docs.skills.write(owner, null, { ...rule, ...create, requestId: randomUUID(), action: 'publish', agentIds: [id] });
+  docs.skills.write(owner, released.id, { ...rule, name: 'Unpublished', baseVersion: 1, requestId: randomUUID(), action: 'draft' });
+  expect((await scope(id, { cookie: '', authorization: 'Bearer ' + writer.apiKey })).statusCode).toBe(401);
+  expect(() => docs.tree.agentScope(agents.authenticate(writer.apiKey), id)).toThrow('forbidden');
+  expect((await scope('missing')).statusCode).toBe(404);
+  const response = await scope();
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['cache-control']).toContain('no-store');
+  expect(response.body).not.toContain(writer.apiKey);
+  expect(response.body).not.toContain('Do not include');
+  const view = response.json<AgentScope>();
+  expect(view.visibleDocuments).toBe(5);
+  expect(view.documents).toHaveLength(4);
+  expect(view.documents).toEqual(expect.arrayContaining([
+    { id: root.id, title: root.title, entry: true, access: 'write', following: 1 },
+    { id: child.id, title: child.title, entry: false, access: 'none', following: 1 },
+    { id: reopened.id, title: reopened.title, entry: true, access: 'read', following: 1 },
+    { id: sibling.id, title: sibling.title, entry: true, access: 'read', following: 0 },
+  ]));
+  expect(view.sources).toEqual([{ id: material.id, title: 'Evidence', access: 'read' }]);
+  expect(view.templates).toEqual([{ id: template.id, name: 'Steps', version: 1 }]);
+  expect(view.skills).toEqual([{ id: released.id, name: 'Verify', release: 1 }]);
+  expect((await scope(other.connection.id)).json()).toMatchObject({
+    agentId: other.connection.id, visibleDocuments: 6, documents: [{ id: root.id, following: 5 }],
+    sources: [], templates: [], skills: [],
+  });
+  set(sibling.id, 'inherit');
+  const trash = docs.trash.preview(owner, root.id, 'trash');
+  const { operation, baseVersion, treeVersion, sourceVersion, previewToken } = trash;
+  docs.trash.apply(owner, root.id, { operation, baseVersion, treeVersion, sourceVersion, previewToken, requestId: randomUUID() });
+  docs.skills.write(owner, released.id, { baseVersion: 2, requestId: randomUUID(), action: 'disable' });
+  docs.templates.write(owner, template.id, {
+    name: 'Steps', markdown: '', baseVersion: 1, requestId: randomUUID(), agentIds: [],
+  });
+  expect((await scope()).json()).toEqual({
+    agentId: id, visibleDocuments: 0, documents: [], sources: view.sources, templates: [], skills: [],
+  });
+  agents.revoke(owner, id);
+  expect((await scope()).statusCode).toBe(404);
+  expect((await scope(other.connection.id)).statusCode).toBe(200);
 });
 
 test('only an authenticated owner can issue a scoped key and only that key opens MCP', async () => {
@@ -313,6 +506,20 @@ test('MCP rechecks source, document and file grants on reads, attachment retries
   expect((await call(reader.apiKey, read, { document_id: child.id })).citations).toEqual([citation]);
   const next = { source_id, base_version: 1, request_id: randomUUID(), text: '修订', title: '论文' };
   expect((await call(writer.apiKey, 'prism_append_source', next)).version).toBe(2);
+  const latest = await call(writer.apiKey, 'prism_list_sources', { document_id: child.id });
+  expect(latest.baseVersion).toBe(2);
+  expect(latest.sourceVersion).not.toBe(link.sourceVersion);
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual(link);
+  expect(await call(writer.apiKey, 'prism_link_source', { ...change, linked: false })).toEqual({ code: 'request_conflict' });
+  const unlink = { ...change, linked: false, request_id: randomUUID(), base_revision: 2, source_version: latest.sourceVersion };
+  const unlinked = await call(writer.apiKey, 'prism_link_source', unlink);
+  expect(unlinked).toEqual({ baseVersion: 2, sourceVersion: state.sourceVersion });
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual(link);
+  expect((await call(writer.apiKey, 'prism_list_sources', { document_id: child.id })).items).toEqual([]);
+  const relink = { ...change, request_id: randomUUID(), base_revision: 2, source_version: unlinked.sourceVersion };
+  expect(await call(writer.apiKey, 'prism_link_source', relink)).toEqual({ baseVersion: 2, sourceVersion: latest.sourceVersion });
+  expect(await call(writer.apiKey, 'prism_link_source', unlink)).toEqual(unlinked);
+  expect(await call(writer.apiKey, 'prism_list_sources', { document_id: child.id })).toEqual(latest);
   expect(await call(reader.apiKey, 'prism_read_source', { source_id, cursor: page.nextCursor })).toEqual({ code: 'cursor_changed' });
   expect((await call(reader.apiKey, 'prism_read_source', { source_id, snapshot: 1 })).text).toBe('🧪原文');
   for (const { connection, apiKey } of [writer, reader, maker]) {
@@ -323,6 +530,8 @@ test('MCP rechecks source, document and file grants on reads, attachment retries
     expect(await call(apiKey, read, { document_id: child.id })).not.toHaveProperty('citations');
   }
   expect(await call(writer.apiKey, update, request)).toEqual({ code: 'unavailable' });
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual({ code: 'unavailable' });
+  expect(await call(writer.apiKey, 'prism_link_source', unlink)).toEqual({ code: 'unavailable' });
   expect(await call(maker.apiKey, 'prism_collect_source', input)).toEqual({ code: 'unavailable' });
 });
 
@@ -422,6 +631,7 @@ test('independent A/B/C retain confirmation only on v2 and cannot replay a rever
   expect(v3).toEqual({
     state: 'accepted', documentId: document_id, revision: 3,
     url: 'http://127.0.0.1:8787/#doc/' + document_id + '/revisions/3',
+    referencePath: '#doc/' + document_id + '/revisions/3',
   });
   expect((await call(b.apiKey, read, { document_id })).body).toBe(fixed.replace(correct, text));
   expect(docs.read(owner, document_id).confirmedAt).toBeUndefined();
@@ -553,6 +763,61 @@ test('MCP snapshot links use the service address and preserve the untrusted sour
     url, snapshotUrl: path + '1', currentVersion: 2, text: '原始证据',
   });
   expect(await call(apiKey, 'prism_read_source', args)).toMatchObject({ url, snapshotUrl: path + '2', text: '修订证据' });
+});
+
+test('MCP browser URLs round-trip as internal citations only for this instance and include offline pins', async () => {
+  const { issue, call, root, storage, owner, app, headers, docs } = await fixture();
+  const { apiKey } = issue('write');
+  const submit = (title: string, body: string) => call(apiKey, create, {
+    parent_id: root.id, request_id: randomUUID(), title, body,
+  });
+  const original = await submit('Original', 'Only in the first version');
+  const id = original.documentId;
+  const origin = 'http://' + host;
+  const hash = '#doc/' + id + '/revisions/1';
+  expect(original).toMatchObject({ url: origin + '/' + hash, referencePath: hash });
+  const anchor_id = docs.references(owner, id).anchors[0]!.id;
+  const pinned = await call(apiKey, read, { document_id: id, anchor_id });
+  expect(pinned.referencePath).toBe(hash + '/anchors/' + anchor_id);
+  const source = docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0,
+    documentId: root.id, documentVersion: 1, title: 'Material', text: 'Old source' });
+  const evidence = await call(apiKey, 'prism_read_source', { source_id: source.id });
+  expect(evidence.snapshotPath).toBe('#source/' + source.id + '/snapshots/1');
+  const external = 'https://other.invalid/' + hash;
+  const body = '[pinned](' + pinned.url + ') [again](' + pinned.referencePath + ') [reference][old]\n\n'
+    + '[old]: ' + original.url + '\n\n[material](' + evidence.snapshotUrl + ') [outside](' + external + ')';
+  const report = await submit('Report', body);
+  const reportId = report.documentId;
+  await submit('Ignored', '[external](' + external + ') [path](' + origin + '/other/' + hash + ') `[code](' + original.url + ')`');
+  const refs = (document_id: string, kind: string) =>
+    call(apiKey, 'prism_list_references', { document_id, kind });
+  expect((await refs(reportId, 'links')).items).toMatchObject([
+    { documentId: id, anchorId: anchor_id, version: 1 }, { documentId: id, version: 1 },
+  ]);
+  expect((await refs(id, 'backlinks')).items).toHaveLength(2);
+  expect((await call(apiKey, 'prism_search', { related: { kind: 'document', id } })).items)
+    .toMatchObject([{ id: reportId }]);
+  const edit = await call(apiKey, update, { document_id: id, request_id: randomUUID(), base_revision: 1,
+    changes: { body: { op: 'replace_paragraph', anchor_id, text: 'New version' } } });
+  expect(edit.referencePath).toBe('#doc/' + id + '/revisions/2');
+  docs.sources.write(owner, source.id, { requestId: randomUUID(), baseVersion: 1, title: 'Material', text: 'New source' });
+  expect((await refs(reportId, 'links')).items).toEqual([]);
+  expect((await refs(id, 'backlinks')).items).toEqual([]);
+  const web = await app.inject({ url: '/api/v1/documents/' + id + '/references', headers });
+  expect(web.json().backlinks).toHaveLength(2);
+  const proxy = { ...headers, host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173' };
+  for (const path of ['/references', '/revisions/1']) {
+    const proxied = await app.inject({ url: '/api/v1/documents/' + id + path, headers: proxy });
+    expect(proxied.json().readingOrigin).toBe(origin);
+  }
+  expect(docs.read(owner, reportId).markdown).toBe(body);
+  const files = markdownExport(storage.documents, owner, origin);
+  const get = (path: string) => files.find(file => file.path.endsWith(path))?.content;
+  expect(get('history/documents/' + id + '/v1.md')).toContain('Only in the first version');
+  expect(get('history/sources/' + source.id + '/v1.md')).toContain('Old source');
+  expect(get(reportId + '.md')).toContain(external);
+  expect(get(reportId + '.md')).not.toContain(origin);
+  expect(get(reportId + '.md')).toContain('#prism-' + anchor_id);
 });
 
 test('the Atlas handoff examples in the MCP guide execute through the registered tools with real IDs', async () => {

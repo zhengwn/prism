@@ -80,7 +80,7 @@ export class Skills {
     const grant = typeof actor === 'string' ? undefined : actor.authorize();
     const library = this.store.library(typeof actor === 'string' ? actor : grant!.owner);
     if (!library) throw new PageError('missing');
-    return { library, grant, visible: grant && new Visibility(this.store.tree.topology(library, grant.id), grant.access) };
+    return { library, grant, visible: grant && Visibility.forAgent(this.store, library, grant.id, grant.access) };
   }
 
   private owner(actor: Actor) {

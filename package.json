@@ -10,7 +10,7 @@
     "pnpm": ">=12 <13"
   },
   "scripts": {
-    "dev": "tsc -b && concurrently -k -n types,api,web \"tsc -b -w --preserveWatchOutput\" \"node --watch apps/server/dist/main.js\" \"pnpm --filter @prism/web dev\"",
+    "dev": "tsc -b && concurrently -k -n types,api,web \"tsc -b -w --preserveWatchOutput\" \"node --watch apps/server/dist/main.js --vite\" \"pnpm --filter @prism/web dev\"",
     "dev:admin": "pnpm build && node scripts/dev-admin.mjs",
     "build": "tsc -b && pnpm --filter @prism/web build",
     "start": "node apps/server/dist/main.js",

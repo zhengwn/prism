@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import Markdown, { type ExtraProps, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { DocumentAnchor, DocumentLink } from '@prism/contracts';
-import { analyzeMarkdown, type parseMarkdown } from '@prism/markdown';
+import { analyzeMarkdown, internalPath, type parseMarkdown } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
 import { referencePath } from './referencePath';
 import './markdown.css';
@@ -33,31 +33,40 @@ function highlight(anchor: DocumentAnchor, bom: number): Rehype {
   return { handlers: { heading: render, paragraph: render } };
 }
 
-type Props = { source: string; links?: DocumentLink[] | undefined; anchor?: DocumentAnchor | undefined };
+type Props = { source: string; links?: DocumentLink[] | undefined; anchor?: DocumentAnchor | undefined; origin?: string | undefined };
 
-export function Preview({ source, links, anchor }: Props) {
+export function Preview({ source, links, anchor, origin }: Props) {
   const { t } = useLanguage();
   // react-markdown positions omit the initial BOM; the shared parser indexes the original source.
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
   const internal = useMemo(() => {
-    if (!links || !source.includes('#doc/')) return;
-    const targets = new Map(links.map(link => [referencePath(link.documentId, link.version, link.anchorId), link]));
-    const { links: occurrences } = analyzeMarkdown(source);
-    return new Map(occurrences.map(({ start, end, documentId, version, anchorId }) => {
+    if (!source.includes('#source/') && !(links && source.includes('#doc/'))) return;
+    const targets = new Map(links?.map(link => [referencePath(link.documentId, link.version, link.anchorId), link]));
+    const { links: occurrences, sourceLinks } = analyzeMarkdown(source, origin);
+    const hits = new Map<number, { end: number; path: string; target?: DocumentLink | undefined }>();
+    for (const { start, end, sourcePath } of sourceLinks) {
+      hits.set(start - bom, { end: end - bom, path: sourcePath });
+    }
+    if (links) for (const { start, end, documentId, version, anchorId } of occurrences) {
       const path = referencePath(documentId, version, anchorId);
-      return [start - bom, { end: end - bom, path, target: targets.get(path) }];
-    }));
-  }, [source, links, bom]);
+      hits.set(start - bom, { end: end - bom, path, target: targets.get(path) });
+    }
+    return hits;
+  }, [source, links, bom, origin]);
   if (!source) return <p className="text-muted">{t('pages.emptyBody')}</p>;
   return (
     <div className="markdown">
       <Markdown skipHtml remarkPlugins={[remarkGfm]} remarkRehypeOptions={anchor ? highlight(anchor, bom) : null} components={{
         img: ({ alt }) => <span className="text-muted">{t('pages.image', { alt: alt || '' })}</span>,
         a: ({ href, children, node }) => {
-          if (href && /^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+          const path = href && internalPath(href, origin);
           const hit = internal?.get(node?.position?.start.offset ?? -1);
-          if (!hit || hit.end !== node?.position?.end.offset || hit.path !== href) return <span>{children}</span>;
-          if (hit.target && !hit.target.missingAnchor) return <a href={hit.path}>{children}</a>;
+          if (!hit || hit.end !== node?.position?.end.offset || hit.path !== path) {
+            if (path?.startsWith('#source/') || path?.startsWith('#doc/')) return <span>{children}</span>;
+            if (href && /^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+            return <span>{children}</span>;
+          }
+          if (hit.path.startsWith('#source/') || (hit.target && !hit.target.missingAnchor)) return <a href={hit.path}>{children}</a>;
           return <span>{children}<small className="ml-1 text-warning">
             {t(hit.target ? 'refs.anchorUnavailable' : 'refs.unavailable')}
           </small></span>;

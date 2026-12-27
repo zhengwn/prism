@@ -19,7 +19,7 @@ export type SkillSummary = {
   rollbackFrom?: number;
 };
 export type SkillEntry = SkillSummary & SkillContent & { agentIds: string[] };
-export type SkillSuggestion = { id: string; agentName: string; release: number; text: string; createdAt: number };
+export type SkillSuggestion = { id: string; agentId: string; agentName: string; release: number; text: string; createdAt: number };
 export type SkillDetail = {
   entry: SkillEntry;
   versions: SkillSummary[];

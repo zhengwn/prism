@@ -17,7 +17,7 @@ export type RevisionSummary = Pick<LibraryPage, 'version' | 'title' | 'authorId'
   restoredFrom?: number;
   restoreReason?: string;
 };
-export type HistoricalPage = LibraryPage & RevisionSummary & { currentVersion: number };
+export type HistoricalPage = LibraryPage & RevisionSummary & { currentVersion: number; readingOrigin?: string };
 export type RevisionList = { items: RevisionSummary[]; next: number | null; currentVersion: number };
 export type RestoreRevision = { requestId: string; baseVersion: number; sourceVersion: number; reason?: string };
 export const restoreReasonLimit = 500;

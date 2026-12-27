@@ -194,6 +194,46 @@ test('the outline remains optional and supports live and fixed links when the cl
   await expect(address).toHaveValue(url + '/' + hash + '/anchors/' + section);
   await outline.getByRole('button', { name: '复制「验证范围」在第 2 版的固定链接' }).click();
   await expect(address).toHaveValue(url + '/' + hash + '/revisions/2/anchors/' + section);
+  await outline.getByRole('button', { name: '复制「验证范围」在第 2 版的站内引用路径' }).click();
+  await expect(address).toHaveValue(hash + '/revisions/2/anchors/' + section);
   await outline.getByRole('link', { name: /验证范围/ }).click();
   await expect(highlighted(page)).toHaveText('验证范围');
+});
+
+test('the reader recognizes only literal source paths, including references and full browser links', async ({ page, library }) => {
+  const { docs, owner, url, note } = library;
+  const source = docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0, title: '资料', text: '原始摘录' });
+  const path = '#source/' + source.id + '/snapshots/1';
+  const encoded = path.replace('#', '&#35;');
+  const markdown = ['[正常][ref]', '[完整](' + url + '/' + path + ')', '[实体](' + encoded + ')',
+    '[完整实体](' + url + '/' + encoded + ')', '[ref]: ' + path].join('\n\n');
+  docs.write(owner, note.id, { requestId: randomUUID(), baseVersion: 1, markdown });
+  await page.goto(url + '/#doc/' + note.id);
+  await expect(body(page).getByRole('link', { name: '完整', exact: true })).toHaveAttribute('href', path);
+  await expect(body(page).getByRole('link', { name: '正常' })).toHaveAttribute('href', path);
+  await expect(body(page).getByRole('link')).toHaveCount(2);
+  await body(page).getByRole('link', { name: '正常' }).click();
+  await expect(page.locator('article')).toContainText('原始摘录');
+});
+
+test('pasting the browser revision URL opens an internal pin and records a backlink', async ({ page, library }) => {
+  const { target, note, url } = library;
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  const path = '#doc/' + target.id + '/revisions/1';
+  await page.goto(url + '/' + path);
+  await button(page, '复制站内引用路径').click();
+  await expect(page.getByRole('textbox', { name: '复制站内引用路径' })).toHaveValue(path);
+  await button(page, '复制版本链接').click();
+  const full = await page.getByRole('textbox', { name: '复制版本链接' }).inputValue();
+  expect(full).toBe(url + '/' + path);
+  await page.goto(url + '/#doc/' + note.id);
+  await button(page, '编辑').click();
+  await button(page, 'Markdown 源码').click();
+  await page.getByLabel('文档正文').fill('[同实例](' + full + ') [外部](https://example.invalid/' + path + ')');
+  await button(page, '保存').click();
+  await expect(body(page).getByRole('link', { name: '同实例' })).toHaveAttribute('href', path);
+  await expect(body(page).getByRole('link', { name: '外部' })).toHaveAttribute('target', '_blank');
+  await body(page).getByRole('link', { name: '同实例' }).click();
+  await expect(body(page)).toContainText('仅在测试机 A 验证。');
+  await expect(page.getByRole('region', { name: '反向链接' })).toContainText(note.title);
 });

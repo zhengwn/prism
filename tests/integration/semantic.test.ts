@@ -193,6 +193,68 @@ test('the passage budget reports partial recall and a second pass finishes the r
   expect([...indexed, ...fake.calls.slice(1).flat()]).toEqual(['大文档', ...lines, cause]);
 });
 
+test('paging a partial search leaves new semantic hits for a fresh search', async () => {
+  const fake = model();
+  const { docs, page } = fixture(fake);
+  const literal = page(query, '');
+  const match = page('已索引的线索', evidence);
+  const lines = Array.from({ length: 100 }, (_, i) => '合成记录 ' + i);
+  const late = page('后续线索', [...lines, cause].join('\n\n'));
+  const first = await docs.discovery.run(owner, { ...hybrid, limit: 1 });
+  expect(first).toMatchObject({ semantic: 'partial', total: 2, items: [{ id: literal.id }], next: expect.any(String) });
+  const next = { ...hybrid, cursor: first.next };
+  fake.calls.length = 0;
+  const second = await docs.discovery.run(owner, next);
+  expect(second).toMatchObject({ semantic: 'partial', total: 2, items: [{ id: match.id }], next: null });
+  expect(fake.calls).toEqual([[query]]);
+  expect(await docs.discovery.run(owner, next)).toEqual(second);
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({
+    semantic: 'ready', total: 3, items: [{ id: literal.id }, { id: late.id }, { id: match.id }],
+  });
+  await expect(docs.discovery.run(owner, next)).rejects.toThrow('cursor_changed');
+});
+
+test('an unchanged result list survives indexing progress and model fallback between pages', async () => {
+  const fake = model();
+  let offline = false;
+  const { docs, page } = fixture({
+    ...fake,
+    async embed(texts) {
+      if (offline) throw new Error('offline');
+      return fake.embed(texts);
+    },
+  });
+  page(query, '');
+  const other = page(query + '？', '');
+  page('无关记录', Array.from({ length: 100 }, (_, i) => '合成记录 ' + i).join('\n\n'));
+  const request = { ...hybrid, limit: 1 };
+  const first = await docs.discovery.run(owner, request);
+  expect(first).toMatchObject({ semantic: 'partial', total: 2, next: expect.any(String) });
+  const next = { ...request, cursor: first.next };
+  expect(await docs.discovery.run(owner, request)).toEqual({ ...first, semantic: 'ready' });
+  const second = await docs.discovery.run(owner, next);
+  expect(second).toMatchObject({ semantic: 'ready', items: [{ id: other.id }], next: null });
+  offline = true;
+  expect(await docs.discovery.run(owner, next)).toEqual({ ...second, semantic: 'unavailable' });
+});
+
+test('a change in semantic ordering invalidates the cursor even if the same items still match', async () => {
+  let changed = false;
+  const { docs, page } = fixture({
+    key: 'changing-query',
+    async embed(texts) {
+      return texts.map(text => direction(changed && text === query ? evidence : text));
+    },
+  });
+  const first = page('复盘', cause);
+  const second = page('记录', evidence);
+  const result = await docs.discovery.run(owner, { ...hybrid, limit: 1 });
+  expect(result).toMatchObject({ total: 2, items: [{ id: first.id }], next: expect.any(String) });
+  changed = true;
+  await expect(docs.discovery.run(owner, { ...hybrid, cursor: result.next })).rejects.toThrow('cursor_changed');
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({ total: 2, items: [{ id: second.id }, { id: first.id }] });
+});
+
 test('a malformed passage batch keeps lexical matches and never seeds the next search with invalid vectors', async () => {
   const fake = model();
   const { docs, page, storage } = fixture({
@@ -212,6 +274,58 @@ test('a malformed passage batch keeps lexical matches and never seeds the next s
     semantic: 'ready', total: 1, items: [{ id: report.id, field: 'semantic' }],
   });
   expect(fake.calls).toEqual([[query], ['复盘', cause]]);
+});
+
+test('six content batches and a query check live credentials without re-reading all 200 documents', async () => {
+  const fake = model();
+  const { docs, page, reader, storage } = fixture(fake);
+  const root = page('Atlas', 'Overview');
+  for (let i = 1; i < 200; i++) page('Atlas ' + i, 'Case ' + i, root.id);
+  const { actor } = reader(root.id);
+  const auth = vi.spyOn(actor, 'authorize');
+  const read = vi.spyOn(storage.documents, 'read');
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const request = { query: 'Atlas', mode: 'hybrid', limit: 1 };
+  const first = await docs.discovery.run(actor, request);
+  expect(first).toMatchObject({ total: 200, semantic: 'partial', next: expect.any(String) });
+  expect(fake.calls).toHaveLength(7);
+  expect(auth.mock.calls.length).toBeGreaterThanOrEqual(2 * fake.calls.length);
+  expect(candidates).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(200);
+  await docs.discovery.run(actor, { ...request, cursor: first.next });
+  expect(candidates).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(400);
+});
+
+test('concurrent changes recheck the relevant view without invalidating unrelated searches', async () => {
+  const provider = paused(1);
+  const { docs, page, reader, storage } = fixture(provider);
+  const report = page('Report', cause);
+  const { actor } = reader(report.id);
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const pending = docs.discovery.run(actor, hybrid);
+  await provider.started;
+  page('Private', 'Hidden content');
+  provider.release();
+  expect(await pending).toMatchObject({ total: 1, items: [{ id: report.id }] });
+  expect(candidates).toHaveBeenCalledTimes(2);
+  expect(provider.calls.flat()).not.toContain('Hidden content');
+});
+
+test('a move during embedding invalidates a scoped query before another batch', async () => {
+  const provider = paused(1);
+  const { docs, page } = fixture(provider);
+  const root = page('Atlas', '');
+  const child = page('Report', cause, root.id);
+  const pending = docs.discovery.run(owner, { ...hybrid, rootId: root.id });
+  await provider.started;
+  const { treeVersion, baseVersion, previewToken } = docs.tree.preview(owner, child.id, { parentId: null });
+  docs.tree.apply(owner, child.id, 'move', {
+    treeVersion, baseVersion, previewToken, parentId: null, acceptExpansion: false, requestId: randomUUID(),
+  });
+  provider.release();
+  await expect(pending).rejects.toThrow('cursor_changed');
+  expect(provider.calls).toEqual([[query]]);
 });
 
 test('a revoked agent cannot send the next batch or retry the search', async () => {

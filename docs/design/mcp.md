@@ -64,6 +64,8 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 ## 资料与附件的接入边界
 
+在浏览器打开文档和快照时使用 `url` 和 `snapshotUrl`。写进 Prism Markdown 时优先使用 `referencePath` 和 `snapshotPath`，避免更换服务地址后引用失效。要把原文作为证据，提交结构化 `citation` 并注明快照和定位。可见引文、关联列表或确认状态在分段读取时发生变化，收到 `cursor_changed` 后应从头读取。
+
 可以用属性说明“用户复述”等出处。实际取得的独立材料通过 `prism_collect_source` 收录，文件通过 `prism_upload_attachment` 顺序分块上传。读取资料时，`url` 是外部原始链接，`snapshotUrl` 是当前读取的 Prism 固定快照链接。
 
 | 操作 | 请求者需要说明什么 | 服务端应保证什么 |
@@ -159,6 +161,7 @@ A 可用 `prism_get_template` 读取已获准使用的 `experience` 模板，也
   "state": "accepted",
   "documentId": "install-review",
   "revision": 1,
+  "referencePath": "#doc/install-review/revisions/1",
   "url": "https://wiki.example.invalid/#doc/install-review/revisions/1"
 }
 ```
@@ -185,6 +188,7 @@ A 按返回的 ID 回读首版，核对成功后再报告链接。若返回 `pen
   "body": "仅在 Apple Silicon 测试机 A 上验证了首次离线启动。Windows 和升级安装未验证。",
   "truncated": false,
   "nextCursor": null,
+  "referencePath": "#doc/install-review/revisions/2/anchors/verification",
   "url": "https://wiki.example.invalid/#doc/install-review/revisions/2/anchors/verification"
 }
 ```
@@ -238,6 +242,7 @@ C 回读第二版，保留用户明确的设备范围，用新请求标识提交
   "state": "accepted",
   "documentId": "install-review",
   "revision": 3,
+  "referencePath": "#doc/install-review/revisions/3",
   "url": "https://wiki.example.invalid/#doc/install-review/revisions/3"
 }
 ```

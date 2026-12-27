@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import type { TrashEntry, TrashPreview, TrashRequest } from '@prism/contracts';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { RequestError } from './api';
 import type { Draft } from './Editor';
@@ -107,8 +108,8 @@ function Impact({ preview }: { preview: TrashPreview }) {
       <h3 className="font-semibold text-ink">{t(removing ? 'trash.lose' : 'trash.regain')}</h3>
       {preview.connections.length === 0 && <p className="mt-2 text-muted">{t('trash.noConnections')}</p>}
       <ul className="mt-1 divide-y divide-line">
-        {preview.connections.map((item, index) => <li key={index} className="flex flex-wrap justify-between gap-2 py-2">
-          <bdi className="min-w-0 wrap-anywhere">{item.name}</bdi>
+        {preview.connections.map(item => <li key={item.agentId} className="flex flex-wrap justify-between gap-2 py-2">
+          <bdi className="min-w-0 wrap-anywhere">{agentLabel(item.name, item.agentId)}</bdi>
           <span className="text-muted">{t('trash.count', { total: item.count })}</span>
         </li>)}
       </ul>

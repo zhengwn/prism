@@ -12,6 +12,7 @@ export type PagePermissions = TreeBase & {
     agentId: string;
     name: string;
     access: AgentAccess;
+    suggestOnly?: true;
     setting: PageSetting;
     effective: EffectiveAccess;
     inheritedAccess: EffectiveAccess;
@@ -29,14 +30,19 @@ export type MovePreview = TreeBase & {
   from: DocumentRef | null;
   to: DocumentRef | null;
   subtreeSize: number;
+  attachments: number;
+  sources: number;
   expands: boolean;
   changes: {
     document: DocumentRef;
     agentId: string;
     agentName: string;
+    suggestOnly?: true;
     before: EffectiveAccess;
     after: EffectiveAccess;
     setting: PageSetting;
+    attachments: { id: string; name: string }[];
+    sources: (DocumentRef & { linked: boolean; cited: boolean; access: EffectiveAccess })[];
   }[];
 };
 export type MoveRequest = TreeBase & {
@@ -56,7 +62,7 @@ export type TrashPreview = DocumentRef & TreeBase & {
   count: number;
   sourceVersion: number;
   previewToken: string;
-  connections: { name: string; count: number }[];
+  connections: { agentId: string; name: string; count: number }[];
   sources: number;
   attachments: number;
 };

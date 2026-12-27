@@ -280,7 +280,7 @@ test.each(['removed', 'expired', 'narrowed', 'revoked', 'past grant expiry'])(
   const dir = temporaryDirectory();
   const gate = pause();
   let calls = 0;
-  const { authorize, exchange, mcp, form, agents, owner } = await fixture(dir, undefined, {
+  const { authorize, exchange, mcp, form, agents, owner, browser } = await fixture(dir, undefined, {
     embedding: {
       key: 'test',
       async embed(texts) {
@@ -305,7 +305,10 @@ test.each(['removed', 'expired', 'narrowed', 'revoked', 'past grant expiry'])(
   expect(response).toContain('unauthorized');
   expect(response).not.toContain('Atlas');
   expect(calls).toBe(1);
-  expect(agents.list(owner)[0]?.revokedAt !== null).toBe(change === 'revoked');
+  const inactive = change === 'revoked' || change === 'past grant expiry';
+  const [connection] = agents.list(owner);
+  expect(connection!.revokedAt !== null).toBe(inactive);
+  expect((await browser('/api/v1/agents/' + connection!.id + '/scope')).status).toBe(inactive ? 404 : 200);
   if (change !== 'narrowed') expect((await mcp(tokens.access_token)).status).toBe(401);
 });
 

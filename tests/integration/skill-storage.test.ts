@@ -149,8 +149,8 @@ test('suggestions bind to an authorized release and retain the original agent af
   agents.replace('owner', 'c', null, 11);
   expect(() => propose(2, 'c', 'revoked')).toThrow();
   expect(skills.suggestions(library, draft.id)).toEqual([
-    { id: 'C', text: '建议C', release: 2, agentName: '修订助手', createdAt: 2 },
-    { id: 'B', text: '建议B', release: 1, agentName: '整理助手', createdAt: 1 },
+    { id: 'C', text: '建议C', release: 2, agentId: 'c', agentName: '修订助手', createdAt: 2 },
+    { id: 'B', text: '建议B', release: 1, agentId: 'b', agentName: '整理助手', createdAt: 1 },
   ]);
   expect(skills.suggestions(other, draft.id)).toEqual([]);
 });

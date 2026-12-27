@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { metadataFields, type LibraryPage, type TrashPreview } from '@prism/contracts';
+import { metadataFields, type LibraryPage, type Template, type TrashPreview } from '@prism/contracts';
 import type { useSession } from '@/auth/useSession';
 import { useLanguage } from '@/hooks/useLanguage';
 import { readPath, RequestError, savePage } from './api';
@@ -67,6 +67,10 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   const searching = mode === 'search';
   const skills = mode === 'skills';
   const formDirty = useRef(false);
+  // Keep the template editor separate from the page editor, which may unmount
+  // during a refresh (for example if another tab temporarily trashes the page).
+  const [templates, setTemplates] = useState<{ apply?: (item: Template) => void }>();
+  const templateGuard = useRef<(() => boolean) | undefined>(undefined);
   const setFormDirty = useCallback((dirty: boolean) => { formDirty.current = dirty; }, []);
   const creating = mode === 'new';
   const target = (mode === 'doc' || creating) && id ? id : null;
@@ -79,7 +83,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   const dirty = Object.keys(drafts).length > 0;
 
   useEffect(() => {
-    if ((!mcp && key !== 'trash') || saving || oauth || trashAction) return;
+    if ((!mcp && key !== 'trash' && revision === undefined) || saving || oauth || trashAction) return;
     let pending: number | undefined;
     const refreshOnReturn = () => {
       if (document.hidden || pending !== undefined) return;
@@ -95,16 +99,18 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
       document.removeEventListener('visibilitychange', refreshOnReturn);
       if (pending !== undefined) window.cancelAnimationFrame(pending);
     };
-  }, [mcp, saving, oauth, key, trashAction]);
+  }, [mcp, saving, oauth, key, revision, trashAction]);
 
   useEffect(() => {
     const navigate = () => {
       const next = route();
-      if (next !== key && (!leaveEvidence() || (formDirty.current && !window.confirm(t(skills ? 'skills.discard' : 'sources.discard'))))) {
+      if (next !== key && (templateGuard.current?.() === false || !leaveEvidence()
+          || (formDirty.current && !window.confirm(t(skills ? 'skills.discard' : 'sources.discard'))))) {
         history.replaceState(null, '', '#' + key);
         return;
       }
       if (next !== key) {
+        setTemplates(undefined);
         setFormDirty(false);
         setTrashAction(undefined);
       }
@@ -237,7 +243,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   }
 
   return {
-    evidence, trashAction, setTrashAction,
+    evidence, trashAction, setTrashAction, templates, setTemplates, templateGuard,
     trashSaved: () => {
       setTrashAction(undefined);
       setRefresh(n => n + 1);

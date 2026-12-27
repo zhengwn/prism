@@ -13,7 +13,7 @@ import { registerAgents } from './agents.js';
 import type { OAuthStore } from '@prism/database';
 import { registerOAuth } from './oauth.js';
 import { registeredClients, type OAuthClient } from './oauth-clients.js';
-import { registerGateway, type Gateway } from './gateway.js';
+import { readingOrigin, registerGateway, type Gateway } from './gateway.js';
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
@@ -30,6 +30,7 @@ interface AppOptions {
   embedding?: EmbeddingProvider | undefined;
   maxAttachmentBytes?: number;
   webRoot?: string;
+  vite?: boolean;
   protocolProbe?: boolean;
   localMcp?: boolean;
   oauthRedirectUri?: string;
@@ -39,7 +40,7 @@ interface AppOptions {
 }
 
 export function buildApp({ storage, exportStatus, backend, embedding, maxAttachmentBytes, webRoot, protocolProbe, localMcp = false, oauthRedirectUri,
-    oauthClients, gateway, gatewayMcp = false }: AppOptions) {
+    oauthClients, gateway, gatewayMcp = false, vite = false }: AppOptions) {
   if ((protocolProbe && (localMcp || gateway)) || (gateway && (localMcp || storage.temporary)) || (gatewayMcp && !gateway)) {
     throw new Error('Incompatible local, test or gateway configuration.');
   }
@@ -50,7 +51,16 @@ export function buildApp({ storage, exportStatus, backend, embedding, maxAttachm
   const service = new PrismService(version, storage);
   const target = storage.documents.delivery.target();
   if (target && backend?.fingerprint !== target) throw new Error('Configure the current S3 target or switch back to local storage offline.');
-  const documents = new Documents(storage.documents, maxAttachmentBytes, embedding, backend);
+  // The development browser uses Vite. MCP and OAuth still use the bound API port.
+  function port() {
+    const address = app.server.address();
+    return address && typeof address !== 'string' ? address.port : 8787;
+  }
+  const origins = {
+    api: () => readingOrigin(port(), gateway?.origin),
+    web: () => readingOrigin(port(), gateway?.origin, vite),
+  };
+  const documents = new Documents(storage.documents, maxAttachmentBytes, embedding, backend, origins.web);
   const current = registerAuth(app, new OwnerAuth(storage.auth), storage.temporary, localMcp || gatewayMcp, gateway?.origin);
   registerDocuments(app, documents);
   app.register(async routes => {
@@ -77,7 +87,7 @@ export function buildApp({ storage, exportStatus, backend, embedding, maxAttachm
   if (localMcp || gatewayMcp) {
     const agents = new Agents(storage.agents);
     const oauth = clients && registerOAuth(app, agents, storage.auth, storage.oauth, clients, gateway?.origin);
-    registerAgents(app, agents, documents, version, oauth, gateway?.origin);
+    registerAgents(app, agents, documents, version, origins, oauth, gateway?.origin);
   }
   app.addHook('onClose', async () => {
     try { documents.attachments.close(); } finally { service.close(); }

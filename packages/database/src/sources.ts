@@ -2,6 +2,7 @@ import type { SQLOutputValue } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentAccess, Citation, EffectiveAccess, SourceSnapshot, SourceSummary } from '@prism/contracts';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 
 export function createSourceTables(db: Database) {
   db.exec(`
@@ -182,11 +183,14 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
   const fields = `p.source_id, p.version, p.title, p.url, p.author, p.published, p.collected_at, p.owner_id,
     p.agent_id, a.name AS agent_name, p.text<>'' AS has_text`;
   const collector = 'LEFT JOIN agent_connections a ON a.library_id=p.library_id AND a.id=p.agent_id';
+  const head = db.prepare(`SELECT p.title, p.version FROM sources s
+    JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=s.current_version
+    WHERE s.library_id=? AND s.id=?`);
   const get = db.prepare(`SELECT ${fields}, p.text FROM sources s
     JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=coalesce(?, s.current_version)
     ${collector} WHERE s.library_id=? AND s.id=?`);
-  const readers = `FROM source_permissions g JOIN agent_connections c
-    ON c.library_id=g.library_id AND c.id=g.agent_id AND c.revoked_at IS NULL`;
+  const readers = `FROM source_permissions g JOIN ${activeConnections} c
+    ON c.library_id=g.library_id AND c.id=g.agent_id`;
   // The source ID scan precedes the snapshot lookup. Avoid sorting or collecting full texts in memory.
   const visible = `WITH visible AS (
     SELECT s.id,s.current_version FROM sources s WHERE s.library_id=$library AND ($agent IS NULL OR EXISTS (
@@ -201,6 +205,15 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     WHERE EXISTS (SELECT 1 FROM source_snapshots p
       WHERE p.library_id=$library AND p.source_id=v.id AND p.identity=$identity)
     ORDER BY v.id LIMIT 1`);
+  // Older file-only snapshots sometimes hashed just the newly added files.
+  // Compare all bindings of each visible version, retaining repeated hashes.
+  const duplicateFiles = db.prepare(`${visible} SELECT v.id, p.text FROM visible v
+    CROSS JOIN source_snapshots p ON p.library_id=$library AND p.source_id=v.id
+    WHERE p.url='' AND (
+      SELECT json_group_array(a.sha256 ORDER BY a.sha256) FROM attachment_bindings b
+      JOIN attachments a ON a.library_id=b.library_id AND a.id=b.attachment_id
+      WHERE b.library_id=$library AND b.kind='source' AND b.target_id=v.id AND b.version=p.version
+    )=$hashes ORDER BY v.id`);
   const create = db.prepare('INSERT INTO sources(library_id, id, current_version) VALUES (?, ?, 1)');
   const advance = db.prepare('UPDATE sources SET current_version=? WHERE library_id=? AND id=? AND current_version=?');
   const append = db.prepare(`INSERT INTO source_snapshots
@@ -208,6 +221,10 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const access = db.prepare(`SELECT g.access ${readers} WHERE g.library_id=? AND g.source_id=? AND g.agent_id=?`);
   const grants = db.prepare(`SELECT g.agent_id, g.access ${readers} WHERE g.library_id=? AND g.source_id=? ORDER BY g.agent_id`);
+  const grantsFor = db.prepare(`SELECT g.source_id, p.title, g.access ${readers}
+    JOIN sources s ON s.library_id=g.library_id AND s.id=g.source_id
+    JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=s.current_version
+    WHERE g.library_id=? AND g.agent_id=? ORDER BY p.title, g.source_id`);
   const grant = db.prepare(`INSERT INTO source_permissions(library_id, source_id, agent_id, access)
     VALUES (?, ?, ?, ?) ON CONFLICT(library_id, source_id, agent_id) DO UPDATE SET access=excluded.access`);
   const revoke = db.prepare('DELETE FROM source_permissions WHERE library_id=? AND source_id=? AND agent_id=?');
@@ -223,6 +240,11 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const state = db.prepare('SELECT source_version FROM libraries WHERE id=?');
   return {
+    head(library: string, id: string) {
+      const row = head.get(library, id);
+      if (!row) throw new Error('Missing associated source.');
+      return { title: String(row.title), version: Number(row.version) };
+    },
     get(library: string, id: string, version?: number): SourceSnapshot | undefined {
       const row = get.get(version ?? null, library, id);
       return row && { ...summary(row), text: String(row.text) };
@@ -246,7 +268,13 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
       }
       return items;
     },
-    duplicate(library: string, agentId: string | null, identity: string) {
+    duplicate(library: string, agentId: string | null, identity: string | readonly string[]) {
+      if (typeof identity !== 'string') {
+        for (const row of duplicateFiles.iterate({ library, agent: agentId, hashes: JSON.stringify(identity) })) {
+          if (!String(row.text).trim()) return String(row.id);
+        }
+        return undefined;
+      }
       const row = duplicate.get({ library, agent: agentId, identity });
       return row && String(row.id);
     },
@@ -263,6 +291,11 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     },
     grants(library: string, id: string) {
       return grants.all(library, id).map(row => ({ agentId: String(row.agent_id), access: permission(row) }));
+    },
+    grantsFor(library: string, agent: string) {
+      return grantsFor.all(library, agent).map(row => ({
+        id: String(row.source_id), title: String(row.title), access: permission(row),
+      }));
     },
     grant(library: string, id: string, agentId: string, value: EffectiveAccess) {
       if (value === 'none') revoke.run(library, id, agentId);

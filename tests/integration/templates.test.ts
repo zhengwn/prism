@@ -92,6 +92,28 @@ async function fixture() {
   return { dir, db, owner, docs, agents, root, issue, get, post, patch, save, rpc, call };
 }
 
+test('a body or title edit cannot reinitialize cleared fields from the same template', async () => {
+  const { save, docs, owner, patch } = await fixture();
+  const first = await save(input({ fields: ['Windows'] }));
+  const template = pointer(first);
+  const doc = docs.write(owner, null, { requestId: randomUUID(), title: '验证', template, baseVersion: 0 });
+  const edit = async (baseVersion: number, fields: object) => {
+    const result = await patch(documents + '/' + doc.id, { template, baseVersion, requestId: randomUUID(), ...fields });
+    expect(result.statusCode).toBe(200);
+    return result.json<LibraryPage>();
+  };
+  expect(doc.properties).toEqual([{ name: 'Windows', state: 'unset' }]);
+  expect((await edit(1, { properties: [] })).properties).toBeUndefined();
+  expect((await edit(2, { markdown: '仅验证测试机 A' })).properties).toBeUndefined();
+  expect((await edit(3, { title: '补充验证' })).properties).toBeUndefined();
+  expect(docs.reviews.changes(owner).items.find(row => row.version === 3)?.changes).toEqual(['body']);
+  expect((await docs.discovery.run(owner, { property: { name: 'Windows' } })).total).toBe(0);
+  const next = await save(input({ baseVersion: 1, fields: ['Linux'] }), first.id);
+  expect((await edit(4, { template: pointer(next) })).properties).toEqual([{ name: 'Linux', state: 'unset' }]);
+  docs.restore(owner, doc.id, { requestId: randomUUID(), baseVersion: 5, sourceVersion: 2 });
+  expect((await edit(6, { title: '已恢复' })).properties).toBeUndefined();
+});
+
 test('templates default to private, enforce the owner session and hide foreign grants, versions and cursors', async () => {
   const { get, post, patch, db, docs, agents, issue, call } = await fixture();
   const writer = issue('write');
@@ -268,6 +290,7 @@ test('MCP requires both template access and document rights and retries survive 
   expect(saved).toEqual({
     state: 'accepted', documentId: document_id, revision: 2,
     url: 'http://127.0.0.1:8787/#doc/' + document_id + '/revisions/2',
+    referencePath: '#doc/' + document_id + '/revisions/2',
   });
   expect(await call(writer, update, change)).toEqual(saved);
   expect(await call(writer, update, { ...change, changes: { tags: [] } })).toEqual({ code: 'request_conflict' });

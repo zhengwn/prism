@@ -86,6 +86,77 @@ test('a failed initial snapshot copy cannot leave a directory that opens as an e
   }
 });
 
+test('restore excludes startup and a second restore even before its in-directory marker exists', async () => {
+  const { dir } = await fixture();
+  const backup = backupStorage(dir);
+  const failed = join(dir, 'failed-marker');
+  const marker = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(path => {
+    expect(path).toBe(join(failed, 'restoring.sqlite'));
+    expect(() => openStorage(failed)).toThrow(/Incomplete restore/);
+    expect(() => openStorage(failed, { create: false })).toThrow(/Incomplete restore/);
+    expect(() => restoreStorage(backup, failed)).toThrow();
+    throw new Error('marker write failed');
+  });
+  try {
+    expect(() => restoreStorage(backup, failed)).toThrow('marker write failed');
+  } finally {
+    marker.mockRestore();
+  }
+  expect(() => openStorage(failed)).toThrow(/Incomplete restore/);
+  expect(fs.readdirSync(failed)).toEqual([]);
+  const retry = join(dir, 'new-attempt');
+  restoreStorage(backup, retry);
+  openStorage(retry, { create: false }).close();
+});
+
+test('restore publication refuses to replace a file that appeared after the initial reservation', async () => {
+  const { dir } = await fixture();
+  const backup = backupStorage(dir);
+  const target = join(dir, 'raced');
+  const file = join(target, 'prism.db');
+  const link = fs.linkSync;
+  const race = vi.spyOn(fs, 'linkSync').mockImplementationOnce((source, destination) => {
+    expect(destination).toBe(file);
+    writeFileSync(file, 'independent content', { flag: 'wx' });
+    link(source, destination);
+  });
+  try {
+    expect(() => restoreStorage(backup, target)).toThrow(/EEXIST/);
+  } finally {
+    race.mockRestore();
+  }
+  expect(fs.readFileSync(file, 'utf8')).toBe('independent content');
+  expect(() => openStorage(target)).toThrow(/Incomplete restore/);
+  expect(() => upgradeStorage(target)).toThrow(/Incomplete restore/);
+});
+
+test('maintenance commands never initialize a missing instance or an empty database', () => {
+  const dir = temp();
+  const missing = join(dir, 'missing');
+  const run = (data: string, command: string, ...args: string[]) =>
+    spawnSync(process.execPath, ['apps/server/dist/' + command + '.js', ...args], {
+      env: { PRISM_SERVER_DATA_DIR: data, PRISM_EXPORT_DIR: join(dir, 'export') }, timeout: 10000, encoding: 'utf8',
+    });
+  for (const [command, ...args] of [
+    ['maintenance', 'attachments', 'verify'], ['maintenance', 'attachments', 'local'],
+    ['maintenance', 'attachments', 's3'], ['maintenance', 'export'], ['owner', 'recover'],
+  ]) {
+    const result = run(missing, command!, ...args);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Service database does not exist');
+    expect(existsSync(missing)).toBe(false);
+  }
+  const file = join(dir, 'prism.db');
+  writeFileSync(file, '');
+  expect(run(dir, 'maintenance', 'attachments', 'verify').status).toBe(1);
+  expect(fs.statSync(file).size).toBe(0);
+  const prepared = join(dir, 'prepared');
+  openStorage(prepared).close();
+  const verified = run(prepared, 'maintenance', 'attachments', 'verify');
+  expect(verified.status).toBe(0);
+  expect(verified.stdout).toContain('verified files 0');
+});
+
 test('a recovered library keeps restore sources, reasons and author history but not the original grant', async () => {
   const { dir, storage, user, page, pages } = await fixture();
   const manager = new Agents(storage.agents);

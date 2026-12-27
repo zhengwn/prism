@@ -100,7 +100,8 @@ export class Documents {
   readonly skills: Skills;
   readonly reviews: Reviews;
 
-  constructor(private readonly store: DocumentStore, maxBytes?: number, embedding?: EmbeddingProvider, backend?: ObjectBackend) {
+  constructor(private readonly store: DocumentStore, maxBytes?: number, embedding?: EmbeddingProvider, backend?: ObjectBackend,
+      private readonly readingOrigin?: () => string) {
     this.tree = new DocumentTree(store);
     this.trash = new Trash(store);
     this.skills = new Skills(store);
@@ -112,7 +113,7 @@ export class Documents {
         : { requestId, replace: { anchorId: proposal.anchorId, markdown: proposal.markdown }, baseVersion: proposal.baseVersion };
       return this.commit(owner, creating ? null : proposal.documentId, pageInput(raw, creating, true), proposal);
     });
-    this.discovery = new Search(store, embedding);
+    this.discovery = new Search(store, embedding, readingOrigin);
     this.templates = new Templates(store);
     this.attachments = new Attachments(store, maxBytes, backend);
     this.sources = new Sources(store, this.tree, this.attachments);
@@ -124,7 +125,7 @@ export class Documents {
     const library = this.store.library(owner);
     if (!library) throw new PageError('missing');
     if (!('id' in identity)) return { library, owner };
-    const visibility = new Visibility(this.store.tree.topology(library, identity.id), identity.access);
+    const visibility = Visibility.forAgent(this.store, library, identity.id, identity.access);
     return { library, owner, grant: identity, visibility };
   }
 
@@ -179,7 +180,10 @@ export class Documents {
     if (revision !== current.version && (scope.grant || !this.store.references.target(scope.library, id, revision))) {
       throw new PageError('missing');
     }
-    return references(this.store.references, scope.library, id, revision, current.version, scope.visibility);
+    const origin = this.readingOrigin?.();
+    const result = references(this.store.references, scope.library, id, revision, current.version, scope.visibility, origin);
+    if (!scope.grant && origin) result.readingOrigin = origin;
+    return result;
   }
 
   lookup(actor: Actor, query: Record<string, unknown>) {
@@ -209,7 +213,8 @@ export class Documents {
     const page = current.version === number ? current : this.page(scope, id, number);
     const [entry] = this.store.history(scope.library, id, number + 1, 1);
     if (entry?.version !== number) throw new PageError('missing');
-    return { ...page, ...entry, currentVersion: current.version };
+    return { ...page, ...entry, currentVersion: current.version,
+      ...(this.readingOrigin && { readingOrigin: this.readingOrigin() }) };
   }
 
   restore(actor: Actor, id: string, body: unknown): LibraryPage {
@@ -306,7 +311,7 @@ export class Documents {
 
   write(actor: Actor, id: string | null, body: unknown): LibraryPage {
     const input = pageInput(body, id === null, typeof actor !== 'string');
-    return this.store.transaction(() => this.commit(actor, id, input));
+    return this.attachments.transaction(() => this.commit(actor, id, input));
   }
 
   private commit(actor: Actor, id: string | null, input: ReturnType<typeof pageInput>, proposal?: Proposal) {
@@ -337,6 +342,9 @@ export class Documents {
     if (current && current.version !== input.baseVersion) throw new PageError('conflict', current);
     const template = input.template && this.store.templates.get(library, grant?.id ?? null, input.template.id, input.template.version);
     if (input.template && !template) throw new PageError('missing');
+    // Web saves include the existing template pointer even after all fields were removed.
+    const defaults = template && (template.id !== current?.template?.id || template.version !== current.template.version)
+      ? template.fields : [];
     const markdown = input.replace
       ? editParagraph(this.store, library, current!, input.replace, scope.visibility).markdown
       : input.append === undefined
@@ -351,7 +359,7 @@ export class Documents {
       version: input.baseVersion + 1, title: input.title ?? current?.title ?? template!.name, markdown,
       ...metadataSnapshot({
         tags: input.tags ?? current?.tags ?? [],
-        properties: input.properties ?? current?.properties ?? template?.fields.map(name => ({ name, state: 'unset' })) ?? [],
+        properties: input.properties ?? current?.properties ?? defaults.map(name => ({ name, state: 'unset' })),
         ...(current?.template && { template: current.template }),
         ...(input.template && { template: input.template }),
       }),

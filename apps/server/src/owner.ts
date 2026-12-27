@@ -6,7 +6,7 @@ if ((purpose !== 'setup' && purpose !== 'recover') || process.argv.length !== 3)
   throw new Error('Usage: node apps/server/dist/owner.js setup|recover');
 }
 
-const storage = serverStorage();
+const storage = serverStorage({ create: purpose === 'setup' });
 try {
   const code = new OwnerAuth(storage.auth).issueCode(purpose);
   if (code) {

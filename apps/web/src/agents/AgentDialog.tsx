@@ -3,6 +3,8 @@ import { Bot, Check, Copy, KeyRound, X } from 'lucide-react';
 import type { AgentConnection, AgentDirectory, IssuedKey, LibraryPage } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import { AgentFields } from './AgentFields';
+import { ConnectionScope } from './ConnectionScope';
+import { agentLabel } from './identity';
 import { request } from './api';
 
 function CopyValue({ label, value }: { label: string; value: string }) {
@@ -41,6 +43,7 @@ export function AgentDialog({ page, onClose, expired }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [directory, setDirectory] = useState<AgentDirectory>();
   const [issued, setIssued] = useState<IssuedKey>();
+  const [expanded, setExpanded] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -69,6 +72,7 @@ export function AgentDialog({ page, onClose, expired }: Props) {
       const path = action === 'create' ? '' : '/' + encodeURIComponent(id) + '/' + action;
       const response = await request<IssuedKey | AgentConnection>('/agents' + path, AbortSignal.timeout(10000), input);
       const connection = 'connection' in response ? response.connection : response;
+      setExpanded(undefined);
       setDirectory({ ...directory, items: [connection, ...directory.items.filter(item => item.id !== connection.id)] });
       if ('apiKey' in response) setIssued(response);
     } catch (reason) {
@@ -88,7 +92,7 @@ export function AgentDialog({ page, onClose, expired }: Props) {
 
   function manage(action: 'rotate' | 'revoke', item: AgentConnection) {
     const prompt = (item.rootTrashed ? 'trash.' : 'agents.') + action + 'Confirm';
-    if (window.confirm(t(prompt, { name: item.name, title: item.rootTitle }))) {
+    if (window.confirm(t(prompt, { name: agentLabel(item.name, item.id), title: item.rootTitle }))) {
       void submit(action, item.id, {});
     }
   }
@@ -112,7 +116,7 @@ export function AgentDialog({ page, onClose, expired }: Props) {
           <section>
             <h3 className="flex items-center gap-2 font-semibold text-ink"><KeyRound size={16} />{t('agents.ready')}</h3>
             <p className="mt-2 wrap-anywhere">
-              {issued.connection.name} · {issued.connection.rootTrashed ? t('trash.initial') :
+              <bdi>{agentLabel(issued.connection.name, issued.connection.id)}</bdi> · {issued.connection.rootTrashed ? t('trash.initial') :
                 t('agents.initial') + ' ' + issued.connection.rootTitle}
               {' · '}{t('agents.maximum', { access: t('agents.' + (issued.connection.suggestOnly ? 'suggest' : issued.connection.access)) })}
             </p>
@@ -137,9 +141,10 @@ export function AgentDialog({ page, onClose, expired }: Props) {
           </a>}
           <h3 className="border-t border-line pt-5 font-semibold text-ink">{t('agents.all')}</h3>
           {!directory.items.length && <p className="mt-3 text-muted">{t('agents.empty')}</p>}
-          {directory.items.map(item => <div key={item.id} className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="wrap-anywhere font-medium text-ink">{item.name}</p>
+          {directory.items.map(item => <div key={item.id} className="mt-4 flex flex-wrap items-center justify-between gap-3"
+            role="group" aria-label={agentLabel(item.name, item.id)}>
+            <div className="min-w-0 flex-[1_1_12rem]">
+              <p className="wrap-anywhere font-medium text-ink"><bdi title={item.id}>{agentLabel(item.name, item.id)}</bdi></p>
               {item.oauthClientId && <p className="mt-1 wrap-anywhere text-xs text-muted">
                 {t('oauth.label')} · <bdi dir="ltr">{item.oauthClientId}</bdi>
               </p>}
@@ -152,9 +157,12 @@ export function AgentDialog({ page, onClose, expired }: Props) {
               </p>
             </div>
             {item.revokedAt !== null ? <span className="text-xs text-muted">{t('agents.revoked')}</span> : <>
+              <button disabled={busy || error} aria-expanded={expanded === item.id} className="text-accent hover:underline"
+                onClick={() => setExpanded(expanded === item.id ? undefined : item.id)}>{t('agents.currentScope')}</button>
               {!item.oauthClientId && <button disabled={busy || error} className="text-accent hover:underline"
                 onClick={() => manage('rotate', item)}>{t('agents.rotate')}</button>}
               <button disabled={busy || error} className="text-warning hover:underline" onClick={() => manage('revoke', item)}>{t('agents.revoke')}</button>
+              {expanded === item.id && <ConnectionScope agent={item} expired={expired} close={onClose} />}
             </>}
           </div>)}
           <CopyValue label={t('agents.endpoint')} value={directory.endpoint} />

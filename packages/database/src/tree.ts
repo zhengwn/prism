@@ -1,5 +1,6 @@
 import type { SQLOutputValue } from 'node:sqlite';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 
 export function createTreeTables(db: Database) {
   db.exec(`
@@ -111,17 +112,17 @@ function node(row: Record<string, SQLOutputValue>) {
 export function treeStore(db: Database) {
   const topology = db.prepare(`SELECT d.id, d.parent_id, p.setting FROM live_documents d
     LEFT JOIN document_permissions p ON p.library_id=d.library_id AND p.document_id=d.id AND p.agent_id=$agentId
-      AND EXISTS (SELECT 1 FROM agent_connections WHERE library_id=$library AND id=$agentId AND revoked_at IS NULL)
+      AND EXISTS (SELECT 1 FROM ${activeConnections} WHERE library_id=$library AND id=$agentId)
     WHERE d.library_id=$library ORDER BY d.seq`);
   const nodes = db.prepare(`SELECT d.id, d.parent_id, r.title, r.version FROM live_documents d
     JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=d.current_version
     WHERE d.library_id=? ORDER BY d.seq`);
-  const agents = db.prepare(`SELECT id, name, access FROM agent_connections
-    WHERE library_id=? AND revoked_at IS NULL ORDER BY created_at DESC, id`);
+  const agents = db.prepare(`SELECT id, name, access, suggest_only FROM ${activeConnections}
+    WHERE library_id=? ORDER BY created_at DESC, id`);
   const rules = db.prepare(`SELECT p.document_id, p.agent_id, p.setting FROM document_permissions p
-    JOIN agent_connections a ON a.library_id=p.library_id AND a.id=p.agent_id
+    JOIN ${activeConnections} a ON a.library_id=p.library_id AND a.id=p.agent_id
     JOIN live_documents d ON d.library_id=p.library_id AND d.id=p.document_id
-    WHERE p.library_id=? AND a.revoked_at IS NULL ORDER BY p.document_id, p.agent_id`);
+    WHERE p.library_id=? ORDER BY p.document_id, p.agent_id`);
   const revision = db.prepare('SELECT tree_version FROM libraries WHERE id=?');
   const assign = db.prepare(`INSERT INTO document_permissions (library_id, document_id, agent_id, setting)
     VALUES (?, ?, ?, ?) ON CONFLICT(library_id, document_id, agent_id) DO UPDATE SET setting=excluded.setting`);
@@ -148,7 +149,10 @@ export function treeStore(db: Database) {
       return {
         treeVersion: version(library),
         nodes: nodes.all(library).map(row => ({ ...node(row), title: String(row.title), version: Number(row.version) })),
-        agents: agents.all(library).map(row => ({ id: String(row.id), name: String(row.name), access: access(row.access) })),
+        agents: agents.all(library).map(row => ({
+          id: String(row.id), name: String(row.name), access: access(row.access),
+          ...(row.suggest_only === 1 && { suggestOnly: true as const }),
+        })),
         rules: rules.all(library).map(row => ({
           documentId: String(row.document_id), agentId: String(row.agent_id), setting: setting(row.setting),
         })),

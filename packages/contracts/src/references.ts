@@ -20,6 +20,7 @@ export type DocumentLink = {
 };
 
 export type PageReferences = {
+  readingOrigin?: string;
   documentId: string;
   revision: number;
   currentRevision: number;
@@ -33,9 +34,11 @@ export type DocumentMatches = {
 };
 
 // Internal routing tokens are never a source of authority. Only literal captions remain searchable.
-export function filterDocumentTargets(text: string, allowed?: (id: string) => boolean) {
-  return text.replace(/#source\/[a-zA-Z0-9_-]+(?:\/snapshots\/\d+)?/g, '#unavailable').replace(/#doc\/([a-zA-Z0-9_-]+)(?:\/revisions\/\d+)?(?:\/anchors\/[a-zA-Z0-9_-]+)?/g,
-    (link, id: string) => allowed?.(id) ? link : '#unavailable');
+export function filterDocumentTargets(text: string, allowed?: (id: string) => boolean, sourceAllowed?: (id: string) => boolean) {
+  return text.replace(/#source\/([a-zA-Z0-9_-]+)(?:\/snapshots\/\d+)?/g,
+    (link, id: string) => sourceAllowed?.(id) ? link : '#unavailable')
+    .replace(/#doc\/([a-zA-Z0-9_-]+)(?:\/revisions\/\d+)?(?:\/anchors\/[a-zA-Z0-9_-]+)?/g,
+      (link, id: string) => allowed?.(id) ? link : '#unavailable');
 }
 
 export function referencePath(documentId: string, version?: number, anchorId?: string) {

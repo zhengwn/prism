@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, Plus, ScrollText } from 'lucide-react';
 import type { SkillSummary } from '@prism/contracts';
 import { useItem, useList } from './useSkillData';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { downloadSkill, listSkills, readSkill, SkillError } from './api';
 import { field, ListActions, LoadError, secondary, type FormSession, type Session } from './Data';
@@ -151,7 +152,7 @@ function Detail({ id, version, open, expired, onDirty }: DetailProps) {
       <h2 className="font-semibold text-ink">{t('skills.suggestions')}</h2>
       <p className="mt-1 text-xs text-muted">{t(suggestions.length ? 'skills.readOnly' : 'skills.noSuggestions')}</p>
       {suggestions.map(item => <div key={item.id} className="mt-3 rounded-lg bg-sidebar p-4 wrap-anywhere">
-        <p className="text-xs text-muted"><bdi>{item.agentName}</bdi> · {t('skills.release', { release: item.release })}
+        <p className="text-xs text-muted"><bdi>{agentLabel(item.agentName, item.agentId)}</bdi> · {t('skills.release', { release: item.release })}
           {' · '}{new Date(item.createdAt).toLocaleString(language)}</p>
         <p className="mt-2 whitespace-pre-wrap">{item.text}</p>
       </div>)}

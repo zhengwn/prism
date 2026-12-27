@@ -5,7 +5,7 @@ import fs, {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from './sqlite.js';
-import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
+import { databaseFile, inspectSchema, migrate, restoreReservation, schemaVersion } from './schema.js';
 import { verifyReferences } from './references.js';
 import { verifySources } from './sources.js';
 import { copyAttachments, verifyAttachments } from './attachments.js';
@@ -105,11 +105,20 @@ export function restoreStorage(folder: string, destination: string) {
   if (!lstatSync(file).isFile() || !lstatSync(digest).isFile() || lstatSync(digest).size !== 65) {
     throw new Error('Invalid backup files.');
   }
-  mkdirSync(destination, { mode: 0o700 });
+  if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error('Restore destination already exists.');
+  const reservation = restoreReservation(destination);
+  mkdirSync(reservation, { mode: 0o700 });
+  try {
+    mkdirSync(destination, { mode: 0o700 });
+  } catch (error) {
+    fs.rmdirSync(reservation);
+    throw error;
+  }
   const staging = join(destination, 'restoring.sqlite');
-  // copyFileSync can unlink its destination on failure. Keep the startup
-  // guard separate until we can replace it atomically with the copied file.
-  writeFileSync(staging, '', { mode: 0o600, flag: 'wx', flush: true });
+  // Keep the reservation if even the marker cannot be created (e.g. ENOSPC).
+  // copyFileSync can unlink its destination on failure, so copy to a separate file.
+  fs.writeFileSync(staging, '', { mode: 0o600, flag: 'wx', flush: true });
+  fs.rmdirSync(reservation);
   const incoming = join(destination, 'incoming.sqlite');
   fs.copyFileSync(file, incoming, constants.COPYFILE_EXCL);
   renameSync(incoming, staging);
@@ -130,7 +139,9 @@ export function restoreStorage(folder: string, destination: string) {
   } finally {
     db.close();
   }
-  renameSync(staging, join(destination, 'prism.db'));
+  // An unexpected file created after reservation must win. Leave the marker on failure.
+  fs.linkSync(staging, join(destination, 'prism.db'));
+  fs.unlinkSync(staging);
 }
 
 export function upgradeStorage(directory: string) {

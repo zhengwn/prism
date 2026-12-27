@@ -3,6 +3,7 @@ import { Link2, Paperclip, Quote } from 'lucide-react';
 import {
   snapshotPath, sourceLimits, type DocumentSources, type LibraryPage, type SourceList,
 } from '@prism/contracts';
+import { projectText, sourceOffset } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
 import { Attachments, FilePicker } from '@/sources/Attachments';
 import { listSources, readSource, SourceError } from '@/sources/api';
@@ -71,6 +72,18 @@ function Picker({ linked, save, expired }: { linked: DocumentSources; save: Comm
   </div>;
 }
 
+// Textareas expose LF even for copied CRLF or CR. Save the original snapshot's
+// exact substring so the same text passes the server check and can be highlighted.
+function exactQuote(text: string, quote: string) {
+  if (!quote.trim()) return;
+  // A later verbatim match can fit the limit even when a projected CRLF match does not.
+  if (text.includes(quote)) return quote;
+  if (!quote.includes('\n')) return;
+  const index = projectText(text).indexOf(quote);
+  if (index < 0) return;
+  return text.slice(sourceOffset(text, index), sourceOffset(text, index + quote.length));
+}
+
 function QuoteForm({ input, expired, save, change }: {
   input: QuoteInput; save: Commit; expired: () => void; change: (input: QuoteInput) => void;
 }) {
@@ -79,10 +92,12 @@ function QuoteForm({ input, expired, save, change }: {
   const load = useCallback((signal: AbortSignal) => readSource(source.id, version, signal), [source.id, version]);
   const { data, error, retry } = useSourceData(load, expired);
   const ready = data?.id === source.id && data.version === version;
-  const valid = !quote || (quote.trim() && data?.text.includes(quote));
+  const exact = ready && quote ? exactQuote(data.text, quote) : undefined;
+  const tooLong = exact !== undefined && exact.length > sourceLimits.quote;
+  const valid = !quote || (exact !== undefined && !tooLong);
   return <form className="space-y-3" onSubmit={event => {
     event.preventDefault();
-    if (valid && ready && locator.trim()) save({ citation: { sourceId: source.id, snapshot: version, locator, ...(quote && { quote }) } });
+    if (valid && ready && locator.trim()) save({ citation: { sourceId: source.id, snapshot: version, locator, ...(exact && { quote: exact }) } });
   }}>
     <p className="wrap-anywhere font-semibold">{ready ? data.title : source.title}</p>
     <label className="flex items-center gap-2">{t('evidence.version')}
@@ -103,7 +118,9 @@ function QuoteForm({ input, expired, save, change }: {
       <textarea className="mt-1 w-full rounded-lg border border-line bg-paper p-2" maxLength={sourceLimits.quote}
         value={quote} onChange={event => change({ ...input, quote: event.target.value })} />
     </label>}
-    {ready && !valid && <p role="alert" className="text-warning">{t('evidence.mismatch')}</p>}
+    {ready && !valid && <p role="alert" className="text-warning">
+      {tooLong ? t('evidence.quoteTooLong', { limit: sourceLimits.quote }) : t('evidence.mismatch')}
+    </p>}
     <button className="primary" disabled={!valid || !ready || !locator.trim()}>{t('evidence.add')}</button>
   </form>;
 }

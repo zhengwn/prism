@@ -1,6 +1,7 @@
 import type { SkillEntry, SkillSummary, SkillSuggestion } from '@prism/contracts';
 import type { SQLOutputValue } from 'node:sqlite';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 import { writer } from './transaction.js';
 
 // One immutable owner timeline. Only publish and rollback advance the release
@@ -131,8 +132,8 @@ function summary(row: Row): SkillSummary {
 export function skillStore(db: Database) {
   const columns = 'v.id,v.version,v.name,v.description,v.action,v.release,v.updated_at,v.published_version,v.rollback_from';
   const bySkill = 'FROM skill_versions latest WHERE latest.library_id=v.library_id AND latest.id=v.id ORDER BY version DESC LIMIT 1';
-  const readers = `FROM skill_grants g JOIN agent_connections a
-    ON a.library_id=g.library_id AND a.id=g.agent_id AND a.revoked_at IS NULL`;
+  const readers = `FROM skill_grants g JOIN ${activeConnections} a
+    ON a.library_id=g.library_id AND a.id=g.agent_id`;
   const audience = `($agent IS NULL OR EXISTS (SELECT 1 ${readers}
     WHERE g.library_id=v.library_id AND g.skill_id=v.id AND g.version=v.version AND g.agent_id=$agent))`;
   const list = db.prepare(`SELECT ${columns} FROM skill_versions v
@@ -150,7 +151,7 @@ export function skillStore(db: Database) {
     (library_id,id,version,action,release,published_version,rollback_from,updated_at,name,description,body,parent_id,template_id,grant_count)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const allow = db.prepare('INSERT INTO skill_grants(library_id,skill_id,version,agent_id) VALUES(?,?,?,?)');
-  const suggestions = db.prepare(`SELECT s.id,a.name,v.release,s.text,s.created_at FROM skill_suggestions s
+  const suggestions = db.prepare(`SELECT s.id,s.agent_id,a.name,v.release,s.text,s.created_at FROM skill_suggestions s
     JOIN agent_connections a ON a.library_id=s.library_id AND a.id=s.agent_id
     JOIN skill_versions v ON v.library_id=s.library_id AND v.id=s.skill_id AND v.version=s.version
     WHERE s.library_id=? AND s.skill_id=? ORDER BY s.created_at DESC,s.id`);
@@ -196,7 +197,7 @@ export function skillStore(db: Database) {
     },
     suggestions(library: string, id: string): SkillSuggestion[] {
       return suggestions.all(library, id).map(row => ({
-        id: String(row.id), agentName: String(row.name), release: Number(row.release),
+        id: String(row.id), agentId: String(row.agent_id), agentName: String(row.name), release: Number(row.release),
         text: String(row.text), createdAt: Number(row.created_at),
       }));
     },

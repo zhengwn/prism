@@ -127,9 +127,9 @@ function syncFolder(path: string) {
   }
 }
 
-function stamp(fd: number, size: number) {
+function stamp(fd: number, size: number, links = 1n) {
   const stat = fs.fstatSync(fd, { bigint: true });
-  if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(size)) throw new Error('Invalid attachment');
+  if (!stat.isFile() || stat.nlink !== links || stat.size !== BigInt(size)) throw new Error('Invalid attachment');
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
@@ -142,8 +142,8 @@ function writeAll(fd: number, bytes: Uint8Array, offset: number) {
   }
 }
 
-function verify(fd: number, file: BlobInfo, output?: number) {
-  const initial = stamp(fd, file.size);
+function verify(fd: number, file: BlobInfo, output?: number, links = 1n) {
+  const initial = stamp(fd, file.size, links);
   const buffer = Buffer.allocUnsafe(65536);
   const hash = createHash('sha256');
   for (let offset = 0; offset < file.size;) {
@@ -154,8 +154,32 @@ function verify(fd: number, file: BlobInfo, output?: number) {
     if (output !== undefined) writeAll(output, chunk, offset);
     offset += length;
   }
-  if (hash.digest('hex') !== file.sha256 || initial !== stamp(fd, file.size)) throw new Error('Corrupt attachment');
+  if (hash.digest('hex') !== file.sha256 || initial !== stamp(fd, file.size, links)) throw new Error('Corrupt attachment');
   return initial;
+}
+
+// A crash between link and unlink leaves exactly two names on a new, unbound
+// object. Only a verified retry may remove the matching private upload name.
+function recoverPublication(root: string, file: BlobInfo, bound: (digest: string) => boolean) {
+  const target = join(root, file.sha256);
+  const initial = fs.lstatSync(target, { bigint: true });
+  if (initial.nlink !== 2n) return;
+  if (!initial.isFile() || (initial.mode & 0o7777n) !== 0o600n || bound(file.sha256)
+      || (process.geteuid && Number(initial.uid) !== process.geteuid())) throw new Error('Unexpected attachment link');
+  function same(path: string) {
+    const stat = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat?.isFile() && stat.dev === initial.dev && stat.ino === initial.ino
+      && stat.ctimeNs === initial.ctimeNs && stat.nlink === 2n;
+  }
+  const upload = /^\.upload-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const name = fs.readdirSync(root).find(name => upload.test(name) && same(join(root, name)));
+  if (!name) throw new Error('Unknown attachment link');
+  const path = join(root, name);
+  withFile(target, constants.O_RDONLY, fd => {
+    verify(fd, file, undefined, 2n);
+    if (!same(target) || !same(path)) throw new Error('Attachment changed');
+    fs.unlinkSync(path);
+  });
 }
 
 // Use the snapshot's rows, never a live directory walk. This includes historical
@@ -178,7 +202,7 @@ export function copyAttachments(db: Database, source: string, destination: strin
   });
 }
 
-function physicalStore(directory?: string) {
+function physicalStore(directory: string | undefined, bound: (digest: string) => boolean) {
   // Repeated range reads reuse a verified digest only for the same unchanged inode.
   const verified = new Map<string, string>();
   function remember(file: BlobInfo, verifiedStamp: string) {
@@ -239,6 +263,7 @@ function physicalStore(directory?: string) {
             fs.linkSync(path, target);
           } catch (error) {
             if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+            recoverPublication(folder(directory), file, bound);
           }
           fs.unlinkSync(path);
           syncFolder(folder(directory));
@@ -264,7 +289,8 @@ function attachment(row: Record<string, SQLOutputValue>): Attachment {
 }
 
 export function attachmentStore(db: Database, directory?: string) {
-  const files = physicalStore(directory);
+  const bound = db.prepare('SELECT 1 FROM attachments WHERE sha256=? LIMIT 1');
+  const files = physicalStore(directory, digest => !!bound.get(digest));
   const visible = `(a.kind='source' OR EXISTS (
     SELECT 1 FROM live_documents d WHERE d.library_id=a.library_id AND d.id=a.target_id
   ))`;

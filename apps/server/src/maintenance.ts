@@ -5,6 +5,7 @@ import { backupStorage, rebuildSearchIndex, restoreStorage, upgradeStorage } fro
 import { migrateAttachments } from '@prism/core';
 import { dataDirectory, serverStorage } from './storage.js';
 import { s3FromEnv } from './s3.js';
+import { readingOrigin } from './gateway.js';
 
 const [action, ...args] = process.argv.slice(2);
 if (action === 'backup' && args.length <= 1) {
@@ -12,15 +13,16 @@ if (action === 'backup' && args.length <= 1) {
 } else if (action === 'restore' && args.length === 2 && args[0] && args[1]) {
   restoreStorage(resolve(args[0]), resolve(args[1]));
   console.log('Verified and restored to a new directory. Previous sessions and codes revoked.');
-} else if (action === 'export' && !args.length) {
+} else if (action === 'export' && (!args.length || (args.length === 1 && args[0] === '--vite'))) {
   const root = exportDirectory(process.env.PRISM_EXPORT_DIR ?? '', [
     dataDirectory(), fileURLToPath(new URL('../../web/dist/', import.meta.url)),
   ]);
-  const storage = serverStorage();
+  const storage = serverStorage({ create: false });
   try {
     const owner = storage.auth.owner();
     if (!owner) throw new Error('Missing owner.');
-    console.log(publishMarkdown(storage.documents, owner.id, root, true));
+    const origin = readingOrigin(Number(process.env.PRISM_SERVER_PORT ?? 8787), process.env.PRISM_HTTPS_ORIGIN, args[0] === '--vite');
+    console.log(publishMarkdown(storage.documents, owner.id, root, true, origin));
   } catch (error) {
     // eslint-disable-next-line preserve-caught-error -- Never print underlying filesystem paths from the maintenance command.
     throw new Error(error instanceof ExportConflict ? 'Export conflict. Preserve external changes before retrying.' : 'Export failed.');
@@ -29,7 +31,7 @@ if (action === 'backup' && args.length <= 1) {
   }
 } else if (action === 'attachments' && args.length === 1
     && (args[0] === 's3' || args[0] === 'local' || args[0] === 'verify')) {
-  const storage = serverStorage();
+  const storage = serverStorage({ create: false });
   try {
     const target = storage.documents.delivery;
     const backend = args[0] === 's3' || (args[0] === 'verify' && target.target()) ? s3FromEnv(process.env) : undefined;
@@ -48,5 +50,5 @@ if (action === 'backup' && args.length <= 1) {
 } else if (action === 'upgrade' && !args.length) {
   console.log(upgradeStorage(dataDirectory()) ?? 'Schema is current.');
 } else {
-  throw new Error('Use backup [root], restore <backup> <new-directory>, upgrade, reindex, export, or attachments <s3|local|verify>.');
+  throw new Error('Use backup [root], restore <backup> <new-directory>, upgrade, reindex, export [--vite], or attachments <s3|local|verify>.');
 }

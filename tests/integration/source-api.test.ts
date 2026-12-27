@@ -151,6 +151,7 @@ test('association and permission updates require separate decisions and check fr
   expect((await write(linked, detach)).statusCode).toBe(409);
   const detached = await write(linked, { ...detach, sourceVersion: allowed.sourceVersion });
   expect(detached.json<DocumentSources>().items).toEqual([]);
+  expect((await write(linked, attach)).json()).toEqual(detached.json());
   expect(docs.sources.read(agent, id).documents).toEqual([]);
   await write(access, { ...grant, requestId: randomUUID(), sourceVersion: (await permissions()).sourceVersion, access: 'none' });
   expect(() => docs.sources.read(agent, id)).toThrow('missing');

@@ -145,6 +145,42 @@ test('formatted leaves, tasks and cells share one draft with the selected Markdo
   expect(library.read(doc.id).markdown).toBe(expected);
 });
 
+test('literal pipes stay in their original table cell across editing, preview and save', async ({ page, library }) => {
+  const markdown = '| 设备 | 范围 |\r\n| --- | --- |\r\n| M1 | 仅限离线启动 |\n';
+  const doc = library.add('表格修正', markdown);
+  await edit(page, library, doc);
+  await leaf(page, 'table td', 'M1').fill('M1|M2');
+  await button(page, '预览').click();
+  await expect(page.locator('article tbody td')).toHaveText(['M1|M2', '仅限离线启动']);
+  await button(page, '可视化编辑').click();
+  await leaf(page, 'table td', 'M1|M2').fill('M1|M2\\|M3');
+  await leaf(page, 'table th', '设备').fill('设备|环境');
+  await button(page, 'Markdown 源码').click();
+  const expected = markdown.replace('M1', 'M1\\|M2\\\\\\|M3').replace('设备', '设备\\|环境');
+  await expect(page.getByLabel('文档正文')).toHaveValue(expected.replaceAll('\r\n', '\n'));
+  await button(page, '保存').click();
+  await expect(page.locator('article thead th')).toHaveText(['设备|环境', '范围']);
+  await expect(page.locator('article tbody td')).toHaveText(['M1|M2\\|M3', '仅限离线启动']);
+  expect(library.read(doc.id).markdown).toBe(expected);
+});
+
+test('a visual line break at the end of bold text retains the marker and the following paragraph', async ({ page, library }) => {
+  const doc = library.add('换行', '**alpha**\r\n\r\n**bravo** 结尾\n\n下一段。');
+  await edit(page, library, doc);
+  for (const [label, key] of [['alpha', 'Enter'], ['bravo', 'Shift+Enter']] as const) {
+    const span = leaf(page, 'strong', label);
+    await span.click();
+    await span.evaluate(el => window.getSelection()!.collapse(el.firstChild!, el.textContent!.length));
+    await page.keyboard.press(key);
+    await page.keyboard.type('tail');
+    await page.getByLabel('文档标题').focus();
+    await expect(visual(page).locator('strong').filter({ hasText: label })).toHaveText(label + ' tail');
+  }
+  await button(page, '保存').click();
+  await expect(page.locator('article .markdown strong')).toHaveText(['alpha tail', 'bravo tail']);
+  expect(library.read(doc.id).markdown).toBe('**alpha\ntail**\r\n\r\n**bravo\ntail** 结尾\n\n下一段。');
+});
+
 test('a new visual draft can apply bold to just the selected words', async ({ page, library }) => {
   await page.goto(library.url + '/#new');
   await page.getByLabel('文档标题').fill('标记重点');

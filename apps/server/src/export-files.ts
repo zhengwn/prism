@@ -201,12 +201,12 @@ function cleanup(scratch: string, changes: Change[], committed: boolean) {
 }
 
 // This runs off the HTTP event loop. Build from one generation and hold the final writer lock only for publication.
-export function publishMarkdown(store: DocumentStore, owner: string, root: string, rebuild = false) {
+export function publishMarkdown(store: DocumentStore, owner: string, root: string, rebuild = false, origin?: string) {
   const { delivery } = store;
   const key = exportKey(root);
   const generation = delivery.generation();
   const previous = delivery.ledger(key);
-  const files = markdownExport(store, owner);
+  const files = markdownExport(store, owner, origin);
   if (generation !== delivery.generation()) throw new Error('Stale export.');
   if (fs.realpathSync.native(dirname(root)) !== dirname(root)) throw new ExportConflict();
   directory(root, true);

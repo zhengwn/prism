@@ -3,7 +3,7 @@ import {
   ArrowLeft, Bot, Library, ChevronRight, FilePenLine, FilePlus2, Files, FileStack, FolderInput, History, ListChecks, ListTree,
   LockKeyhole, LogOut, Menu, Pencil, Plus, ScrollText, Search, Share2, Trash2, X,
 } from 'lucide-react';
-import type { LibraryPage } from '@prism/contracts';
+import type { LibraryPage, Template } from '@prism/contracts';
 import { AgentDialog } from '@/agents/AgentDialog';
 import { OAuthConsent } from '@/agents/OAuthConsent';
 import type { useSession } from '@/auth/useSession';
@@ -52,7 +52,6 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
   const { t } = useLanguage();
   const library = useLibrary(auth);
   const [showAgents, setShowAgents] = useState(false);
-  const [templates, setTemplates] = useState(false);
   const [recentSearch, setRecentSearch] = useState<SearchInput>();
   const [navigation, setNavigation] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
@@ -147,7 +146,7 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
         </nav>
         <div className="order-last mt-5 border-t border-line bg-sidebar px-5 py-4 md:px-2 md:pt-3 md:pb-0">
           <button className="mb-3 flex items-center gap-2 text-sm font-medium hover:text-accent"
-            onClick={() => setTemplates(true)}><FileStack size={17} />{t('templates.title')}</button>
+            onClick={() => library.setTemplates({})}><FileStack size={17} />{t('templates.title')}</button>
           {mcp && <button className="mb-3 flex items-center gap-2 text-sm font-medium hover:text-accent"
             onClick={() => setShowAgents(true)}><Bot size={17} />{t('agents.manage')}</button>}
           {auth.session?.temporary && (
@@ -209,7 +208,7 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             library.loading ? <p className="text-muted">{t('pages.loading')}</p> :
             library.error && !path.length ? draft && <RetainedDraft draft={draft} discard={library.cancel} /> : draft ? (
               <Editor key={key} draft={draft} latest={library.latest} username={username} busy={library.saving} change={library.change}
-                save={library.save} cancel={library.cancel} expired={expired} />
+                save={library.save} cancel={library.cancel} expired={expired} chooseTemplate={apply => library.setTemplates({ apply })} />
             ) : page && library.revision !== undefined ? (
               <RevisionHistory key={page.id} current={page} version={library.revision} username={username}
                 hasDraft={Object.hasOwn(drafts, 'doc/' + page.id)} expired={expired}
@@ -262,7 +261,14 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
       </main>
       {library.trashAction && <TrashDialog action={library.trashAction} drafts={drafts} expired={expired}
         close={() => library.setTrashAction(undefined)} saved={library.trashSaved} refresh={library.retry} />}
-      {templates && <Templates expired={expired} onClose={() => setTemplates(false)} />}
+      {library.templates && <Templates expired={expired} navigationGuardRef={library.templateGuard}
+        onClose={() => library.setTemplates(undefined)}
+        {...(library.templates.apply && draft && !library.loading && (!library.error || path.length > 0) && {
+          onApply: (item: Template) => {
+            library.templates?.apply?.(item);
+            library.setTemplates(undefined);
+          },
+        })} />}
       {mcp && showAgents && <AgentDialog key={key} page={draft || library.revision !== undefined ? undefined : page}
         onClose={() => setShowAgents(false)} expired={expired} />}
     </div>

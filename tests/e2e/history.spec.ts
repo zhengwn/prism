@@ -178,6 +178,33 @@ test('history pagination keeps the selected row and protects an open draft from 
   expect(docs.read(owner, third.id).version).toBe(32);
 });
 
+test('confirmation refreshes on the selected revision and timeline even if another edit follows it', async ({ page, review }) => {
+  const { docs, owner, third, current } = review;
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const confirmed = page.getByText('已确认', { exact: true });
+  await page.goto(current + '/revisions/3');
+  await expect(page.getByText('本版未确认')).toBeVisible();
+  await expect(page.getByRole('link', { name: '查看第 3 版' })).toBeVisible();
+  docs.reviews.confirm(owner, third.id, { requestId: randomUUID(), baseVersion: 3 });
+  await focus();
+  await expect(confirmed).toHaveCount(2);
+  docs.write(owner, third.id, { requestId: randomUUID(), baseVersion: 3, markdown: '新结论' });
+  await focus();
+  await page.getByRole('link', { name: '查看第 4 版', exact: true }).click();
+  await expect(page.getByText('本版未确认')).toBeVisible();
+  const diff = await compare(page, 1);
+  await expect(diff).toContainText('对照版本 · 第 1 版');
+  docs.reviews.confirm(owner, third.id, { requestId: randomUUID(), baseVersion: 4 });
+  docs.write(owner, third.id, { requestId: randomUUID(), baseVersion: 4, markdown: '未确认的新结论' });
+  await focus();
+  await expect(page.getByRole('link', { name: '查看第 5 版', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '查看第 5 版', exact: true })).not.toContainText('已确认');
+  await expect(page.getByRole('link', { name: '查看第 4 版', exact: true })).toContainText('已确认');
+  await expect(confirmed).toHaveCount(3);
+  await expect(page.getByText('本版未确认')).toHaveCount(0);
+  await expect(diff).toContainText('对照版本 · 第 1 版');
+});
+
 test('a missing or malformed fixed revision never falls back to the current body', async ({ page, review }) => {
   for (const version of ['999', '0', 'invalid']) {
     const missing = review.current + '/revisions/' + version;

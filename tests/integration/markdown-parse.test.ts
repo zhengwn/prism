@@ -94,7 +94,21 @@ test('noncanonical destinations, disguised fragments and unrelated labels are no
     '[ref][encoded]', '[encoded]: &#35;doc/encoded',
   ].join('\n\n');
   expect(analyzeMarkdown(source).links).toEqual([]);
-  expect(analyzeMarkdown('')).toEqual({ anchors: [], links: [] });
+  expect(analyzeMarkdown('')).toEqual({ anchors: [], links: [], sourceLinks: [] });
+});
+
+test('source links require canonical literal destinations, including definitions and autolinks', () => {
+  const origin = 'https://prism.example.invalid';
+  const path = '#source/paper/snapshots/1';
+  const full = origin + '/' + path;
+  const valid = ['[paper](' + path + ')', '[paper][v1]', full, '<' + full + '>'];
+  const source = [...valid, '[v1]: ' + full, '[encoded](&#35;source/paper/snapshots/1)',
+    '[escaped](\\#source/paper)', '[other](https://other.invalid/' + path + ')', '`' + full + '`',
+    '[not a version](#source/paper/snapshots/9007199254740992)'].join('\n\n');
+  const { links, sourceLinks } = analyzeMarkdown(source, origin);
+  expect(links).toEqual([]);
+  expect(sourceLinks.map(item => item.sourcePath)).toEqual(valid.map(() => path));
+  expect(sourceLinks.map(item => source.slice(item.start, item.end))).toEqual(valid);
 });
 
 test('many repeated headings and one large source keep labels bounded without shortening anchor spans', () => {

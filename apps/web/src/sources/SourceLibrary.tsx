@@ -4,6 +4,7 @@ import {
   LockKeyhole, Paperclip, Plus, Search,
 } from 'lucide-react';
 import { snapshotPath, sourceLimits, type SourceList, type SourceSummary, type SourceView } from '@prism/contracts';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { RelatedLink } from '@/search/RelatedLink';
 import { listSources, readSource, SourceError } from './api';
@@ -20,7 +21,7 @@ function Collected({ source }: { source: SourceSummary }) {
   const when = new Date(source.collectedAt);
   return <time className="wrap-anywhere text-xs leading-5 text-muted" dateTime={when.toISOString()}>
     {t('sources.collected', {
-      by: source.agentName ? t('agents.author', { name: source.agentName }) : t('sources.owner'),
+      by: source.agentName ? t('agents.author', { name: agentLabel(source.agentName, source.collectorId) }) : t('sources.owner'),
       time: when.toLocaleString(language === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' }),
     })}
   </time>;

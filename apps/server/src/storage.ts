@@ -7,6 +7,6 @@ export function dataDirectory() {
   return dir ? resolve(dir) : fileURLToPath(new URL('../../../data/server', import.meta.url));
 }
 
-export function serverStorage() {
-  return openStorage(dataDirectory());
+export function serverStorage({ create = true } = {}) {
+  return openStorage(dataDirectory(), { create });
 }

@@ -8,6 +8,7 @@ import { RevisionInfo } from './RevisionInfo';
 import { VisualEditor } from './VisualEditor';
 import { LinkPicker } from './LinkPicker';
 import { Metadata, MetadataEditor } from './Metadata';
+import type { ChooseTemplate } from './Templates';
 
 export type Draft = PageWrite & { base?: LibraryPage; problem?: 'saveFailed' | 'invalid' | 'duplicate' };
 
@@ -20,6 +21,7 @@ type Props = {
   save: () => void;
   cancel: () => void;
   expired: () => void;
+  chooseTemplate: ChooseTemplate;
 };
 
 function Rebase({ draft, latest, busy, change }: Pick<Props, 'draft' | 'busy' | 'change'> & { latest: LibraryPage }) {
@@ -55,7 +57,7 @@ function Rebase({ draft, latest, busy, change }: Pick<Props, 'draft' | 'busy' | 
   </>;
 }
 
-export function Editor({ draft, latest, username, busy, change, save, cancel, expired }: Props) {
+export function Editor({ draft, latest, username, busy, change, save, cancel, expired, chooseTemplate }: Props) {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'visual' | 'source' | 'preview'>('visual');
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -178,7 +180,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
         <input autoFocus aria-label={t('pages.title')} placeholder={t('pages.untitled')} maxLength={titleLimit}
           className="mb-6 w-full border-b border-line bg-transparent pb-5 text-3xl font-bold tracking-tight text-ink outline-hidden placeholder:text-muted focus:border-accent"
           value={title} disabled={busy} onChange={event => update({ title: event.target.value })} />
-        <MetadataEditor value={draft} update={update} busy={busy} expired={expired} />
+        <MetadataEditor value={draft} update={update} busy={busy} chooseTemplate={chooseTemplate} />
         {mode === 'visual' ? <VisualEditor value={markdown} busy={busy} source={editSource} link={setLink}
           update={text => update({ markdown: text })} /> : <>
         <button type="button" disabled={busy} className="mb-3 flex items-center gap-1.5 text-sm text-accent"

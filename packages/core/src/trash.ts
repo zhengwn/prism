@@ -72,7 +72,7 @@ export class Trash {
     const connections = state.agents.flatMap(agent => {
       const visible = new Visibility(tree.topology(library, agent.id), agent.access);
       const count = documentIds.filter(doc => visible.parent(doc)).length;
-      return count ? [{ name: agent.name, count }] : [];
+      return count ? [{ agentId: agent.id, name: agent.name, count }] : [];
     });
     const preview = { id, title: root.title, operation, documentIds, count: branch.length,
       baseVersion: root.version, treeVersion, sourceVersion, connections, sources: related.size, attachments: files };

@@ -3,7 +3,8 @@ import type { ExportStatus } from '@prism/contracts';
 import type { DeliveryStore } from '@prism/core';
 import { exportDirectory, exportKey } from './export-files.js';
 
-export function startExports(data: string, webRoot: string, directory: string, delivery: DeliveryStore, ready: () => boolean) {
+export function startExports(data: string, webRoot: string, directory: string, delivery: DeliveryStore, ready: () => boolean,
+    origin: string) {
   const destination = exportKey(directory);
   let active: Promise<void> | undefined;
   let state: ExportStatus['state'] = 'pending';
@@ -24,7 +25,7 @@ export function startExports(data: string, webRoot: string, directory: string, d
       if (status().state === 'current' && completed && Date.now() - completed.completedAt < 300_000) return;
       const root = exportDirectory(directory, [data, webRoot]);
       state = 'running';
-      const worker = new Worker(new URL('./export-worker.js', import.meta.url), { workerData: { data, root }, env: {} });
+      const worker = new Worker(new URL('./export-worker.js', import.meta.url), { workerData: { data, root, origin }, env: {} });
       active = new Promise<void>(resolve => {
         let result: ExportStatus['state'] = 'failed';
         worker.once('message', (message: 'current' | 'failed' | 'conflict') => { result = message; });

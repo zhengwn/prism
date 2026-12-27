@@ -63,6 +63,16 @@ test('page-by-page ancestor lookup agrees with permissions, browsing and move pr
           hasChildren: parents.some((p, i) => p === n && levels[i] !== 'none'),
         }];
       });
+      const scope = docs.tree.agentScope(owner, agentId);
+      expect(scope.visibleDocuments, 'step ' + step).toBe(visible.length);
+      expect(scope.documents).toHaveLength(rules.size);
+      for (const n of rules.keys()) {
+        const following = parents.filter((_, child) => child !== n
+          && ancestors(parents, child).find(i => rules.has(i)) === n).length;
+        expect(scope.documents.find(doc => doc.id === id(n)), 'step ' + step).toMatchObject({
+          access: levels[n], following, entry: levels[n] !== 'none' && access(parents, parents[n] ?? null) === 'none',
+        });
+      }
       for (const parent of [null, ...visible.map(item => item.id)]) {
         const page = docs.list(session, parent === null ? {} : { parentId: parent });
         expect(page.items, 'step ' + step).toMatchObject(visible.filter(item => item.parentId === parent));

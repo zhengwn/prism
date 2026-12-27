@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronDown, Copy, Heading, Link2, ListTree, Pilcrow } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Code2, Copy, Heading, Link2, ListTree, Pilcrow } from 'lucide-react';
 import type { DocumentAnchor, DocumentLink, LibraryPage, PageReferences } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import { getReferences, RequestError } from './api';
@@ -23,22 +23,22 @@ function scrollToAnchor(body: HTMLElement | null) {
   return true;
 }
 
-function Outline({ page, historical, anchorId, anchors, revisit }: Omit<Props, 'expired'> & {
-  anchors: DocumentAnchor[]; revisit: () => void;
+function Outline({ page, historical, anchorId, anchors, revisit, origin }: Omit<Props, 'expired'> & {
+  anchors: DocumentAnchor[]; revisit: () => void; origin: string;
 }) {
   const { t } = useLanguage();
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(batch);
-  const [copied, setCopied] = useState<{ index: number; fixed: boolean; manual?: string }>();
+  const [copied, setCopied] = useState<{ index: number; fixed: boolean; internal: boolean; manual?: string }>();
 
-  async function copy(index: number, fixed: boolean) {
+  async function copy(index: number, fixed: boolean, internal = false) {
     const hash = referencePath(page.id, fixed ? page.version : undefined, anchors[index]!.id);
-    const url = location.origin + location.pathname + hash;
+    const url = internal ? hash : origin + '/' + hash;
     try {
       await navigator.clipboard.writeText(url);
-      setCopied({ index, fixed });
+      setCopied({ index, fixed, internal });
     } catch {
-      setCopied({ index, fixed, manual: url });
+      setCopied({ index, fixed, internal, manual: url });
     }
   }
 
@@ -71,12 +71,15 @@ function Outline({ page, historical, anchorId, anchors, revisit }: Omit<Props, '
                 {t(fixed ? 'refs.fixed' : 'refs.live')}
               </button>;
             })}
+            <button type="button" className="shrink-0 rounded-md p-1.5 text-muted hover:bg-selected hover:text-accent"
+              aria-label={t('refs.copyPath', { label, version: page.version })} title={t('history.copyPath')}
+              onClick={() => void copy(index, true, true)}><Code2 size={14} /></button>
           </div>
           {copied?.index === index && (copied.manual
             ? <input readOnly value={copied.manual} aria-label={t('refs.manual')} onFocus={e => e.target.select()}
                 className="my-2 w-full rounded-md border border-line bg-paper p-2 text-xs" />
             : <p role="status" className="px-2 py-1 text-xs text-accent">
-                {t(copied.fixed ? 'refs.copiedFixed' : 'refs.copiedLive', { version: page.version })}
+                {t(copied.internal ? 'history.copiedPath' : copied.fixed ? 'refs.copiedFixed' : 'refs.copiedLive', { version: page.version })}
               </p>)}
         </div>;
       })}
@@ -156,8 +159,8 @@ function DocumentBody({ page, historical = false, anchorId, expired }: Props) {
     {anchorId !== undefined && data && (!selected || unrendered === anchorId) &&
       <p role="alert" className="mb-5 rounded-lg bg-sidebar p-3 text-sm text-warning">{t('refs.missing')}</p>}
     {data && data.anchors.length > 0 && <Outline page={page} historical={historical} anchorId={anchorId}
-      anchors={data.anchors} revisit={() => scrollToAnchor(body.current)} />}
-    <div ref={body}><Preview source={page.markdown} links={data?.links} anchor={selected} /></div>
+      origin={data.readingOrigin ?? location.origin} anchors={data.anchors} revisit={() => scrollToAnchor(body.current)} />}
+    <div ref={body}><Preview source={page.markdown} origin={data?.readingOrigin} links={data?.links} anchor={selected} /></div>
     {data && data.links.length > 0 && <Related links={data.links} />}
     {data && data.backlinks.length > 0 && <Related links={data.backlinks} incoming />}
   </>;

@@ -74,7 +74,7 @@ export class Reviews {
   }
 
   private visibility(library: string, agent: string) {
-    return new Visibility(this.store.tree.topology(library, agent), 'read');
+    return Visibility.forAgent(this.store, library, agent, 'read');
   }
 
   private view(library: string, item: Proposal): ProposalView {
@@ -201,6 +201,8 @@ export class Reviews {
     const nodes = new Map(this.store.tree.snapshot(library).nodes.map(item => [item.id, item]));
     if (root && !nodes.has(root)) throw new PageError('missing');
     const rows = this.store.reviews.changes(library, root, author, latest === '1', changeCursor(after), count + 1);
+    // A continuation is issued only if at least one further matching revision existed.
+    if (after !== undefined && !rows.length) throw new PageError('cursor_changed');
     const more = rows.length > count;
     if (more) rows.pop();
     const items = rows.map(row => {

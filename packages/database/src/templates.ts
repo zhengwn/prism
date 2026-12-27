@@ -1,6 +1,7 @@
 import type { SQLOutputValue } from 'node:sqlite';
 import type { PageMetadata, Property, Template, TemplateSummary } from '@prism/contracts';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 
 export function createTemplateTables(db: Database) {
   db.exec(`
@@ -63,19 +64,19 @@ export function templateStore(db: Database, index: (library: string, id: string,
   const current = '(SELECT max(h.version) FROM template_versions h WHERE h.library_id=t.library_id AND h.id=t.id)';
   // A grant on the latest definition never exposes past drafts or other connections.
   const permitted = `($agent IS NULL OR (t.version=${current} AND EXISTS (
-    SELECT 1 FROM template_grants g JOIN agent_connections a ON a.library_id=g.library_id AND a.id=g.agent_id
+    SELECT 1 FROM template_grants g JOIN ${activeConnections} a ON a.library_id=g.library_id AND a.id=g.agent_id
     WHERE g.library_id=t.library_id AND g.template_id=t.id AND g.version=t.version
-      AND a.id=$agent AND a.revoked_at IS NULL)))`;
+      AND a.id=$agent)))`;
   const list = db.prepare(`SELECT t.id, t.name, t.description, t.version, t.updated_at FROM template_versions t
     WHERE t.library_id=$library AND t.version=${current} AND ${permitted}
     AND ($after IS NULL OR t.id>$after) ORDER BY t.id LIMIT $limit`);
   const lookup = db.prepare(`SELECT t.* FROM template_versions t
     WHERE t.library_id=$library AND t.id=$id AND t.version=coalesce($version, ${current}) AND ${permitted}`);
   const readers = db.prepare(`SELECT g.agent_id FROM template_grants g
-    JOIN agent_connections a ON a.library_id=g.library_id AND a.id=g.agent_id
-    WHERE g.library_id=? AND g.template_id=? AND g.version=? AND a.revoked_at IS NULL ORDER BY g.agent_id`);
-  const agents = db.prepare(`SELECT id,name FROM agent_connections
-    WHERE library_id=? AND revoked_at IS NULL ORDER BY created_at DESC, id`);
+    JOIN ${activeConnections} a ON a.library_id=g.library_id AND a.id=g.agent_id
+    WHERE g.library_id=? AND g.template_id=? AND g.version=? ORDER BY g.agent_id`);
+  const agents = db.prepare(`SELECT id,name FROM ${activeConnections}
+    WHERE library_id=? ORDER BY created_at DESC, id`);
   const insert = db.prepare(`INSERT INTO template_versions
     (library_id,id,version,name,description,markdown,fields,updated_at) VALUES (?,?,?,?,?,?,?,?)`);
   const allow = db.prepare('INSERT INTO template_grants(library_id,template_id,version,agent_id) VALUES (?,?,?,?)');

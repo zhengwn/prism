@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import { indexMarkdown, type IndexedAnchor, type MarkdownLink } from '@prism/markdown';
+import { analyzeMarkdown, indexMarkdown, type IndexedAnchor, type MarkdownLink } from '@prism/markdown';
 import type { Database } from './sqlite.js';
+import { searchPhrase } from './search.js';
 
 // Stream revision keys in dependency order, including versions no longer at the head.
 function* revisions(db: Database) {
@@ -138,6 +139,28 @@ function indexer(db: Database) {
 
 export function referenceStore(db: Database) {
   const { anchors, links } = referenceReader(db, true);
+  // Absolute destinations depend on the current deployment. Supplement the
+  // immutable hash-link index without rewriting Markdown or old backup indexes.
+  const absolute = db.prepare(`SELECT r.markdown FROM live_documents d JOIN revisions r
+    ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=$version
+    WHERE d.library_id=$library AND d.id=$id AND instr(r.markdown,$needle)>0`);
+  // Route IDs are masked in FTS. Narrow to visible documents containing the
+  // literal origin before loading any Markdown, then check the actual AST.
+  // Materialize permitted IDs so FTS can match the fixed origin once instead
+  // of repeating the phrase lookup for every live document in the library.
+  const citing = db.prepare(`WITH visible AS MATERIALIZED (
+      SELECT d.id, d.seq, d.current_version, i.seq AS posting
+      FROM live_documents d
+      CROSS JOIN search_rows i ON i.library_id=d.library_id AND i.kind='document'
+        AND i.target_id=d.id AND i.version=d.current_version
+      WHERE d.library_id=$library AND ($allowed IS NULL OR d.id IN (SELECT value FROM json_each($allowed)))
+        AND EXISTS (SELECT 1 FROM live_documents WHERE library_id=$library AND id=$id)
+    )
+    SELECT d.id, d.seq, r.title, r.version, r.markdown
+    FROM search_fts CROSS JOIN visible d ON d.posting=search_fts.rowid
+    CROSS JOIN revisions r
+      ON r.library_id=$library AND r.document_id=d.id AND r.version=d.current_version
+    WHERE search_fts MATCH $phrase AND instr(r.markdown,$needle)>0`);
   const target = db.prepare(`SELECT r.title, r.version, a.label FROM live_documents d
     JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=coalesce($version, d.current_version)
     LEFT JOIN revision_anchors a ON a.library_id=r.library_id AND a.document_id=r.document_id
@@ -153,12 +176,16 @@ export function referenceStore(db: Database) {
         AND ($allowed IS NULL OR d.id IN (SELECT value FROM json_each($allowed)))
       GROUP BY d.id, l.target_version, l.target_anchor_id
     )
-    SELECT v.id, r.title, r.version, v.target_version, v.target_anchor_id FROM visible v
+    SELECT v.id, v.seq, v.first_offset, r.title, r.version, v.target_version, v.target_anchor_id FROM visible v
     CROSS JOIN revisions r ON r.library_id=$library AND r.document_id=v.id AND r.version=v.current_version
     ORDER BY v.seq, v.first_offset`);
   return {
     anchors,
-    links,
+    links(library: string, id: string, version: number, origin?: string) {
+      const row = origin && absolute.get({ library, id, version, needle: origin + '/#doc/' });
+      if (!row) return links(library, id, version);
+      return analyzeMarkdown(String(row.markdown), origin).links;
+    },
     index: indexer(db),
     target(library: string, id: string, version?: number, anchorId?: string) {
       const row = target.get({ library, id, version: version ?? null, anchorId: anchorId ?? null });
@@ -167,8 +194,28 @@ export function referenceStore(db: Database) {
         ...(row.label !== null && { anchorLabel: String(row.label) }),
       };
     },
-    backlinks(library: string, id: string, allowed: string[] | null) {
-      return incoming.all({ library, id, allowed: allowed === null ? null : JSON.stringify(allowed) }).map(row => ({
+    backlinks(library: string, id: string, allowed: string[] | null, origin?: string) {
+      const params = { library, id, allowed: allowed === null ? null : JSON.stringify(allowed) };
+      const rows = incoming.all(params);
+      if (origin) {
+        const phrase = 'body : ' + searchPhrase(origin + '/');
+        for (const row of citing.iterate({ ...params, phrase, needle: origin + '/#doc/' + id })) {
+          for (const link of analyzeMarkdown(String(row.markdown), origin).links) {
+            if (link.documentId === id) rows.push({
+              id: row.id!, seq: row.seq!, title: row.title!, version: row.version!, first_offset: link.start,
+              target_version: link.version ?? null, target_anchor_id: link.anchorId ?? null,
+            });
+          }
+        }
+        rows.sort((a, b) => Number(a.seq) - Number(b.seq) || Number(a.first_offset) - Number(b.first_offset));
+      }
+      const seen = new Set<string>();
+      return rows.filter(row => {
+        const key = JSON.stringify([row.id, row.target_version, row.target_anchor_id]);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).map(row => ({
         documentId: String(row.id), title: String(row.title), revision: Number(row.version),
         ...(row.target_version !== null && { version: Number(row.target_version) }),
         ...(row.target_anchor_id !== null && { anchorId: String(row.target_anchor_id) }),

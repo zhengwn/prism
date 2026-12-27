@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Database } from './sqlite.js';
 import { createAuthTables } from './auth.js';
 import { createAgentTables } from './agents.js';
@@ -19,7 +20,27 @@ import { createReviewTables } from './reviews.js';
 const applicationId = 0x5052534d; // PRSM
 export const schemaVersion = 15;
 
+// A restore reserves the name before it can create a marker inside the destination.
+// Use a bounded sibling name, including on case-insensitive and normalizing volumes.
+export function restoreReservation(directory: string) {
+  const path = resolve(directory);
+  const key = createHash('sha256').update(basename(path).normalize('NFC').toLowerCase()).digest('hex');
+  return join(dirname(path), '.prism-restoring-' + key);
+}
+
+export function assertNotRestoring(directory: string) {
+  // The folded reservation protects creation only. On case-sensitive volumes
+  // a sibling can share that reservation with a different, established library.
+  // Always check the in-directory marker, including after publication via link().
+  const existing = lstatSync(join(directory, 'prism.db'), { throwIfNoEntry: false });
+  if ((!existing && lstatSync(restoreReservation(directory), { throwIfNoEntry: false }))
+      || lstatSync(join(directory, 'restoring.sqlite'), { throwIfNoEntry: false })) {
+    throw new Error('Incomplete restore directory.');
+  }
+}
+
 export function databaseFile(directory: string, required = true) {
+  assertNotRestoring(directory);
   const file = join(directory, 'prism.db');
   const entry = lstatSync(file, { throwIfNoEntry: false });
   if (existsSync(join(directory, 'data.db')) || (entry && !entry.isFile())) {
