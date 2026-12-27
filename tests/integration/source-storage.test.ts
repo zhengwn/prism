@@ -11,6 +11,7 @@ import { createDocumentTables, createRevisionRestores } from '../../packages/dat
 import { backupStorage, openStorage, restoreStorage, upgradeStorage } from '../../packages/database/src/index.js';
 import { createOAuthTables } from '../../packages/database/src/oauth.js';
 import { createReferenceTables } from '../../packages/database/src/references.js';
+import { verifySources } from '../../packages/database/src/sources.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { createTemplateTables } from '../../packages/database/src/templates.js';
 import { createTreeTables } from '../../packages/database/src/tree.js';
@@ -352,6 +353,66 @@ test('citation snapshots and collector attribution survive detaching and restori
   } finally {
     restored.close();
   }
+});
+
+test('citation verification scans each distinct library, source, snapshot and quote once across inherited copies', () => {
+  const { db, add, document, store, other } = fixture();
+  add(snapshot('paper', 1, '共同原文、另一条'));
+  add(snapshot('paper', 2, '共同原文、第二版'));
+  add(snapshot('other-paper', 1, '共同原文、另一份'));
+  store.transaction(() => store.sources.append(other, snapshot('paper', 1, '共同原文、另一个库'), 'other', 'other', null));
+  const pin = { sourceId: 'paper', snapshot: 1, quote: '共同原文', locator: 'p1' };
+  const citations = [pin, { ...pin, locator: 'p2' }, { ...pin, snapshot: 2 },
+    { ...pin, sourceId: 'other-paper' }, { ...pin, quote: '另一条' }];
+  document('foreign', 'other', 2, [pin]);
+  for (let version = 2; version <= 12; version++) document('A', 'owner', version, citations);
+  // Count substring comparisons rather than using wall-clock limits on CI.
+  let checks = 0;
+  db.function('instr', { deterministic: true }, (text, quote) => {
+    checks++;
+    return String(text).indexOf(String(quote)) + 1;
+  });
+  verifySources(db);
+  expect(checks).toBe(5);
+  const change = db.prepare("UPDATE revision_citations SET quote=? WHERE document_id='A' AND version=6 AND ordinal=0");
+  for (const invalid of ['第二版', '另一个库', '另一份', '']) {
+    expect(change.run(invalid).changes).toBe(1);
+    expect(() => verifySources(db)).toThrow(/citation quote/i);
+  }
+});
+
+test('every quoted passage must match the pinned snapshot before backup and isolated restore', () => {
+  const { dir, db, add, document, library } = fixture();
+  const quote = '甲\r\n乙\r丙\n丁';
+  const pin = { sourceId: 'paper', snapshot: 1, locator: '第 12 页' };
+  add(snapshot('paper', 1, '原文 ' + quote + '。'));
+  add(snapshot('paper', 2, '不同快照'));
+  document('A', 'owner', 2, [pin, { ...pin, quote }]);
+  document('A', 'owner', 3, [pin, { ...pin, quote }]);
+  const good = backupStorage(dir);
+  const target = join(dir, 'valid');
+  restoreStorage(good, target);
+  const copy = openStorage(target);
+  try {
+    expect(copy.documents.sources.citations(library, 'A', 3)).toEqual([pin, { ...pin, quote }]);
+  } finally {
+    copy.close();
+  }
+
+  const damage = db.prepare('UPDATE revision_citations SET quote=? WHERE version=2 AND ordinal=1');
+  for (const wrong of [quote.replace('\r\n', '\n'), '不同快照']) {
+    expect(damage.run(wrong).changes).toBe(1);
+    expect(() => backupStorage(dir)).toThrow(/citation quote/i);
+  }
+  // A checksum computed after logical damage cannot diagnose the incorrect quotation.
+  const damaged = directory();
+  const file = join(damaged, 'snapshot.sqlite');
+  db.prepare('VACUUM INTO ?').run(file);
+  writeFileSync(join(damaged, 'sha256'), createHash('sha256').update(readFileSync(file)).digest('hex') + '\n');
+  const failed = join(dir, 'failed');
+  expect(() => restoreStorage(damaged, failed)).toThrow(/citation quote/i);
+  expect(existsSync(join(failed, 'prism.db'))).toBe(false);
+  expect(() => openStorage(failed)).toThrow(/Incomplete restore/);
 });
 
 test('snapshot gaps and changed restored citations fail integrity checks before publication', () => {

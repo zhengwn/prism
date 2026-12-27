@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { Agents, Documents, markdownExport, OwnerAuth } from '../../packages/core/src/index.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
@@ -471,6 +471,41 @@ test('rotation keeps identity and replay history, revocation stops a queued writ
   expect(docs.read(owner, first.documentId).authorId).toBe(a.connection.id);
 });
 
+test('MCP pages linked summaries without fetching snapshot bodies and keeps the visible association version', async () => {
+  const { owner, docs, storage, root, hidden, call, issue } = await fixture();
+  const writer = issue('write');
+  const actor = new Agents(storage.agents).authenticate(writer.apiKey);
+  const expected = Array.from({ length: 5 }, (_, i) => {
+    const receipt = docs.sources.write(actor, null, {
+      requestId: randomUUID(), baseVersion: 0, title: 'Paper ' + i, author: 'Team', published: '2026',
+      text: 'body'.repeat(2048) + i, documentId: root.id, documentVersion: 1,
+    });
+    const { id, version, title, url, published, author, collectorId, collectedAt, hasText, agentName } = docs.sources.read(actor, receipt.id);
+    return { id, version, title, url, published, author, collectorId, collectedAt, hasText, agentName };
+  }).sort((a, b) => a.id < b.id ? -1 : 1);
+  const secret = docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0,
+    title: 'Private', text: 'unshared', documentId: hidden.id, documentVersion: 1 });
+  const { baseVersion, sourceVersion } = docs.sources.linked(owner, root.id);
+  docs.sources.associate(owner, root.id, { baseVersion, sourceVersion, sourceId: secret.id, linked: true, requestId: randomUUID() });
+  const version = parseInt(createHash('sha256').update(JSON.stringify([root.id, expected])).digest('hex').slice(0, 12), 16) + 1;
+  const get = vi.spyOn(storage.documents.sources, 'get');
+  const list = (cursor?: string) => call(writer.apiKey, 'prism_list_sources', { document_id: root.id, limit: 1, cursor });
+  for (const [i, item] of expected.entries()) {
+    expect(await list(expected[i - 1]?.id)).toEqual({
+      baseVersion: 1, sourceVersion: version, items: [item], nextCursor: expected[i + 1] ? item.id : null,
+    });
+  }
+  expect(get).not.toHaveBeenCalled();
+  expect(docs.sources.linked(owner, root.id).items).toHaveLength(expected.length + 1);
+  expect(get).not.toHaveBeenCalled();
+  const first = expected[0]!;
+  const permissions = docs.sources.permissions(owner, first.id);
+  docs.sources.grant(owner, first.id, { requestId: randomUUID(), agentId: writer.connection.id,
+    baseVersion: permissions.baseVersion, sourceVersion: permissions.sourceVersion, access: 'none' });
+  expect(await list(first.id)).toEqual({ code: 'unavailable' });
+  expect((await list()).sourceVersion).not.toBe(version);
+});
+
 test('MCP rechecks source, document and file grants on reads, attachment retries and citations', async () => {
   const { docs, owner, root, child, sibling, issue, call, tools, agents } = await fixture();
   const writer = issue('write');
@@ -723,7 +758,7 @@ test('a suggestion connection can submit for review without publishing, confirmi
 
 test('MCP revision preconditions apply before anchor lookup and cannot disclose a hidden document or an older body', async () => {
   const { issue, root, hidden, call, owner, docs, rpc } = await fixture();
-  const { apiKey } = issue('read');
+  const { apiKey, connection } = issue('read');
   const document_id = root.id;
   const args = { document_id, revision: 1, max_chars: 1 };
   const { id: anchor_id } = docs.references(owner, root.id).anchors[0]!;
@@ -742,12 +777,22 @@ test('MCP revision preconditions apply before anchor lookup and cannot disclose 
   expect(await call(apiKey, read, args)).toEqual(conflict);
   expect(await call(apiKey, read, { ...args, anchor_id })).toEqual(conflict);
   expect(await call(apiKey, read, { ...args, anchor_id, cursor: first.nextCursor })).toEqual(conflict);
+  const continuation = { document_id, anchor_id, cursor: first.nextCursor };
+  expect(await call(apiKey, read, continuation)).toEqual(conflict);
+  expect(await call(apiKey, read, { ...continuation, revision: 2 })).toEqual({ code: 'invalid_input' });
+  expect(await call(apiKey, read, { ...continuation, cursor: first.nextCursor.replace(':1:', ':01:') }))
+    .toEqual({ code: 'invalid_input' });
   expect(await call(apiKey, read, { document_id, revision: 3 })).toEqual(conflict);
   expect(await call(apiKey, read, { document_id, revision: 2, anchor_id })).toEqual({ code: 'anchor_missing' });
   expect(await call(apiKey, read, { document_id: hidden.id, revision: 99 })).toEqual({ code: 'unavailable' });
   expect(await call(apiKey, read, { document_id })).toMatchObject({
     body: update.markdown, revision: 2, truncated: false, nextCursor: null, url: pinned.slice(0, -1) + '2',
   });
+  const { baseVersion, treeVersion } = docs.tree.permissions(owner, document_id);
+  docs.tree.apply(owner, document_id, 'permissions', {
+    requestId: randomUUID(), agentId: connection.id, setting: 'none', baseVersion, treeVersion,
+  });
+  expect(await call(apiKey, read, continuation)).toEqual({ code: 'unavailable' });
 });
 
 test('MCP snapshot links use the service address and preserve the untrusted source URL separately', async () => {

@@ -73,14 +73,9 @@ export function buildApp({ storage, exportStatus, backend, embedding, maxAttachm
     routes.post('/api/v1/search', { bodyLimit: 16 * 1024 }, async (request, reply) => {
       const owner = request.ownerId;
       if (!owner) return reply.code(401).send({ error: 'unauthorized' });
-      try {
-        return await documents.discovery.run(owner, request.body, request.signal, () => {
-          if (!current(request)) throw new AgentError('unauthorized');
-        });
-      } catch (error) {
-        if (error instanceof AgentError) return reply.code(401).send({ error: 'unauthorized' });
-        throw error;
-      }
+      return documents.discovery.run(owner, request.body, request.signal, () => {
+        if (!current(request)) throw new AgentError('unauthorized');
+      });
     });
   });
   registerTemplates(app, documents.templates);

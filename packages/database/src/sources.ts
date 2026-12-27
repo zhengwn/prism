@@ -152,6 +152,15 @@ export function verifySources(db: Database) {
     LIMIT 1`).get()) throw new Error('Incomplete source history.');
   if (db.prepare(`SELECT 1 FROM revision_citations GROUP BY library_id, document_id, version
     HAVING max(ordinal)<>count(*)-1 LIMIT 1`).get()) throw new Error('Incomplete citation sequence.');
+  // Inherited copies share a comparison, but any damaged copy has a distinct key.
+  if (db.prepare(`WITH quoted AS (
+      SELECT DISTINCT library_id, source_id, snapshot_version, quote
+      FROM revision_citations WHERE quote IS NOT NULL
+    ) SELECT 1 FROM quoted c JOIN source_snapshots p
+      ON p.library_id=c.library_id AND p.source_id=c.source_id AND p.version=c.snapshot_version
+    WHERE c.quote='' OR instr(p.text,c.quote)=0 LIMIT 1`).get()) {
+    throw new Error('Citation quote does not match its source snapshot.');
+  }
   const citations = citationReader(db);
   const restored = db.prepare('SELECT library_id, document_id, version, source_version FROM revision_restores');
   for (const row of restored.iterate()) {
@@ -181,7 +190,7 @@ function permission(row: Row): AgentAccess {
 
 export function sourceStore(db: Database, index: (library: string, page: SourceSnapshot) => void) {
   const fields = `p.source_id, p.version, p.title, p.url, p.author, p.published, p.collected_at, p.owner_id,
-    p.agent_id, a.name AS agent_name, p.text<>'' AS has_text`;
+    p.agent_id, a.name AS agent_name, octet_length(p.text)>0 AS has_text`;
   const collector = 'LEFT JOIN agent_connections a ON a.library_id=p.library_id AND a.id=p.agent_id';
   const head = db.prepare(`SELECT p.title, p.version FROM sources s
     JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=s.current_version
@@ -231,6 +240,13 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
   const linked = 'FROM document_sources s JOIN live_documents d ON d.library_id=s.library_id AND d.id=s.document_id';
   const documents = db.prepare(`SELECT s.document_id ${linked} WHERE s.library_id=? AND s.source_id=? ORDER BY s.document_id`);
   const sources = db.prepare(`SELECT s.source_id ${linked} WHERE s.library_id=? AND s.document_id=? ORDER BY s.source_id`);
+  // Only the visible summaries contribute to the association version. SQLite can
+  // obtain octet_length from the record header without loading the text payload.
+  const linkedSummaries = db.prepare(`${visible} SELECT ${fields} ${linked}
+    JOIN visible v ON v.id=s.source_id
+    CROSS JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=v.id AND p.version=v.current_version
+    ${collector}
+    WHERE s.library_id=$library AND s.document_id=$document ORDER BY s.source_id`);
   const trashed = db.prepare('SELECT 1 FROM trash_members WHERE library_id=? AND document_id=?');
   const citations = citationReader(db);
   const attach = db.prepare('INSERT INTO document_sources(library_id, source_id, document_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
@@ -311,6 +327,9 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     },
     sourceIds(library: string, documentId: string) {
       return sources.all(library, documentId).map(row => String(row.source_id));
+    },
+    linkedSummaries(library: string, document: string, agent: string | null) {
+      return linkedSummaries.all({ library, document, agent }).map(summary);
     },
     associate(library: string, id: string, documentId: string, linked: boolean) {
       if (trashed.get(library, documentId)) throw new Error('Missing document');

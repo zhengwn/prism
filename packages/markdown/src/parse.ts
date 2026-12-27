@@ -48,6 +48,65 @@ export function parseMarkdown(source: string): Root {
   return tree;
 }
 
+// References can precede definitions. The first definition wins even when external.
+function firstDefinitions<T>(tree: Root, resolve: (node: Definition) => T) {
+  const definitions = new Map<string, T>();
+  for (const node of walk(tree)) {
+    if (node.type === 'definition' && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, resolve(node));
+    }
+  }
+  return definitions;
+}
+
+// Editing also protects images and destinations outside the document index.
+function linkSpans(source: string) {
+  const tree = parseMarkdown(source);
+  const definitions = firstDefinitions(tree, node => ({
+    url: node.url, title: node.title, literal: literalDestination(node, source),
+  }));
+  const spans = [];
+  for (const node of walk(tree)) {
+    const { type, position } = node;
+    if (type !== 'link' && type !== 'linkReference' && type !== 'definition'
+        && type !== 'image' && type !== 'imageReference') continue;
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    const destination = 'url' in node
+      ? { url: node.url, title: node.title, literal: undefined }
+      : definitions.get(node.identifier);
+    spans.push({ type, start, end, url: destination?.url, title: destination?.title, literal: destination?.literal });
+  }
+  return spans;
+}
+
+export function insertMarkdownLink(source: string, { start, end, gap = '' }: {
+  start: number; end: number; gap?: string;
+}, text: string) {
+  const left = source.slice(0, start) + gap;
+  const next = left + text + source.slice(end);
+  const remaining = linkSpans(next);
+  const added = remaining.findIndex(item => item.type === 'link'
+    && item.start === left.length && item.end === left.length + text.length);
+  if (added < 0) return;
+  remaining.splice(added, 1);
+
+  // Only wholly selected spans may disappear. A definition inside the selection
+  // can change what an untouched reference resolves to anywhere in the document.
+  let index = 0;
+  for (const before of linkSpans(source)) {
+    if (before.start >= start && before.end <= end) continue;
+    if (before.start < end && before.end > start) return;
+    const shift = before.start >= end ? next.length - source.length : 0;
+    const after = remaining[index++];
+    if (!after || after.start !== before.start + shift || after.end !== before.end + shift
+        || after.type !== before.type || after.url !== before.url
+        || after.title !== before.title || after.literal !== before.literal) return;
+  }
+  return index === remaining.length ? next : undefined;
+}
+
 function label(node: Heading | Paragraph) {
   const parts: string[] = [];
   let hasProse = false;
@@ -78,21 +137,23 @@ export function literalAutolink(raw: string, url: string) {
   return raw === url || raw === '<' + url + '>';
 }
 
-function target(node: Link | Definition, source: string, origin?: string): Target | undefined {
-  const path = internalPath(node.url, origin);
-  if (!path) return;
-
+function literalDestination(node: Link | Definition, source: string, origin?: string) {
   // The parser decodes entities and backslash escapes. Only index a literal
   // Prism destination, never text from the caption, title or an encoded route.
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return;
+  if (start === undefined || end === undefined) return false;
   const destination = node.type === 'definition'
     ? source.slice(start, end).replace(/^\[(?:\\[\s\S]|[^\\\]])*\]:/, '')
     : source.slice(node.children.at(-1)?.position?.end.offset ?? start + 1, end).replace(/^\]\(/, '');
-  if (!destination.replace(/^[\t\r\n >]*<?/, '').startsWith(node.url)
-      && !(origin && node.type === 'link' && node.url.startsWith(origin + '/#')
-        && literalAutolink(source.slice(start, end), node.url))) return;
+  return destination.replace(/^[\t\r\n >]*<?/, '').startsWith(node.url)
+    || Boolean(origin && node.type === 'link' && node.url.startsWith(origin + '/#')
+      && literalAutolink(source.slice(start, end), node.url));
+}
+
+function target(node: Link | Definition, source: string, origin?: string): Target | undefined {
+  const path = internalPath(node.url, origin);
+  if (!path || !literalDestination(node, source, origin)) return;
   const snapshot = sourceRoute.exec(path);
   if (snapshot && (!snapshot[1] || Number.isSafeInteger(Number(snapshot[1])))) return { sourcePath: path };
   const match = route.exec(path);
@@ -108,13 +169,7 @@ function target(node: Link | Definition, source: string, origin?: string): Targe
 
 export function analyzeMarkdown(source: string, origin?: string) {
   const tree = parseMarkdown(source);
-  const definitions = new Map<string, Target | undefined>();
-  // References can precede definitions. The first definition wins even when external.
-  for (const node of walk(tree)) {
-    if (node.type === 'definition' && !definitions.has(node.identifier)) {
-      definitions.set(node.identifier, target(node, source, origin));
-    }
-  }
+  const definitions = firstDefinitions(tree, node => target(node, source, origin));
 
   const anchors: MarkdownAnchor[] = [];
   const links: MarkdownLink[] = [];

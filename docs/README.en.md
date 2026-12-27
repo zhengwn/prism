@@ -6,7 +6,7 @@ Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, 
 
 | Self-hosted service | Current status |
 | --- | --- |
-| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. [Four rounds of fixes](PLAN-1.0.0.md#整体代码审查后的四批修复) cover recovery and attachments, editing and evidence, references and access, input handling and search. |
+| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. After [13 fixes](PLAN-1.0.0.md#第二轮代码审查与回归), a [follow-up review](PLAN-1.0.0.md#复审修复与联合回归) led to six more fixes covering undo and redo, metadata updates, links, search excerpts and backup performance. |
 | Release | **No official release yet.** Local checks for [1.0.0](PLAN-1.0.0.md) passed. We still need to verify that cloud agents from different vendors can hand off work while the owner's computer is offline. |
 | Engineering version | The packages and `/health` report [`0.1.0`](../package.json). Completing a [roadmap milestone](ROADMAP.md#版本规则) does not automatically change this version. |
 
@@ -71,7 +71,7 @@ Use **Source permissions** to control access to all snapshots and attachments of
 
 Files are stored under `attachments/` in the service data directory. The default limit per uploaded file is 64 MiB. Set `PRISM_MAX_ATTACHMENT_BYTES` to adjust it in bytes. Each document revision or source snapshot can carry up to 16 files, including retained files.
 
-Run `pnpm db:backup ./backups` and keep the entire snapshot folder private, including `snapshot.sqlite`, `sha256` and the `attachments/` directory when present. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory on a filesystem that supports hard links. Preserve any failed restore directory and retry in a different location. Restored copies require a fresh login and new agent authorizations. Never serve data or backups as static files. See the [operations guide](OPERATIONS.md).
+Run `pnpm db:backup ./backups` and keep the entire snapshot folder private, including `snapshot.sqlite`, `sha256` and the `attachments/` directory when present. Prism refuses to initialize a new instance in a backup folder or over an existing empty database. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory on a filesystem that supports hard links. Preserve any failed restore directory and retry in a different location. Restored copies require a fresh login and new agent authorizations. Never serve data or backups as static files. See the [operations guide](OPERATIONS.md).
 
 ## Changes and review
 

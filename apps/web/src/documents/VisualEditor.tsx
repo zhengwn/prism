@@ -1,4 +1,4 @@
-import { createElement, Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createElement, Fragment, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Bold, Code2, Heading2, Italic, Link2, Plus, Strikethrough } from 'lucide-react';
 import { editText, parseMarkdown, projectText, sourceOffset } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
@@ -114,6 +114,16 @@ function leafOffset(element: HTMLElement, raw: string, offset: number) {
   return sourceOffset(raw, offset);
 }
 
+// Keep browser undo commands attached to ordinary text. Only replace the
+// edited span if the new Markdown splits its range into other nodes.
+function VisualLeaf({ split, onBlur, ...props }: ComponentProps<'span'> & { split: () => boolean }) {
+  const [generation, setGeneration] = useState(0);
+  return <span {...props} key={generation} onBlur={event => {
+    if (split()) setGeneration(n => n + 1);
+    onBlur?.(event);
+  }} />;
+}
+
 function paragraphBreak(source: string) {
   const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'));
   const ending = last > 0 && source.slice(last - 1, last + 1) === '\r\n' ? '\r\n' : source[last] ?? '\n';
@@ -201,8 +211,15 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
   function leaf(start: number, end: number, append = false, cell?: string) {
     const tail = original.length - end;
     const raw = original.slice(start, end);
+    const rendered = cell ?? projectText(raw);
     const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: '' };
-    return <span data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
+    return <VisualLeaf data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
+      split={() => {
+        if (original === value) return false;
+        const nextEnd = value.length - tail;
+        const node = selectionPath(value, start, nextEnd).at(-1);
+        return node?.type !== 'text' || node.position?.start.offset !== start || node.position.end.offset !== nextEnd;
+      }}
       role="textbox" aria-label={t(append ? 'visual.newParagraph' : 'visual.text')} aria-multiline="true"
       data-placeholder={t(append ? 'visual.newParagraph' : 'pages.placeholder')}
       contentEditable={busy ? false : 'plaintext-only'} suppressContentEditableWarning
@@ -242,8 +259,15 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         }
       }}
       onBlur={event => {
-        // The blank insertion line has no React text child to replace after the new paragraph is parsed.
-        if (!raw) event.currentTarget.textContent = '';
+        // Give React back the DOM it rendered. A pasted link or trailing break may
+        // leave this parsed leaf unchanged, so React would skip replacing its text.
+        const element = event.currentTarget;
+        if (element.textContent !== rendered) {
+          // Native undo commands retain the text node that received the edit.
+          const child = element.firstChild;
+          if (rendered && child instanceof Text && child === element.lastChild) child.data = rendered;
+          else element.textContent = rendered;
+        }
         filler.current = null;
         setFrozen(null);
         selection.current = undefined;
@@ -256,7 +280,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         event.preventDefault();
         format(key === 'b' ? '**' : '*');
       }}
-    >{cell ?? projectText(raw)}</span>;
+    >{rendered}</VisualLeaf>;
   }
 
   function render(node: MarkdownNode, inCell = false): ReactNode {

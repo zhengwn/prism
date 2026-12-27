@@ -47,6 +47,11 @@ export function databaseFile(directory: string, required = true) {
     throw new Error('Use a dedicated Prism server data directory, separate from desktop data.');
   }
   if (required && !entry) throw new Error('Service database does not exist.');
+  if (entry?.size === 0) throw new Error('Existing service database is empty. Check the data directory before continuing.');
+  if (!entry && ['snapshot.sqlite', 'sha256', 'incoming.sqlite', 'prism.db-wal', 'prism.db-shm', 'prism.db-journal',
+    'attachments', 'backups'].some(name => lstatSync(join(directory, name), { throwIfNoEntry: false }))) {
+    throw new Error('Backup or incomplete Prism instance. Restore to a new directory before starting.');
+  }
   return file;
 }
 

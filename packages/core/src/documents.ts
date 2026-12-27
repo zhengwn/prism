@@ -4,6 +4,7 @@ import {
 } from '@prism/contracts';
 import { AgentError, type AgentGrant, type AgentSession } from './agents.js';
 import { identifier, PageError } from './page-input.js';
+import { originalNames, originalProperties, originalText } from './projected-input.js';
 import { DocumentTree, Visibility, type TreeStore } from './tree.js';
 
 import { Templates, metadataInput, metadataSnapshot, type TemplateStore } from './templates.js';
@@ -340,6 +341,13 @@ export class Documents {
     const previous = this.replay(scope, request, fingerprint, id === null);
     if (previous) return previous;
     if (current && current.version !== input.baseVersion) throw new PageError('conflict', current);
+    // Replay fingerprints describe the submitted projection, not hidden values or later grants.
+    if (current && scope.visibility) {
+      const visible = scope.visibility;
+      if (input.title !== undefined) input.title = originalText(visible, input.title, current.title);
+      if (input.tags) input.tags = originalNames(visible, input.tags, current.tags ?? []);
+      if (input.properties) input.properties = originalProperties(visible, input.properties, current.properties ?? []);
+    }
     const template = input.template && this.store.templates.get(library, grant?.id ?? null, input.template.id, input.template.version);
     if (input.template && !template) throw new PageError('missing');
     // Web saves include the existing template pointer even after all fields were removed.

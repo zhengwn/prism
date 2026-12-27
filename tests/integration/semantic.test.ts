@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { json } from 'node:stream/consumers';
@@ -117,6 +117,36 @@ test('hybrid search reaches only the configured loopback model and keeps full-te
   expect(await docs.discovery.run(owner, literal)).toEqual({ ...found, semantic: 'unavailable' });
 });
 
+test('semantic snippets resolve list, quote and continuation lines to their original paragraphs only', async () => {
+  const { docs, page, reader } = fixture({
+    key: 'line-fixture',
+    async embed(texts) {
+      return texts.map(text => direction(text.includes(cause) ? cause : text));
+    },
+  });
+  const root = page('项目', '');
+  const { actor } = reader(root.id);
+  const reports = [
+    page('列表', '- 备注\n- ' + cause, root.id),
+    page('引用', '> ' + cause, root.id),
+    page('续行', '🧭\r\n' + cause, root.id),
+    page('代码', '正文\n\n```\n' + cause + '\n```\n\n正文', root.id),
+  ];
+  const found = await docs.discovery.run(actor, hybrid);
+  expect(found.total).toBe(reports.length);
+  for (const report of reports) {
+    const hit = found.items.find(item => item.id === report.id)!;
+    expect(hit.field).toBe('semantic');
+    expect(hit.snippet).toContain(cause);
+    if (report.title === '代码') expect(hit.anchorId).toBeUndefined();
+    else {
+      expect(hit.anchorId, report.title).toBeDefined();
+      expect(docs.read(actor, hit.id, hit.anchorId, hit.version).markdown).toBe(
+        report.title === '续行' ? report.markdown : cause);
+    }
+  }
+});
+
 test('hidden documents, sources, historical text and route identifiers never reach the model or a replayed cursor', async () => {
   const fake = model();
   const { docs, page, source, reader, grant, permission } = fixture(fake);
@@ -174,6 +204,43 @@ test('only changed passages are recomputed and cache reuse is scoped to model an
   docs.restore(owner, report.id, { requestId: randomUUID(), baseVersion: 2, sourceVersion: 1 });
   expect(await run()).toMatchObject({ items: [{ version: 3 }] });
   expect(fake.calls).toEqual([[query]]);
+});
+
+test('the same model name can change dimensions without mixing cached passages or extending a cursor', async () => {
+  const fake = model();
+  let wide = false;
+  const { docs, page, storage } = fixture({
+    ...fake,
+    async embed(texts) {
+      const vectors = await fake.embed(texts);
+      return wide ? vectors.map(vector => [...vector, 0]) : vectors;
+    },
+  });
+  page('复盘', cause);
+  page('记录', evidence);
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  // Seed a pre-dimension cache entry. A compatible query may reuse it without changing the stored row.
+  const library = storage.documents.library(owner)!;
+  const previous = hash(JSON.stringify([fake.key, 'owner']));
+  storage.documents.searchIndex.remember(library, previous, hash(cause), [1, 0]);
+  const run = () => docs.discovery.run(owner, { ...hybrid, limit: 1 });
+  const first = await run();
+  expect(first).toMatchObject({ semantic: 'ready', total: 2, next: expect.any(String) });
+  expect(fake.calls).toEqual([[query], ['复盘', '记录', evidence]]);
+
+  wide = true;
+  fake.calls.length = 0;
+  await expect(docs.discovery.run(owner, { ...hybrid, cursor: first.next })).rejects.toThrow('cursor_changed');
+  expect(fake.calls).toEqual([[query]]);
+  fake.calls.length = 0;
+  expect(await run()).toEqual(first);
+  expect(fake.calls).toEqual([[query], ['复盘', cause, '记录', evidence]]);
+  fake.calls.length = 0;
+  expect(await run()).toEqual(first);
+  wide = false;
+  expect(await run()).toEqual(first);
+  expect(fake.calls).toEqual([[query], [query]]);
+  expect(storage.documents.searchIndex.vector(library, previous, hash(cause))).toEqual([1, 0]);
 });
 
 test('the passage budget reports partial recall and a second pass finishes the remaining content', async () => {

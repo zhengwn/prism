@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { Check, Code2, Eye, Link2, PenLine } from 'lucide-react';
-import { analyzeMarkdown, editText, projectText, sourceOffset } from '@prism/markdown';
+import { insertMarkdownLink, projectText, sourceOffset } from '@prism/markdown';
 import { markdownBytes, metadataFields, titleLimit, type LibraryPage, type PageWrite } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
+import { useSourceText } from '@/hooks/useSourceText';
 import { Preview } from './Markdown';
 import { RevisionInfo } from './RevisionInfo';
 import { VisualEditor } from './VisualEditor';
@@ -61,7 +62,6 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
   const { t } = useLanguage();
   const [mode, setMode] = useState<'visual' | 'source' | 'preview'>('visual');
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const selection = useRef<{ start: number; end: number } | undefined>(undefined);
   const [link, setLink] = useState<{ start: number; end: number; gap?: string }>();
   const [invalidLink, setInvalidLink] = useState(false);
   const { markdown, title } = draft;
@@ -86,25 +86,26 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
     }
     change(updated);
   }
+  const body = useSourceText(markdown, (next, event) => {
+    const { value, selectionEnd } = event.currentTarget;
+    update({ markdown: next });
+    if (selectionEnd >= 2 && value.slice(selectionEnd - 2, selectionEnd) === '[['
+        && event.nativeEvent instanceof InputEvent && !event.nativeEvent.isComposing
+        && event.nativeEvent.inputType === 'insertText') {
+      const end = sourceOffset(next, selectionEnd);
+      setLink({ start: end - 2, end });
+    }
+  });
   function insertLink(text: string) {
     if (!link) return;
-    const left = markdown.slice(0, link.start) + (link.gap ?? '');
-    const next = left + text + markdown.slice(link.end);
     setLink(undefined);
-    // A nested link, escaped opener or code fence can turn the insertion into
-    // unrelated Markdown. Keep the original draft unless this exact span parses.
+    let next: string | undefined;
     try {
-      const prior = analyzeMarkdown(markdown).links;
-      const inserted = analyzeMarkdown(next).links;
-      const occupied = prior.some(item => (item.start < link.start && item.end > link.start)
-        || (item.start < link.end && item.end > link.end));
-      const removed = prior.filter(item => item.start >= link.start && item.end <= link.end).length;
-      if (occupied || inserted.length !== prior.length - removed + 1
-          || !inserted.some(item => item.start === left.length && item.end === left.length + text.length)) {
-        setInvalidLink(true);
-        return;
-      }
+      next = insertMarkdownLink(markdown, link, text);
     } catch {
+      next = undefined;
+    }
+    if (next === undefined) {
       setInvalidLink(true);
       return;
     }
@@ -190,26 +191,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
           }}><Link2 size={15} />{t('refs.title')}</button>
         <textarea ref={textarea} aria-label={t('pages.body')} placeholder={t('pages.placeholder')}
           className="min-h-[48vh] w-full resize-y rounded-lg bg-transparent p-1 font-mono text-[15px] leading-7 text-ink placeholder:text-muted"
-          disabled={busy} value={projectText(markdown)}
-          onSelect={event => {
-            const { selectionStart: start, selectionEnd: end } = event.currentTarget;
-            selection.current = { start, end };
-          }}
-          onKeyDown={event => {
-            const { selectionStart: start, selectionEnd: end } = event.currentTarget;
-            selection.current = { start, end: start === end && event.key === 'Delete' ? end + 1 : end };
-          }}
-          onChange={event => {
-            const { value, selectionEnd } = event.currentTarget;
-            const next = editText(markdown, value, selection.current);
-            update({ markdown: next });
-            if (selectionEnd >= 2 && value.slice(selectionEnd - 2, selectionEnd) === '[['
-                && event.nativeEvent instanceof InputEvent && !event.nativeEvent.isComposing
-                && event.nativeEvent.inputType === 'insertText') {
-              const end = sourceOffset(next, selectionEnd);
-              setLink({ start: end - 2, end });
-            }
-          }} />
+          disabled={busy} {...body} />
         </>}
       </>}
     </section>

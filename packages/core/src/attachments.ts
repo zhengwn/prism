@@ -170,7 +170,8 @@ export class Attachments {
     return this.backend;
   }
 
-  async receive(actor: Actor, input: { id: string; name: string; size: number; offset: number }, bytes: Uint8Array) {
+  async receive(actor: Actor, input: { id: string; name: string; size: number; offset: number }, bytes: Uint8Array,
+      currentSession?: () => boolean) {
     const status = this.upload(actor, input, bytes);
     if (!status.complete) return status;
     const backend = this.activeBackend();
@@ -185,6 +186,8 @@ export class Attachments {
       } catch {
         throw new PageError('attachment_unavailable');
       }
+      // The same owner ID may now belong to a different Web session.
+      if (currentSession && !currentSession()) throw new AgentError('unauthorized');
       badge(actor);
       if (this.activeBackend() !== backend) throw new PageError('attachment_unavailable');
       upload.uploaded = backend.fingerprint;

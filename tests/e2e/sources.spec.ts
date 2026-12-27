@@ -147,6 +147,74 @@ test('upload limits, a lost chunk and a lost collection response keep one attach
   expect(docs.sources.read(owner, list.items[0]!.id).attachments).toMatchObject([{ name: '两块.bin', size: maxBytes }]);
 });
 
+test('deleting a repeated line in a source preserves untouched line endings', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const { id } = docs.sources.write(owner, null, {
+    title: '重复行', text: 'A\r\nA\nA\r', requestId: randomUUID(), baseVersion: 0,
+  });
+  await page.goto(url + '/#source/' + id + '/new');
+  const field = page.getByLabel('资料正文');
+  await field.focus();
+  await field.press('Shift+ArrowDown');
+  await field.press('Delete');
+  await button(page, '保存快照').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('重复行');
+  expect(docs.sources.read(owner, id).text).toBe('A\nA\r');
+});
+
+test('source undo after moving the caret leaves the first repeated line intact', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const text = 'A\r\nA\nA\n';
+  const { id } = docs.sources.write(owner, null, {
+    title: '追加重复行', text, requestId: randomUUID(), baseVersion: 0,
+  });
+  await page.goto(url + '/#source/' + id + '/new');
+  const field = page.getByLabel('资料正文');
+  await field.focus();
+  await field.evaluate(el => {
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
+  });
+  await page.keyboard.insertText('A\n');
+  await field.evaluate(el => {
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(0, 0);
+  });
+  await field.press('ControlOrMeta+z');
+  await expect(field).toHaveValue('A\nA\nA\n');
+  await page.keyboard.insertText('B');
+  await button(page, '保存快照').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('追加重复行');
+  expect(docs.sources.read(owner, id).text).toBe(text + 'B');
+});
+
+test('undo of a typing group restores the selected line even if an intermediate edit displayed the same text', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const text = 'A\r\nA\n';
+  const { id } = docs.sources.write(owner, null, {
+    title: '合并撤销', text, requestId: randomUUID(), baseVersion: 0,
+  });
+  await page.goto(url + '/#source/' + id + '/new');
+  const field = page.getByLabel('资料正文');
+  await field.focus();
+  await field.evaluate(el => {
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(0, 2);
+  });
+  await page.keyboard.type('A');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Z');
+  // Chromium may group all three inputs or split them at the line break.
+  for (let i = 0; i < 3; i++) {
+    await field.press('ControlOrMeta+z');
+    if (await field.evaluate(el => el instanceof HTMLTextAreaElement && el.selectionStart === 0 && el.selectionEnd === 2)) break;
+  }
+  await expect(field).toHaveValue('A\nA\n');
+  await expect(field).toHaveJSProperty('selectionEnd', 2);
+  await expect(field).toHaveJSProperty('selectionStart', 0);
+  await page.getByLabel('资料标题').fill('保存撤销结果');
+  await button(page, '保存快照').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('保存撤销结果');
+  expect(docs.sources.read(owner, id).text).toBe(text);
+});
+
 test('a changed snapshot needs review, preserves draft edits and keeps concurrent author changes', async ({ page, library }) => {
   const { url, docs, owner } = library;
   const initial = { title: '验证文档', author: '甲', text: '初版', url: sourceUrl };

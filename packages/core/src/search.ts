@@ -61,64 +61,186 @@ function documentCard(page: LibraryPage, path: DocumentRef[], anchors: DocumentA
 }
 
 // Cap fragments on code point boundaries, including snippets for Chinese and mixed-script matches.
-function excerpt(value: string, term = '') {
-  let offset = 0;
-  if (term) {
-    const folded = normalize(value);
-    offset = Math.max(0, folded.indexOf(term));
-    // Compatibility characters may expand or combine. Map the hit back to the original text.
-    if (offset && (folded.length !== value.length || !normalize(value.slice(offset, offset + term.length)).includes(term))) {
-      let left = 0;
-      let right = value.length;
-      while (left < right) {
-        const mid = Math.floor((left + right) / 2);
-        if (normalize(value.slice(0, mid)).length <= offset) left = mid + 1;
-        else right = mid;
-      }
-      offset = Math.max(0, left - 1);
+const snippetSize = 250;
+
+function excerpt(value: string) {
+  return value.length <= snippetSize ? value : Array.from(value.slice(0, 2 * snippetSize)).slice(0, snippetSize).join('');
+}
+
+function contextStart(value: string, folded: string, term: string) {
+  let offset = folded.indexOf(term);
+  // Compatibility characters may expand or combine. Map the hit back to the original text.
+  if (offset && (folded.length !== value.length || !normalize(value.slice(offset, offset + term.length)).includes(term))) {
+    let left = 0;
+    let right = value.length;
+    while (left < right) {
+      const mid = Math.floor((left + right) / 2);
+      if (normalize(value.slice(0, mid)).length <= offset) left = mid + 1;
+      else right = mid;
     }
+    offset = Math.max(0, left - 1);
   }
   let start = Math.max(0, offset - 50);
   if (/[\uDC00-\uDFFF]/.test(value.charAt(start))) start--;
-  return (start ? '…' : '') + Array.from(value.slice(start, start + 520)).slice(0, 250).join('');
+  return start;
+}
+
+// Paragraph positions refer to the unmasked source. Compare them with the intervening
+// headings, code and other text, never with the union of terms in separate paragraphs.
+function* fragments(card: Card, field: Field, full: boolean): Generator<{ value: string; anchorId?: string }> {
+  const paragraphs = field.name === 'body' ? card.anchors.filter(item => item.kind === 'paragraph') : [];
+  for (const { start, end, id } of paragraphs) {
+    yield { value: clean(card.body.slice(start, end)), anchorId: id };
+  }
+  // A phrase can span a Markdown prefix and the start of a paragraph.
+  if (full || !paragraphs.length) {
+    yield { value: field.value };
+    return;
+  }
+  let offset = 0;
+  for (const { start, end } of paragraphs) {
+    if (start > offset) yield { value: clean(card.body.slice(offset, start)) };
+    offset = end;
+  }
+  if (offset < card.body.length) yield { value: clean(card.body.slice(offset)) };
+}
+
+// Each occurrence covers an interval of possible snippet starts. Merge overlapping
+// intervals of the same word so even hundreds of repetitions count only once.
+function bestWindow(text: string, words: string[], minimum: number) {
+  const points = /[\uD800-\uDBFF]/.test(text) ? new Uint32Array(text.length + 1) : undefined;
+  let length = text.length;
+  if (points) {
+    let offset = 0;
+    length = 0;
+    for (const point of text) {
+      offset += point.length;
+      points[offset] = ++length;
+    }
+  }
+  const changes = new Int16Array(length + 2);
+  for (const word of words) {
+    let next = 0;
+    for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+      const end = i + word.length;
+      const left = Math.max(next, (points?.[end] ?? end) - snippetSize);
+      const right = (points?.[i] ?? i) + 1;
+      if (left >= right) continue;
+      changes[left]!++;
+      changes[right]!--;
+      next = right;
+    }
+  }
+  let coverage = 0;
+  let start: number | undefined;
+  for (let i = 0; i <= length - snippetSize; i++) {
+    coverage += changes[i]!;
+    if (coverage < minimum) continue;
+    start = i;
+    if (coverage === words.length) break;
+    minimum = coverage + 1;
+  }
+  if (start !== undefined) return points?.indexOf(start) ?? start;
+}
+
+function bestSnippet(value: string, terms: string[], phrase: string, minimum: number) {
+  const text = normalize(value);
+  const matches = terms.filter(term => text.includes(term));
+  if (!matches.length) return;
+  const full = text.includes(phrase);
+  const maximum = matches.length + Number(full);
+  if (maximum < minimum) return;
+  if (value.length <= snippetSize) return { snippet: value, coverage: maximum };
+
+  const count = (part: string) => {
+    const folded = normalize(part);
+    return matches.filter(term => folded.includes(term)).length + Number(full && folded.includes(phrase));
+  };
+  const start = contextStart(value, text, full ? phrase : matches[0]!);
+  const initial = excerpt(value.slice(start));
+  let coverage = count(initial);
+  let snippet = (start ? '…' : '') + initial;
+  // Use occurrence offsets only when folding preserves positions and case is
+  // context-independent (a Greek final sigma depends on the window boundary).
+  if (coverage < maximum && text.length === value.length && value.normalize('NFKC') === value && !value.includes('Σ')) {
+    const offset = bestWindow(text, full ? [...matches, phrase] : matches, Math.max(minimum, coverage + 1));
+    if (offset !== undefined) {
+      const part = excerpt(value.slice(offset));
+      return { snippet: (offset ? '…' : '') + part, coverage: count(part) };
+    }
+  } else if (coverage < maximum) {
+    // Check only ranges of possible starts that can improve the displayed window.
+    // An isolated first hit need not be near the best cluster of terms.
+    // Keep UTF-16 boundaries for astral characters. Rejoining a character array
+    // for every overlapping window is expensive on long, densely matched lines.
+    const offsets = /[\uD800-\uDBFF]/.test(value) ? new Uint32Array(value.length + 1) : undefined;
+    let length = value.length;
+    if (offsets) {
+      length = 0;
+      let offset = 0;
+      for (const point of value) {
+        offset += point.length;
+        offsets[++length] = offset;
+      }
+    }
+    const scan = (left: number, right: number) => {
+      if (coverage === maximum) return;
+      const span = value.slice(offsets?.[left] ?? left, offsets?.[right + snippetSize] ?? right + snippetSize);
+      const possible = count(span);
+      if (possible < minimum || possible <= coverage) return;
+      if (left === right) {
+        coverage = possible;
+        snippet = (left ? '…' : '') + span;
+        return;
+      }
+      const mid = Math.floor((left + right) / 2);
+      scan(left, mid);
+      scan(mid + 1, right);
+    };
+    const last = length - snippetSize;
+    for (let i = 0; i <= last && coverage < maximum; i += snippetSize) scan(i, Math.min(last, i + snippetSize - 1));
+  }
+  if (coverage >= minimum) return { snippet, coverage };
 }
 
 function literal(card: Card, input: SearchInput) {
   const { terms, query } = input;
+  const phrase = normalize(query);
   const matched = new Set<string>();
-  let best: Field | undefined;
-  let first = '';
+  let selection: { field: Field['name']; snippet: string; coverage: number; weight: number; anchorId?: string } | undefined;
   let score = 0;
   for (const field of card.fields) {
     const text = normalize(field.value);
     const matches = terms.filter(term => text.includes(term));
     if (!matches.length) continue;
     for (const term of matches) matched.add(term);
-    const rank = weights[field.name] + matches.length + (text === normalize(query) ? 20 : text.includes(normalize(query)) ? 5 : 0);
-    if (rank > score) {
-      score = rank;
-      best = field;
-      first = matches[0]!;
+    const full = text.includes(phrase);
+    // Ranking uses complete fields. Only the excerpt competes on visible coverage.
+    const weight = weights[field.name] + (text === phrase ? 20 : full ? 5 : 0);
+    score = Math.max(score, weight + matches.length);
+    const maximum = matches.length + Number(full);
+    for (const { value, anchorId } of fragments(card, field, full)) {
+      // On equal coverage prefer the stronger field, then a readable paragraph.
+      // A normalized match can take more than 250 original code points. Keep
+      // its location as a fallback until a complete term fits in the snippet.
+      const minimum = selection ? selection.coverage + Number(weight <= selection.weight) : 0;
+      if (minimum > maximum) break;
+      const candidate = bestSnippet(value, matches, phrase, minimum);
+      if (!candidate) continue;
+      selection = { field: field.name, weight, ...candidate, ...(anchorId && { anchorId }) };
+      if (candidate.coverage === maximum) break;
     }
   }
   if (matched.size !== terms.length) return;
-  if (!best) {
-    const filter = input.property?.value ?? input.property?.name ?? input.tag;
-    best = filter ? card.fields.find(field => (field.name === 'property' || field.name === 'tag')
-      && normalize(field.value) === normalize(filter)) : undefined;
+  if (selection) {
+    const { field, snippet, anchorId } = selection;
+    return { hit: { ...card.head, field, snippet, ...(anchorId && { anchorId }) }, score };
   }
-  let value = best?.value ?? clean(card.body);
-  let anchorId: string | undefined;
-  if (best?.name === 'body') {
-    const anchor = card.anchors.find(item => item.kind === 'paragraph'
-      && normalize(clean(card.body.slice(item.start, item.end))).includes(first));
-    if (anchor) {
-      anchorId = anchor.id;
-      value = clean(card.body.slice(anchor.start, anchor.end));
-    }
-  }
+  const filter = input.property?.value ?? input.property?.name ?? input.tag;
+  const best = filter ? card.fields.find(field => (field.name === 'property' || field.name === 'tag')
+    && normalize(field.value) === normalize(filter)) : undefined;
   const hit: SearchHit = { ...card.head, field: best?.name ?? (input.related ? 'relation' : 'body'),
-    snippet: excerpt(value || card.head.title, first), ...(anchorId && { anchorId }) };
+    snippet: excerpt((best?.value ?? clean(card.body)) || card.head.title) };
   return { hit, score };
 }
 
@@ -126,11 +248,17 @@ function* passages(cards: Card[]): Generator<Passage> {
   for (const { key, head, body, anchors } of cards) {
     const title = head.title;
     yield { key, text: title, snippet: title };
-    const starts = new Map(anchors.filter(item => item.kind === 'paragraph').map(item => [item.start, item.id]));
+    const paragraphs = anchors.filter(item => item.kind === 'paragraph');
+    let index = 0;
     for (const block of body.matchAll(/[^\r\n]+/gu)) {
       const value = clean(block[0]).trim();
       if (!value) continue;
-      const anchorId = starts.get(block.index);
+      // Use raw source ranges before trimming or masking. Prefixes and soft breaks move line starts.
+      const endOffset = block.index + block[0].length;
+      while (index < paragraphs.length && paragraphs[index]!.end <= block.index) index++;
+      const paragraph = paragraphs[index];
+      const anchorId = paragraph && paragraph.start < endOffset && (paragraphs[index + 1]?.start ?? Infinity) >= endOffset
+        ? paragraph.id : undefined;
       for (let i = 0; i < value.length;) {
         let end = Math.min(value.length, i + 2000);
         if (/[\uDC00-\uDFFF]/.test(value.charAt(end))) end--;

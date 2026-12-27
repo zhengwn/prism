@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { editText, projectText, sourceOffset } from '../../packages/markdown/src/edit.js';
+import { createTextHistory, editText, projectText, sourceOffset } from '../../packages/markdown/src/edit.js';
 
 test('the textarea projection maps UTF-16 boundaries without splitting CRLF', () => {
   const source = '\r\n🌱\r甲\n\r\n\r';
@@ -83,4 +83,60 @@ test('large single lines and pasted runs of newlines retain their exact source b
   const breaks = '\r\n'.repeat(128 * 1024);
   const paste = 'A\n'.repeat(128 * 1024) + 'B';
   expect(editText(breaks + '尾', paste)).toBe('A\r\n'.repeat(128 * 1024) + 'B');
+});
+
+test('one browser undo or redo can span several inputs, including an IME composition', () => {
+  const edit = createTextHistory();
+  const source = '首段\r\nA\n尾\r';
+  let next = edit(source, 'A\n尾\n', { start: 0, end: 3 });
+  next = edit(next, 'xinA\n尾\n', undefined, 'insertCompositionText');
+  next = edit(next, '新A\n尾\n', undefined, 'insertCompositionText');
+  expect(next).toBe('新A\n尾\r');
+  const restored = edit(next, projectText(source), { start: 4, end: 4 }, 'historyUndo');
+  expect(restored).toBe(source);
+  expect(edit(restored, projectText(next), undefined, 'historyRedo')).toBe(next);
+  expect(edit(next, 'A\n尾\n', undefined, 'historyUndo')).toBe('A\n尾\r');
+  expect(edit('A\n尾\r', projectText(source), undefined, 'historyUndo')).toBe(source);
+});
+
+test('text history never reuses old raw endings for an unrelated draft or an abandoned redo', () => {
+  const edit = createTextHistory();
+  const source = 'A\r\nA\nA\r';
+  const first = edit(source, 'A\nA\n', { start: 0, end: 2 });
+  expect(edit(first, projectText(source), undefined, 'historyUndo')).toBe(source);
+  const last = edit(source, 'A\nA\n', { start: 4, end: 6 });
+  expect(last).toBe('A\r\nA\n');
+  expect(edit(last, projectText(source), undefined, 'historyUndo')).toBe(source);
+  expect(edit(source, 'A\nA\n', undefined, 'historyRedo')).toBe(last);
+  expect(edit('A\nA\n', projectText(source), undefined, 'historyUndo')).toBe('A\nA\nA\n');
+});
+
+test('the restored selection distinguishes identical LF projections within a native undo group', () => {
+  const edit = createTextHistory();
+  const caret = (start: number, end = start) => ({ start, end });
+  const original = 'A\r\nA\n';
+  let text = edit(original, 'AA\n', caret(0, 2), 'insertText', caret(1));
+  text = edit(text, 'A\nA\n', caret(1), 'insertLineBreak', caret(2));
+  expect(text).toBe('A\nA\n');
+  text = edit(text, 'A\nZA\n', caret(2), 'insertText', caret(3));
+  expect(edit(text, 'A\nA\n', caret(3), 'historyUndo', caret(0, 2))).toBe(original);
+  expect(edit(original, 'A\nZA\n', caret(0, 2), 'historyRedo', caret(3))).toBe(text);
+  expect(edit(text, 'A\nA\n', caret(3), 'historyUndo', caret(2))).toBe('A\nA\n');
+});
+
+test('undo restores a lone CR alongside an LF after deleting their separator', () => {
+  const edit = createTextHistory();
+  const source = 'a\rb\nc';
+  const joined = edit(source, 'a\n\nc', { start: 2, end: 3 });
+  expect(joined).toBe('a\r\n\nc');
+  expect(edit(joined, projectText(source), undefined, 'historyUndo')).toBe(source);
+  expect(edit(source, projectText(joined), undefined, 'historyRedo')).toBe(joined);
+});
+
+test('a native undo outside the retained edits still uses the browser text and ignores the current caret', () => {
+  const edit = createTextHistory();
+  const source = 'A\r\nA\nA\n';
+  let next = edit(source, projectText(source) + 'A\n', { start: 6, end: 6 });
+  for (let i = 0; i < 300; i++) next = edit(next, projectText(next) + 'x');
+  expect(edit(next, projectText(source), { start: 0, end: 0 }, 'historyUndo')).toBe(source);
 });

@@ -74,7 +74,7 @@ export function registerSources(app: FastifyInstance, documents: Documents, curr
       if (!Buffer.isBuffer(request.body) || typeof name !== 'string') throw new PageError('invalid');
       return attachments.receive(owner(request), {
         id: request.params.id, name, size: integer(size), offset: integer(offset),
-      }, request.body);
+      }, request.body, () => current(request));
     });
   });
 

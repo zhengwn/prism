@@ -3,8 +3,8 @@ import { Check, FilePlus2, LockKeyhole } from 'lucide-react';
 import {
   sourceLimits as limits, type LibraryPage, type SourceContent, type SourceView, type SourceWrite,
 } from '@prism/contracts';
-import { editText, projectText } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
+import { useSourceText } from '@/hooks/useSourceText';
 import { Attachments, FilePicker } from './Attachments';
 import { readOrigin, readSource, saveSource, uploadFile, uploadLimits } from './api';
 import { useSourceData, writeProblem } from './useSourceData';
@@ -71,6 +71,8 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
     setDuplicate(undefined);
     if (!changed) setProblem(undefined);
   }
+
+  const body = useSourceText(draft.text, text => change({ text }));
 
   function leave(hash: string) {
     onDirty(false);
@@ -194,8 +196,7 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
         </label>
       </div>
       <label className="block font-medium">{t('sources.text')}
-        <textarea rows={9} className={field + ' resize-y leading-6'} value={projectText(draft.text)}
-          onChange={event => change({ text: editText(draft.text, event.target.value) })} />
+        <textarea rows={9} className={field + ' resize-y leading-6'} {...body} />
       </label>
       {source && source.attachments.length > 0 && <div className="rounded-lg bg-sidebar px-3 pt-3">
         <p className="text-xs text-muted">{t('sources.carried')}</p>
