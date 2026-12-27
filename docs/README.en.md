@@ -1,6 +1,6 @@
 # Prism
 
-[中文](../README.md) · [Roadmap](ROADMAP.md) · [Documentation](README.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](../LICENSE)
+[中文](../README.md) · [Roadmap](ROADMAP.md) · [Documentation](README.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md) · [MITNC-1.0](../LICENSE)
 
 Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, compare revisions and restore earlier versions in your browser. You can authorize agents to search sources, suggest changes or edit documents directly through MCP.
 
@@ -102,3 +102,11 @@ Attachments default to local storage. An explicit offline migration can switch t
 Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [Architecture](ARCHITECTURE.md).
 
 Local regression and Chromium tests passed on Node 26 and 24. [Local verification](PLAN-1.0.0.md#本机评估记录) also covered database upgrades and rollback, isolated HTTPS handoffs, and container restarts and re-creation on Linux ARM64. Check [GitHub Actions](https://github.com/zhengwn/prism/actions) separately for remote CI results.
+
+## License
+
+Prism's own service code and documentation use the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE). This source-available license does not meet the OSI Open Source Definition. Section 2 excludes Anthropic, its affiliates and the people and systems specified there. Other users may modify, distribute and sell the work subject to the license, including its requirements to preserve the copyright notice, permission notice and exclusions.
+
+Independent users may choose their own tools for purposes unrelated to Anthropic. That use grants Anthropic no rights to retain the work or train or evaluate models on it. See the [full terms](../LICENSE).
+
+Copies previously licensed under GPL-3.0-or-later retain those terms. The [desktop archive](DESKTOP-ARCHIVE.md) and third-party components retain their respective licenses. See the [third-party notices](licenses/THIRD_PARTY_NOTICES.md) and [license texts](licenses/THIRD_PARTY_LICENSES.txt).
