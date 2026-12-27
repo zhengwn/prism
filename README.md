@@ -1,6 +1,6 @@
 # Prism
 
-[English](docs/README.en.md) · [路线图](docs/ROADMAP.md) · [文档目录](docs/README.md) · [更新日志](docs/CHANGELOG.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](LICENSE)
+[English](docs/README.en.md) · [路线图](docs/ROADMAP.md) · [文档目录](docs/README.md) · [更新日志](docs/CHANGELOG.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [MITNC-1.0](LICENSE)
 
 Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Markdown、核对引文、比较和恢复修订，也可以授权 Agent 通过 MCP 检索资料、提交建议或直接修订文档。
 
@@ -134,6 +134,10 @@ pnpm licenses:check
 
 Node 26 和 24 均已通过本机回归和 Chromium 测试。另已验证数据库升级与回退、隔离 HTTPS 交接，以及 Linux ARM64 上的容器重启和复建。详见[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。远端 CI 结果请单独查看 [GitHub Actions](https://github.com/zhengwn/prism/actions)。
 
-## License
+## 许可证
 
-[GPL-3.0-or-later](LICENSE) · [第三方声明](docs/licenses/THIRD_PARTY_NOTICES.md) · [依赖许可原文](docs/licenses/THIRD_PARTY_LICENSES.txt)
+Prism 服务版的自有代码和文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。这是一份源码可用许可证，不符合 OSI 的开源定义。第 2 条排除 Anthropic、其关联方及条款列明的相关人员和系统。其他使用者可以按条款修改、分发和商用，分发时须保留版权声明、许可声明和排除条款。
+
+独立使用者为自身目的仍可选择开发工具。此类使用不授予 Anthropic 留存项目内容、训练或评估模型等权利。具体范围以[许可原文](LICENSE)为准。
+
+此前按 GPL-3.0-or-later 授出的副本继续适用原许可。[桌面版归档](docs/DESKTOP-ARCHIVE.md)和第三方组件保留各自的许可。参见[第三方声明](docs/licenses/THIRD_PARTY_NOTICES.md)与[依赖许可原文](docs/licenses/THIRD_PARTY_LICENSES.txt)。
