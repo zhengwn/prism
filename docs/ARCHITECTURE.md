@@ -1,6 +1,8 @@
-# 0.1.0 工程预览的实际边界
+# Prism 服务版当前架构
 
-这份文档记录服务版已经接通的路径。目标架构见[服务版设计](design/server-architecture.md)，当前工作见[稳定交付评估](PLAN-1.0.0.md)，本机协作见[协作体验计划](PLAN-0.9.0.md)。各版本验收记录见[路线图](ROADMAP.md)，远程交接仍按[接入计划](PLAN-0.2.0.md)单独验收。
+本文记录 `main` 已实现的功能。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接。服务版尚未正式发布，`/health` 和 MCP 初始化返回的工程版本为 [`0.1.0`](../apps/server/package.json)。
+
+目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
 
 ```text
 浏览器 → Vite 开发代理或 Fastify 静态资源

@@ -1,10 +1,16 @@
 # Prism
 
-[English](docs/README.en.md) · [开发计划](docs/PLAN-1.0.0.md) · [文档目录](docs/README.md) · [更新日志](docs/CHANGELOG.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](LICENSE)
+[English](docs/README.en.md) · [路线图](docs/ROADMAP.md) · [文档目录](docs/README.md) · [更新日志](docs/CHANGELOG.md) · [桌面版归档](docs/DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](LICENSE)
 
-**自托管服务版 0.1.0 · 工程预览，未发布。** Prism 的目标是让人和不同厂商的 Agent 共同维护一部可追溯的个人百科。用户通过浏览器阅读和编辑，Agent 通过远程 MCP 按授权查找资料、提交成果。
+Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Markdown、核对引文、比较和恢复修订，也可以授权 Agent 通过 MCP 检索资料、提交建议或直接修订文档。
 
-登录后可以维护多级 Markdown 文档、比较修订、管理独立资料和附件，并通过终端备份与恢复实例。[稳定交付评估](docs/PLAN-1.0.0.md)已完成本机部分。真实跨厂商交接和桌面版数据导入仍未验收。**仅限本机开发，不要将当前实例暴露到公网。** 桌面版 1.0.0 开发快照保持原样。
+| 服务版 | 当前状态 |
+| --- | --- |
+| 开发进度 | 已完成 [0.9.0 的本机验证](docs/PLAN-0.9.0.md)，覆盖多连接协作、逐版确认和建议审核。 |
+| 发布状态 | **尚未正式发布。** [1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)已完成本机部分，仍需验证个人电脑离线时不同厂商的云端 Agent 能否接续工作。 |
+| 工程版本 | 当前为 [`0.1.0`](package.json)，与 `/health` 返回值一致。完成里程碑后不会[自动升版](docs/ROADMAP.md#版本规则)。 |
+
+**仅限本机验证，请勿暴露到公网。** MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
 
 ## Quick Start
 
@@ -21,7 +27,7 @@ pnpm start
 - `PRISM_SERVER_DATA_DIR` 可指定独立的持久化目录，使用服务器本机磁盘。不要指向桌面版的 `~/.prism` 或已有私人资料。
 - `PRISM_MAX_ATTACHMENT_BYTES` 控制单个新上传文件的字节上限，默认 67108864（64 MiB）。文件保存在数据目录的 `attachments/` 下。备份时请保留[完整快照目录](docs/OPERATIONS.md#终端命令)。
 - `PRISM_SERVER_PORT` 默认 8787。开发时运行 `pnpm dev`，在 [Vite](http://127.0.0.1:5173) 查看 Web。后端和类型构建一并启动。请勿同时运行同一实例的开发和生产命令。
-- 使用 [Docker Compose](compose.yaml) 的开发者可以在根目录运行 `docker compose up --build --wait`。只向宿主机回环地址发布 8787，使用独立的命名卷。停止时用 `docker compose down` 保留卷。Docker 验证状态见[计划](docs/PLAN-0.1.0.md)。
+- 使用 [Docker Compose](compose.yaml) 的开发者可以在根目录运行 `docker compose up --build --wait`。只向宿主机回环地址发布 8787，使用独立的命名卷。停止时用 `docker compose down` 保留卷。容器重启与保留卷复建的结果见[数据连续性验证](docs/PLAN-1.0.0.md#数据连续性)。
 
 ## 本机开发测试
 
@@ -37,7 +43,7 @@ pnpm start
 
 Agent 从搜索或写入结果取得版号后，可以在 `prism_read_document` 指定 `revision` 核对。若文档已变，更正前须先读新版。文档结果中的 `url` 与资料结果中的 `snapshotUrl` 可在 Web 登录后打开原版本。参阅[实际调用示例](docs/design/mcp.md#atlas-调用示例)。
 
-持久库使用 `PRISM_LOCAL_MCP=1 pnpm start`。本分支需要 Schema 15，旧库请先阅读[升级与恢复](docs/OPERATIONS.md)。容器与远程 MCP 仍关闭。
+持久库使用 `PRISM_LOCAL_MCP=1 pnpm start`。当前服务需要 Schema 15，旧库请先阅读[升级与恢复](docs/OPERATIONS.md)。默认 Compose 配置不提供 MCP 接入。
 
 [OAuth 授权演练](docs/PLAN-0.2.0.md#本机-oauth-演练)支持内存测试版和持久服务。预登记可信客户端的准确回调，登录 Web 后选择入口和权限。持久服务重启后，配置未变的有效令牌仍可用。恢复后旧连接凭据只在恢复副本失效，原实例上的授权须单独撤销。HTTPS 网关仅做了[隔离验收](docs/OPERATIONS.md#https-代理的隔离验收)，不要对外部署。
 
@@ -126,9 +132,7 @@ pnpm licenses:check
 
 `pnpm check` 覆盖本地文档、版本、翻译键、ESLint、TypeScript、Vitest 和生产构建。浏览器测试会在临时目录启动独立服务，使用随机端口。参见[贡献指南](docs/CONTRIBUTING.md)、[安全说明](docs/SECURITY.md)和[开发指南](AGENTS.md)。
 
-## 本地验证结果
-
-使用隔离数据库验证了迁移、失败回滚、所有者认证和会话撤销。Chromium 验证了设置、登录、恢复、语言、主题和断连重试。Docker Compose 已在 Linux ARM64 上验证重启和复用持久卷，详见[复验记录](docs/PLAN-0.1.0.md)。尚未完成远程 CI 和真实云端 Agent 验收。
+Node 26 和 24 均已通过本机回归和 Chromium 测试。另已验证数据库升级与回退、隔离 HTTPS 交接，以及 Linux ARM64 上的容器重启和复建。详见[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。远端 CI 结果请单独查看 [GitHub Actions](https://github.com/zhengwn/prism/actions)。
 
 ## License
 

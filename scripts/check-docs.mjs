@@ -17,18 +17,34 @@ for (const parent of ['apps', 'packages']) {
     assert.equal(json(file).version, version, file);
   }
 }
-for (const file of ['README.md', 'docs/README.en.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md']) {
-  assert(read(file).includes(version), file + ' missing service version');
-}
+assert(read('docs/ARCHITECTURE.md').includes(version), 'Architecture missing service version');
 assert(existsSync('docs/PLAN-' + version + '.md'), 'Missing development plan');
 
 // The active milestone may be ahead of the engineering version.
 const plan = read('AGENTS.md').match(/\(docs\/(PLAN-\d+\.\d+\.\d+\.md)\)/)?.[1];
 assert(plan && existsSync('docs/' + plan), 'Missing active plan in AGENTS.md');
-for (const file of ['README.md', 'docs/README.en.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md',
-  'docs/PRODUCT.md', 'docs/CONTRIBUTING.md', 'docs/README.md']) {
+for (const file of ['docs/ARCHITECTURE.md', 'docs/PRODUCT.md', 'docs/CONTRIBUTING.md', 'docs/README.md']) {
   assert(read(file).includes(plan + ')'), file + ' missing link to ' + plan);
 }
+
+// Check what readers see before the first section. A link in the footer or a
+// version number belonging to the desktop archive cannot stand in for the status.
+function overview(file) {
+  const intro = read(file).split(/^## /m, 1)[0];
+  const manifest = relative(dirname(file), 'package.json').replaceAll('\\', '/');
+  assert(intro.includes('[`' + version + '`](' + manifest + ')'), file + ' missing package version ' + version + ' in overview');
+  const milestones = [...intro.matchAll(/\[([^\]]+)\]\((?:docs\/)?(PLAN-(\d+\.\d+\.\d+)\.md)\)/g)];
+  for (const [, label, target, number] of milestones) {
+    assert.equal(label.match(/\d+\.\d+\.\d+/)?.[0], number, file + ' misleading label for ' + target);
+  }
+  return new Set(milestones.map(match => match[2]));
+}
+const roadmap = overview('docs/ROADMAP.md');
+assert(roadmap.has(plan), 'Roadmap overview missing active plan ' + plan);
+for (const file of ['README.md', 'docs/README.en.md']) {
+  assert.deepEqual(overview(file), roadmap, file + ' overview milestones differ from the roadmap');
+}
+
 const schema = read('packages/database/src/schema.ts').match(/export const schemaVersion = (\d+);/)?.[1];
 assert(schema, 'Could not determine current SQLite schema');
 for (const file of ['README.md', 'docs/README.en.md', 'docs/OPERATIONS.md', 'docs/ARCHITECTURE.md']) {

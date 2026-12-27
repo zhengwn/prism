@@ -1,10 +1,16 @@
 # Prism
 
-[中文](../README.md) · [Current plan](PLAN-1.0.0.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md)
+[中文](../README.md) · [Roadmap](ROADMAP.md) · [Documentation](README.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md) · [GPL-3.0-or-later](../LICENSE)
 
-**Self-hosted edition 0.1.0 is an unreleased engineering preview.** Prism is being built as a personal wiki where people can read and correct knowledge in a browser while authorized agents contribute and reuse work through remote MCP.
+Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, compare revisions and restore earlier versions in your browser. You can authorize agents to search sources, suggest changes or edit documents directly through MCP.
 
-The preview supports owner sign-in and recovery, nested Markdown documents, revision history, a separate source library, attachments, backups and isolated restore. Remote agents and desktop migration are not enabled. Keep the preview on loopback. The desktop 1.0.0 development snapshot is archived separately.
+| Self-hosted service | Current status |
+| --- | --- |
+| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. |
+| Release | **No official release yet.** Local checks for [1.0.0](PLAN-1.0.0.md) passed. We still need to verify that cloud agents from different vendors can hand off work while the owner's computer is offline. |
+| Engineering version | The packages and `/health` report [`0.1.0`](../package.json). Completing a [roadmap milestone](ROADMAP.md#版本规则) does not automatically change this version. |
+
+**For local testing only. Keep the service off the public internet.** MCP is disabled by default. The desktop edition is archived separately. The service does not automatically import desktop data.
 
 ## Run from source
 
@@ -93,4 +99,6 @@ Attachments default to local storage. An explicit offline migration can switch t
 
 ## Verification
 
-Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [License](../LICENSE).
+Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [Architecture](ARCHITECTURE.md).
+
+Local regression and Chromium tests passed on Node 26 and 24. [Local verification](PLAN-1.0.0.md#本机评估记录) also covered database upgrades and rollback, isolated HTTPS handoffs, and container restarts and re-creation on Linux ARM64. Check [GitHub Actions](https://github.com/zhengwn/prism/actions) separately for remote CI results.
