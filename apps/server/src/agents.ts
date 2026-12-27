@@ -12,14 +12,7 @@ function owner(request: FastifyRequest) {
 }
 
 export function registerAgents(app: FastifyInstance, agents: Agents, documents: Documents, version: string,
-    oauth?: ReturnType<typeof registerOAuth>, httpsOrigin?: string) {
-  // Derive links from the bound service or configured HTTPS origin. Host and forwarded headers never choose a destination.
-  function origin() {
-    const address = app.server.address();
-    const port = address && typeof address !== 'string' ? address.port : 8787;
-    return httpsOrigin ?? 'http://127.0.0.1:' + port;
-  }
-
+    origins: { api(): string; web(): string }, oauth?: ReturnType<typeof registerOAuth>, httpsOrigin?: string) {
   function trusted(request: FastifyRequest) {
     return (httpsOrigin || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip))
       && trustedOrigin(request, httpsOrigin);
@@ -38,7 +31,7 @@ export function registerAgents(app: FastifyInstance, agents: Agents, documents: 
       }
       return reply.code(503).send({ error: 'unavailable' });
     });
-    api.get('/', async request => ({ endpoint: origin() + '/mcp', items: agents.list(owner(request)) }));
+    api.get('/', async request => ({ endpoint: origins.api() + '/mcp', items: agents.list(owner(request)) }));
     api.get<{ Params: { id: string } }>('/:id/scope', async request =>
       documents.tree.agentScope(owner(request), request.params.id));
     api.post('/', { bodyLimit: 4096 }, async (request, reply) =>
@@ -86,10 +79,16 @@ export function registerAgents(app: FastifyInstance, agents: Agents, documents: 
           return reply.code(503).send({ error: 'unavailable' });
         }
         if (request.method !== 'POST') return reply.header('Allow', 'POST').code(405).send();
-        const base = origin() + '/';
+        const base = origins.web() + '/';
         const handle = documentHandler(version, documents, session, {
-          document: (id, revision, anchor) => base + referencePath(id, revision, anchor),
-          snapshot: (id, version) => base + snapshotPath(id, version),
+          document: (id, revision, anchor) => {
+            const path = referencePath(id, revision, anchor);
+            return { url: base + path, referencePath: path };
+          },
+          snapshot: (id, version) => {
+            const path = snapshotPath(id, version);
+            return { snapshotUrl: base + path, snapshotPath: path };
+          },
         });
         // Only the pre-authorized, revocable session is supplied to the tools.
         const headers = { ...request.headers };

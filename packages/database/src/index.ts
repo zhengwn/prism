@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from './sqlite.js';
@@ -6,35 +6,38 @@ import { authStore } from './auth.js';
 import { agentStore } from './agents.js';
 import { documentStore } from './documents.js';
 import { oauthStore } from './oauth.js';
-import { databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
+import { assertNotRestoring, databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
 import { writer } from './transaction.js';
 
 export { backupStorage, rebuildSearchIndex, restoreStorage, upgradeStorage } from './maintenance.js';
 export type OAuthStore = ReturnType<typeof oauthStore>;
 export type { DeliveryStore } from './delivery.js';
 
-export function openStorage(directory: string) {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (existsSync(join(directory, 'restoring.sqlite'))) throw new Error('Incomplete restore directory.');
-  return initialize(new Database(databaseFile(directory, false)), directory);
+export function openStorage(directory: string, { create = true } = {}) {
+  if (create) {
+    assertNotRestoring(directory);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+  }
+  // Recheck the reservation after mkdir in case a concurrent restore won the name.
+  return initialize(new Database(databaseFile(directory, !create)), directory, create);
 }
 
 export function openMemoryStorage() {
   const temp = mkdtempDisposableSync(join(tmpdir(), 'prism-memory-'));
   try {
-    return initialize(new Database(':memory:'), temp.path, () => temp.remove());
+    return initialize(new Database(':memory:'), temp.path, true, () => temp.remove());
   } catch (error) {
     temp.remove();
     throw error;
   }
 }
 
-function initialize(db: Database, directory: string, cleanup?: () => void) {
+function initialize(db: Database, directory: string, create: boolean, cleanup?: () => void) {
   const temporary = Boolean(cleanup);
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
     writer(db)(() => {
-      const version = inspectSchema(db, true);
+      const version = inspectSchema(db, create);
       if (version === 0) migrate(db, version);
       else if (version !== schemaVersion) throw new Error('Run pnpm db:upgrade before opening this service database.');
     });

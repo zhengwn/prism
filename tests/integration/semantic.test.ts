@@ -276,6 +276,58 @@ test('a malformed passage batch keeps lexical matches and never seeds the next s
   expect(fake.calls).toEqual([[query], ['复盘', cause]]);
 });
 
+test('six content batches and a query check live credentials without re-reading all 200 documents', async () => {
+  const fake = model();
+  const { docs, page, reader, storage } = fixture(fake);
+  const root = page('Atlas', 'Overview');
+  for (let i = 1; i < 200; i++) page('Atlas ' + i, 'Case ' + i, root.id);
+  const { actor } = reader(root.id);
+  const auth = vi.spyOn(actor, 'authorize');
+  const read = vi.spyOn(storage.documents, 'read');
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const request = { query: 'Atlas', mode: 'hybrid', limit: 1 };
+  const first = await docs.discovery.run(actor, request);
+  expect(first).toMatchObject({ total: 200, semantic: 'partial', next: expect.any(String) });
+  expect(fake.calls).toHaveLength(7);
+  expect(auth.mock.calls.length).toBeGreaterThanOrEqual(2 * fake.calls.length);
+  expect(candidates).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(200);
+  await docs.discovery.run(actor, { ...request, cursor: first.next });
+  expect(candidates).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(400);
+});
+
+test('concurrent changes recheck the relevant view without invalidating unrelated searches', async () => {
+  const provider = paused(1);
+  const { docs, page, reader, storage } = fixture(provider);
+  const report = page('Report', cause);
+  const { actor } = reader(report.id);
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const pending = docs.discovery.run(actor, hybrid);
+  await provider.started;
+  page('Private', 'Hidden content');
+  provider.release();
+  expect(await pending).toMatchObject({ total: 1, items: [{ id: report.id }] });
+  expect(candidates).toHaveBeenCalledTimes(2);
+  expect(provider.calls.flat()).not.toContain('Hidden content');
+});
+
+test('a move during embedding invalidates a scoped query before another batch', async () => {
+  const provider = paused(1);
+  const { docs, page } = fixture(provider);
+  const root = page('Atlas', '');
+  const child = page('Report', cause, root.id);
+  const pending = docs.discovery.run(owner, { ...hybrid, rootId: root.id });
+  await provider.started;
+  const { treeVersion, baseVersion, previewToken } = docs.tree.preview(owner, child.id, { parentId: null });
+  docs.tree.apply(owner, child.id, 'move', {
+    treeVersion, baseVersion, previewToken, parentId: null, acceptExpansion: false, requestId: randomUUID(),
+  });
+  provider.release();
+  await expect(pending).rejects.toThrow('cursor_changed');
+  expect(provider.calls).toEqual([[query]]);
+});
+
 test('a revoked agent cannot send the next batch or retry the search', async () => {
   const provider = paused(1);
   const { docs, page, reader, agents } = fixture(provider);

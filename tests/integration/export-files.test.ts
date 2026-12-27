@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,6 +7,7 @@ import { expect, onTestFinished, test } from 'vitest';
 import { Documents, type DocumentStore } from '../../packages/core/src/index.js';
 import { openStorage } from '../../packages/database/src/index.js';
 import { ExportConflict, exportDirectory, exportKey, publishMarkdown } from '../../apps/server/src/export-files.js';
+import { startExports } from '../../apps/server/dist/export-service.js';
 
 function setup() {
   const folder = fs.mkdtempDisposableSync(join(fs.realpathSync(tmpdir()), 'prism-export-'));
@@ -27,6 +29,32 @@ function setup() {
   onTestFinished(() => { docs.attachments.close(); storage.close(); folder.remove(); });
   return { owner, docs, store, data, root, add, change, ledger, output, sync };
 }
+
+test('the worker and offline export both use the selected instance origin for full pinned links', async () => {
+  const { data, root, add, change, store, output } = setup();
+  const origin = 'https://local.example.invalid';
+  const doc = add('Decision', null, 'First version');
+  const relative = 'history/documents/' + doc.id + '/v1.md';
+  const pin = '/#doc/' + doc.id + '/revisions/1';
+  const report = add('Report', null, '[original](' + origin + pin + ')');
+  change(doc.id, 1, { markdown: 'Second version' });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, origin);
+  await service.stop();
+  expect(service.status().state).toBe('current');
+  expect(fs.readFileSync(join(root, relative), 'utf8')).toContain('First version');
+  expect(fs.readFileSync(output(report.id), 'utf8')).toContain(relative);
+  const rebuild = (config: NodeJS.ProcessEnv, ...args: string[]) => spawnSync(process.execPath, ['apps/server/dist/maintenance.js', 'export', ...args], {
+    env: { PRISM_SERVER_DATA_DIR: data, PRISM_EXPORT_DIR: root, ...config }, timeout: 10000, encoding: 'utf8',
+  });
+  expect(rebuild({ PRISM_HTTPS_ORIGIN: origin }).status).toBe(0);
+  expect(fs.readFileSync(output(report.id), 'utf8')).toContain(relative);
+  change(report.id, 1, { markdown: '[original](http://127.0.0.1:8789' + pin + ')' });
+  expect(rebuild({ PRISM_SERVER_PORT: '8789' }).status).toBe(0);
+  expect(fs.readFileSync(output(report.id), 'utf8')).toContain(relative);
+  change(report.id, 2, { markdown: '[original](http://127.0.0.1:5173' + pin + ')' });
+  expect(rebuild({ PRISM_SERVER_PORT: '8789' }, '--vite').status).toBe(0);
+  expect(fs.readFileSync(output(report.id), 'utf8')).toContain(relative);
+});
 
 test('incremental publication preserves unmodified files, handles renames and removes only managed obsolete paths', () => {
   const { root, add, change, output, sync, ledger, docs, owner } = setup();

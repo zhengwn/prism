@@ -5,10 +5,10 @@ import { identifier, PageError } from './page-input.js';
 export interface ReferenceStore {
   index(library: string, id: string, version: number, sourceVersion?: number): void;
   anchors(library: string, id: string, version: number): DocumentAnchor[];
-  links(library: string, id: string, version: number): {
+  links(library: string, id: string, version: number, origin?: string): {
     documentId: string; version?: number; anchorId?: string; start: number; end: number;
   }[];
-  backlinks(library: string, id: string, allowed: string[] | null): DocumentLink[];
+  backlinks(library: string, id: string, allowed: string[] | null, origin?: string): DocumentLink[];
   target(library: string, id: string, version?: number, anchorId?: string): {
     title: string; revision: number; anchorLabel?: string;
   } | undefined;
@@ -40,11 +40,11 @@ export function lookup(tree: TreeStore, library: string, query: Record<string, u
 }
 
 export function references(store: ReferenceStore, library: string, id: string, revision: number,
-    currentRevision: number, visibility?: Visibility): PageReferences {
+    currentRevision: number, visibility?: Visibility, origin?: string): PageReferences {
   const anchors = store.anchors(library, id, revision);
   const links: DocumentLink[] = [];
   const seen = new Set<string>();
-  for (const { documentId, version, anchorId } of store.links(library, id, revision)) {
+  for (const { documentId, version, anchorId } of store.links(library, id, revision, origin)) {
     if (visibility && !visibility.parent(documentId)) continue;
     const key = JSON.stringify([documentId, version, anchorId]);
     if (seen.has(key)) continue;
@@ -57,7 +57,7 @@ export function references(store: ReferenceStore, library: string, id: string, r
       ...(anchorId && { anchorId, ...(target.anchorLabel === undefined && { missingAnchor: true }) }),
     });
   }
-  const backlinks = store.backlinks(library, id, visibility?.candidates(undefined) ?? null)
+  const backlinks = store.backlinks(library, id, visibility?.candidates(undefined) ?? null, origin)
     .filter(link => !visibility || link.version === undefined || link.version === currentRevision);
   if (visibility) {
     for (const anchor of anchors) anchor.label = visibility.text(anchor.label);

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import type { Attachment, DocumentAnchor, LibraryPage, SourceSnapshot } from '@prism/contracts';
-import { parseMarkdown } from '@prism/markdown';
+import { internalPath, literalAutolink, parseMarkdown } from '@prism/markdown';
 import { AgentError } from './agents.js';
 import type { DocumentStore } from './documents.js';
 import { identifier, PageError } from './page-input.js';
@@ -113,11 +113,11 @@ function route(url: string) {
 
 // Rewrite only the destination span. Captions, optional titles, reference syntax,
 // examples, fenced code and escaped or entity-encoded lookalikes stay byte-for-byte intact.
-function destinations(markdown: string) {
+function destinations(markdown: string, origin?: string) {
   const stack = parseMarkdown(markdown).children.reverse();
   const definitions = new Set<string>();
   const used = new Set<string>();
-  const spans: { start: number; end: number; url: string; definition?: string }[] = [];
+  const spans: { start: number; end: number; url: string; definition?: string; auto?: true }[] = [];
   while (stack.length) {
     const node = stack.pop()!;
     if ('children' in node) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
@@ -129,14 +129,19 @@ function destinations(markdown: string) {
     }
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start === undefined || end === undefined || !node.url.startsWith('#')) continue;
+    const url = internalPath(node.url, origin);
+    if (start === undefined || end === undefined || !url) continue;
+    if (node.type === 'link' && literalAutolink(markdown.slice(start, end), node.url)) {
+      spans.push({ start, end, url, auto: true });
+      continue;
+    }
     const prefix = node.type === 'definition' ? start : node.children.at(-1)?.position?.end.offset ?? start + 1;
     const opening = node.type === 'definition' ? /^\[(?:\\[\s\S]|[^\\\]])*\]:[\t\r\n >]*<?/ : /^\]\([\t\r\n >]*<?/;
     const match = opening.exec(markdown.slice(prefix, end));
     if (!match) continue;
     const offset = prefix + match[0].length;
     if (!markdown.startsWith(node.url, offset)) continue;
-    spans.push({ start: offset, end: offset + node.url.length, url: node.url,
+    spans.push({ start: offset, end: offset + node.url.length, url,
       ...(node.type === 'definition' && { definition: node.identifier }) });
   }
   return spans.filter(span => !span.definition || used.has(span.definition));
@@ -159,7 +164,7 @@ function body(doc: Document) {
   }
   let offset = 0;
   const parts: string[] = [];
-  for (const edit of doc.edits.sort((a, b) => a.start - b.start)) {
+  for (const edit of doc.edits.sort((a, b) => a.start - b.start || a.end - b.end)) {
     if (offset > edit.start) throw new Error('Overlapping Markdown positions.');
     parts.push(doc.data.markdown.slice(offset, edit.start), edit.value);
     offset = edit.end;
@@ -168,7 +173,7 @@ function body(doc: Document) {
   return { contents, markdown: parts.join('') };
 }
 
-function filesFor(store: DocumentStore, library: string) {
+function filesFor(store: DocumentStore, library: string, origin?: string) {
   const documents = new Map<string, Document>();
   const sources = new Map<string, Source>();
   const roots: Document[] = [];
@@ -253,20 +258,20 @@ function filesFor(store: DocumentStore, library: string) {
       doc.citations.push(label + ' · ' + literal(citation.locator) + (citation.quote ? '\n\n' + verbatim(citation.quote) : ''));
       if (target) target.backlinks.add('引用 · ' + link(target.path, doc));
     }
-    for (const { start, end, url } of destinations(data.markdown)) {
+    for (const { start, end, url, auto } of destinations(data.markdown, origin)) {
       const ref = route(url);
       if (!ref) continue;
       const target = resolve(ref.document, ref.id, ref.version);
       const anchor = ref.anchor && target?.kind === 'document' ? target.anchors.get(ref.anchor) : undefined;
       if (!target || (ref.anchor && !anchor)) {
         doc.unavailable = true;
-        doc.edits.push({ start, end, value: '#prism-unavailable' });
+        doc.edits.push({ start, end, value: auto ? '[引用不可用](#prism-unavailable)' : '#prism-unavailable' });
         continue;
       }
       if (anchor && target.kind === 'document') target.referenced.add(anchor.id);
       const fragment = anchor ? '#prism-' + identifier(anchor.id) : '';
       const href = relative(path, target.path) + fragment;
-      doc.edits.push({ start, end, value: href });
+      doc.edits.push({ start, end, value: auto ? link(path, target, fragment) : href });
       doc.outgoing.add(link(path, target, fragment) + (anchor ? ' · ' + literal(anchor.label) : ''));
       target.backlinks.add(link(target.path, doc));
     }
@@ -274,11 +279,11 @@ function filesFor(store: DocumentStore, library: string) {
   return { documents, roots, sources };
 }
 
-export function markdownExport(store: DocumentStore, owner: string): ExportFile[] {
+export function markdownExport(store: DocumentStore, owner: string, origin?: string): ExportFile[] {
   if (typeof owner !== 'string') throw new AgentError('forbidden');
   const library = store.library(owner);
   if (!library) throw new PageError('missing');
-  const { documents, roots, sources } = filesFor(store, library);
+  const { documents, roots, sources } = filesFor(store, library, origin);
   const files: ExportFile[] = [];
   const attachments = new Map<string, ExportFile>();
   const catalog = ['# Prism · 离线索引', '请在可信的阅读器中查看原文。打开附件前请核对文件名、大小和 SHA-256。'];

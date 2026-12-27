@@ -176,6 +176,34 @@ test('backlinks use allowed current sources, deduplicate by destination and neve
   expect(refs.links(library, 'source', 1)).toHaveLength(links.length);
 });
 
+test('absolute links are scoped to the trusted origin and preserve the old revision index across backup and restore', () => {
+  const { dir, store, refs, library, other, save } = fixture();
+  const origin = 'https://prism.example.invalid';
+  const href = origin + '/#doc/target/revisions/1';
+  save('target', 1, 'Original');
+  save('target', 2, 'Latest');
+  save('report', 1, href + '\n\n<' + href + '>\n\n[explicit](' + href + ')');
+  save('other', 1, '[external](https://other.invalid/#doc/target/revisions/1)\n\n`' + href + '`');
+  save('report', 1, href, 'other');
+  expect(refs.links(library, 'report', 1)).toEqual([]);
+  expect(refs.links(library, 'report', 1, origin)).toHaveLength(3);
+  const expected = [{ documentId: 'report', revision: 1, title: 'owner-report1', version: 1 }];
+  expect(refs.backlinks(library, 'target', ['report'], origin)).toEqual(expected);
+  expect(refs.backlinks(library, 'target', ['other'], origin)).toEqual([]);
+  expect(refs.backlinks(library, 'target', null, origin + ':8888')).toEqual([]);
+  expect(refs.backlinks(other, 'target', null, origin)).toEqual([]);
+  const recovered = join(dir, 'restored-origin');
+  restoreStorage(backupStorage(dir), recovered);
+  const copy = openStorage(recovered);
+  try {
+    expect(copy.documents.references.backlinks(library, 'target', null, origin)).toEqual(expected);
+    expect(copy.documents.references.links(library, 'report', 1)).toEqual([]);
+    expect(copy.documents.read(library, 'report')).toEqual(store.read(library, 'report'));
+  } finally { copy.close(); }
+  save('report', 2, 'Removed');
+  expect(refs.backlinks(library, 'target', null, origin)).toEqual([]);
+});
+
 test('an interrupted link insertion rolls back the revision, replay key and already inserted anchors', () => {
   const { db, library, store, refs, save } = fixture();
   save('source', 1, '# 初版');

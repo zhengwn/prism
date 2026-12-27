@@ -61,6 +61,56 @@ async function prepare(page: Page, library: Library) {
   await quoteBox(page).fill(quote);
 }
 
+test('multi-line quotes use the original snapshot line endings, preserve exact matching and flag ambiguity', async ({ page, library }) => {
+  const { docs, owner, url, atlas, sourceId } = library;
+  const original = '第一行\r\n第二行\r第三行\n第四行';
+  const long = 'a'.repeat(1998) + '\r\nb';
+  docs.sources.write(owner, sourceId, {
+    ...stamp(2), title: '记录', text: '说明🌐\r\n' + original + '\r\n第一行\n第二行\n' + long,
+  });
+  await page.goto(url + '/#doc/' + atlas);
+  await button(page, '引用快照').click();
+  await expect(panel(page)).toContainText('说明🌐');
+  await locationBox(page).fill(locator);
+  await quoteBox(page).fill(long);
+  await expect(panel(page).getByRole('alert')).toContainText('超过 2000');
+  await expect(button(page, '保存引文')).toBeDisabled();
+  await quoteBox(page).fill('第一行\n 第二行');
+  await expect(button(page, '保存引文')).toBeDisabled();
+  await quoteBox(page).fill(original);
+  await expect(quoteBox(page)).toHaveValue('第一行\n第二行\n第三行\n第四行');
+  await button(page, '保存引文').click();
+  await button(page, '核对原文').click();
+  await expect(page.getByRole('dialog').locator('mark')).toHaveText(original);
+  expect(docs.read(owner, atlas).citations).toEqual([{ sourceId, snapshot: 3, locator, quote: original }]);
+  await page.keyboard.press('Escape');
+  await button(page, '引用快照').click();
+  await locationBox(page).fill(locator);
+  await quoteBox(page).fill('第一行\n第二行');
+  await button(page, '保存引文').click();
+  await expect(button(page, '核对原文')).toHaveCount(2);
+  await button(page, '核对原文').last().click();
+  await expect(page.getByRole('dialog')).toContainText('无法在这份快照中唯一定位摘录');
+  await expect(page.getByRole('dialog').locator('mark')).toHaveCount(0);
+});
+
+test('an exact quote at the length limit takes precedence over an earlier CRLF spelling', async ({ page, library }) => {
+  const { docs, owner, url, atlas, sourceId } = library;
+  const exact = 'x'.repeat(1998) + '\ny';
+  docs.sources.write(owner, sourceId, {
+    ...stamp(2), title: 'Mixed endings', text: exact.replace('\n', '\r\n') + '\n\n' + exact,
+  });
+  await page.goto(url + '/#doc/' + atlas);
+  await button(page, '引用快照').click();
+  await locationBox(page).fill(locator);
+  await quoteBox(page).fill(exact);
+  await expect(button(page, '保存引文')).toBeEnabled();
+  await button(page, '保存引文').click();
+  await button(page, '核对原文').click();
+  expect(docs.read(owner, atlas).citations).toEqual([{ sourceId, snapshot: 3, locator, quote: exact }]);
+  await expect(page.getByRole('dialog')).toContainText('无法在这份快照中唯一定位摘录');
+});
+
 test('a concurrent agent edit preserves the pinned excerpt and requires review before continuing', async ({ page, library }) => {
   const { url, docs, owner, atlas, writer, sourceId } = library;
   await prepare(page, library);

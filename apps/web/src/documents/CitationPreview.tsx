@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { snapshotPath, type Citation } from '@prism/contracts';
+import { projectText } from '@prism/markdown';
 import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { readSource, SourceError } from '@/sources/api';
@@ -26,7 +27,10 @@ function Snapshot({ citation, expired, close }: Props & { close: () => void }) {
     return () => dialog.close();
   }, []);
   const position = data && quote ? data.text.indexOf(quote) : -1;
-  const unique = data && quote && position >= 0 && position === data.text.lastIndexOf(quote);
+  const displayed = quote && projectText(quote);
+  const projected = data && displayed?.includes('\n') ? projectText(data.text) : data?.text;
+  const unique = quote && projected && displayed && position >= 0
+    && projected.indexOf(displayed) === projected.lastIndexOf(displayed);
   return <dialog ref={modal} aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}
     className="m-auto w-[min(38rem,94vw)] rounded-2xl border border-line bg-paper text-sm leading-6 text-body shadow-xl backdrop:bg-scrim">
     <div className="flex max-h-[86dvh] flex-col">

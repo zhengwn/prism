@@ -69,7 +69,16 @@ export class Visibility {
   private readonly visible = new Map<string, AgentAccess>();
   private readonly children = new Map<string | null, string[]>();
 
-  constructor(rows: ReturnType<TreeStore['topology']>, cap: AgentAccess) {
+  // Independent source grants are checked only for routes encountered in this operation.
+  static forAgent(store: DocumentStore, library: string, agent: string, cap: AgentAccess) {
+    const readable = new Map<string, boolean>();
+    return new Visibility(store.tree.topology(library, agent), cap, id => {
+      if (!readable.has(id)) readable.set(id, store.sources.access(library, id, agent) !== 'none');
+      return readable.get(id)!;
+    });
+  }
+
+  constructor(rows: ReturnType<TreeStore['topology']>, cap: AgentAccess, private readonly sourceAllowed?: (id: string) => boolean) {
     const tree = new Hierarchy(rows);
     for (const id of tree.branch(null)) {
       const node = tree.nodes.get(id)!;
@@ -95,7 +104,7 @@ export class Visibility {
   }
 
   text(value: string) {
-    return filterDocumentTargets(value, id => this.visible.has(id));
+    return filterDocumentTargets(value, id => this.visible.has(id), this.sourceAllowed);
   }
 
   hasChildren(id: string) { return this.children.has(id); }

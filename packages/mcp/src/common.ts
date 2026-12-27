@@ -4,8 +4,8 @@ import { AgentError, PageError, SkillChanged } from '@prism/core';
 import { z } from 'zod';
 
 export type ReadingLinks = {
-  document: (id: string, version: number, anchor?: string) => string;
-  snapshot: (id: string, version: number) => string;
+  document: (id: string, version: number, anchor?: string) => { url: string; referencePath: string };
+  snapshot: (id: string, version: number) => { snapshotUrl: string; snapshotPath: string };
 };
 
 export const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);

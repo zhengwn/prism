@@ -99,6 +99,21 @@ function selectionOffsets(element: HTMLElement) {
   return { start, end: start + range.toString().length };
 }
 
+// A literal pipe or newline in an editable GFM cell must not change the grid.
+function cellSource(text: string) {
+  return text.replace(/[\\|\n]/g, char => char === '\n' ? '&#10;' : '\\' + char);
+}
+
+function leafOffset(element: HTMLElement, raw: string, offset: number) {
+  if (element.hasAttribute('data-cell')) {
+    const text = element.textContent ?? '';
+    if (cellSource(text) === raw || (text.endsWith('\n') && cellSource(text.slice(0, -1)) === raw)) {
+      return cellSource(text.slice(0, offset)).length;
+    }
+  }
+  return sourceOffset(raw, offset);
+}
+
 function paragraphBreak(source: string) {
   const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'));
   const ending = last > 0 && source.slice(last - 1, last + 1) === '\r\n' ? '\r\n' : source[last] ?? '\n';
@@ -110,7 +125,8 @@ function paragraphBreak(source: string) {
 export function VisualEditor({ value, update, busy, source, link }: Props) {
   const { t } = useLanguage();
   const editor = useRef<HTMLDivElement>(null);
-  const selection = useRef<{ start: number; end: number } | undefined>(undefined);
+  const selection = useRef<{ start: number; end: number; atEnd: boolean } | undefined>(undefined);
+  const filler = useRef<Node | null>(null);
   const [hint, setHint] = useState(false);
   // While a leaf owns the caret, keep the rendered tree stable, including during IME composition.
   // Every input still updates the same raw Markdown draft that the source view saves.
@@ -131,8 +147,8 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     }
     const start = Number(element.dataset.leaf);
     const raw = value.slice(start, value.length - Number(element.dataset.tail));
-    let left = start + sourceOffset(raw, range.start);
-    let right = start + sourceOffset(raw, range.end);
+    let left = start + leafOffset(element, raw, range.start);
+    let right = start + leafOffset(element, raw, range.end);
     const selected = value.slice(left, right);
     if (!selected.trim() || /[\n\r]/.test(selected) || (marker === '`' && selected.includes(marker))) {
       setHint(true);
@@ -169,67 +185,96 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
       const start = Number(element.dataset.leaf);
       if (range && start <= value.length) {
         const raw = value.slice(start, value.length - Number(element.dataset.tail));
-        link({ start: start + sourceOffset(raw, range.start), end: start + sourceOffset(raw, range.end) });
+        link({ start: start + leafOffset(element, raw, range.start), end: start + leafOffset(element, raw, range.end) });
         return;
       }
     }
     link({ start: value.length, end: value.length, gap: value ? paragraphBreak(value).gap : '' });
   }
 
-  function leaf(start: number, end: number, append = false) {
+  function rememberSelection(element: HTMLElement) {
+    const selected = selectionOffsets(element);
+    const length = (element.textContent ?? '').length - Number(!!filler.current && filler.current === element.lastChild);
+    selection.current = selected && { ...selected, atEnd: selected.end === length };
+  }
+
+  function leaf(start: number, end: number, append = false, cell?: string) {
     const tail = original.length - end;
     const raw = original.slice(start, end);
     const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: '' };
-    return <span data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined}
+    return <span data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
       role="textbox" aria-label={t(append ? 'visual.newParagraph' : 'visual.text')} aria-multiline="true"
       data-placeholder={t(append ? 'visual.newParagraph' : 'pages.placeholder')}
       contentEditable={busy ? false : 'plaintext-only'} suppressContentEditableWarning
       className="visual-text whitespace-pre-wrap" onFocus={() => { setFrozen(value); setHint(false); }}
-      onBeforeInput={event => { selection.current = selectionOffsets(event.currentTarget); }}
+      onBeforeInput={event => rememberSelection(event.currentTarget)}
       onInput={event => {
-        const text = event.currentTarget.textContent ?? '';
-        const segment = value.slice(start, value.length - tail);
-        const replacement = append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
+        const element = event.currentTarget;
+        let text = element.textContent ?? '';
+        const segment = value.slice(start + gap.length, value.length - tail);
+        const input = event.nativeEvent;
+        const range = selection.current;
+        if (range?.atEnd && input instanceof InputEvent && (input.inputType === 'insertLineBreak' || input.inputType === 'insertParagraph')) {
+          // Chromium puts the caret before an extra LF at the end of a plaintext-only
+          // span. Keep it in the DOM for typing, never in the saved Markdown.
+          const expected = range.start + 1;
+          if (text.length === expected && text.endsWith('\n') && selectionOffsets(element)?.end === range.start) {
+            const line = document.createTextNode('\n');
+            element.append(line);
+            window.getSelection()?.collapse(line, 0);
+            text += '\n';
+          }
+          if (text.length === expected + 1 && text.endsWith('\n\n') && selectionOffsets(element)?.end === expected) {
+            filler.current = element.lastChild;
+          }
+        }
+        if (filler.current && filler.current === element.lastChild && text.endsWith('\n')) text = text.slice(0, -1);
+        const replacement = cell !== undefined ? text === cell ? raw : cellSource(text)
+          : append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
         update(append ? (text ? original + gap + replacement : original)
           : value.slice(0, start) + replacement + value.slice(value.length - tail));
         selection.current = undefined;
         const caret = selectionOffsets(event.currentTarget)?.end ?? text.length;
         if (caret >= 2 && text.slice(caret - 2, caret) === '[[' && event.nativeEvent instanceof InputEvent
             && !event.nativeEvent.isComposing && event.nativeEvent.inputType === 'insertText') {
-          const end = start + gap.length + sourceOffset(replacement, caret);
+          const end = start + gap.length + leafOffset(element, replacement, caret);
           link({ start: end - 2, end });
         }
       }}
       onBlur={event => {
         // The blank insertion line has no React text child to replace after the new paragraph is parsed.
         if (!raw) event.currentTarget.textContent = '';
+        filler.current = null;
         setFrozen(null);
         selection.current = undefined;
       }}
       onKeyDown={event => {
+        if (event.key === 'Enter') rememberSelection(event.currentTarget);
         if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey)) return;
         const key = event.key.toLowerCase();
         if (key !== 'b' && key !== 'i') return;
         event.preventDefault();
         format(key === 'b' ? '**' : '*');
       }}
-    >{projectText(raw)}</span>;
+    >{cell ?? projectText(raw)}</span>;
   }
 
-  function render(node: MarkdownNode): ReactNode {
+  function render(node: MarkdownNode, inCell = false): ReactNode {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return null;
     const raw = original.slice(start, end);
     const children = () => 'children' in node && node.children.map((child, i) =>
-      <Fragment key={i}>{render(child)}</Fragment>);
+      <Fragment key={i}>{render(child, inCell || node.type === 'tableCell')}</Fragment>);
     const fallback = (content: ReactNode) => <button type="button" disabled={busy}
       className="visual-fragment max-w-full text-left" title={t('visual.editSource')}
       onClick={() => source(start, end)}>{content}</button>;
     switch (node.type) {
       case 'paragraph': return <p>{children()}</p>;
       case 'heading': return createElement('h' + node.depth, {}, children());
-      case 'text': return node.value === raw ? leaf(start, end) : fallback(node.value);
+      case 'text':
+        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, false, node.value);
+        return node.value === raw ? leaf(start, end) : fallback(node.value);
       case 'strong': return <strong>{children()}</strong>;
       case 'emphasis': return <em>{children()}</em>;
       case 'delete': return <del>{children()}</del>;

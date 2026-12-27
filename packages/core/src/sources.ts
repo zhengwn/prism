@@ -91,7 +91,7 @@ export class Sources {
     if (!library) throw new PageError('missing');
     if (!('id' in grant)) return { owner, library, agent: null, cap: 'write' };
     return { owner, library, agent: grant.id, cap: grant.access,
-      visible: new Visibility(this.store.tree.topology(library, grant.id), grant.access) };
+      visible: Visibility.forAgent(this.store, library, grant.id, grant.access) };
   }
 
   private access({ library, agent, cap }: Scope, id: string) {
@@ -169,7 +169,7 @@ export class Sources {
     if (id === null && data.baseVersion !== 0 || !doc && data.documentVersion !== undefined) throw new PageError('invalid');
     const base = id === null ? 0 : positive(data.baseVersion);
     const documentVersion = doc ? positive(data.documentVersion) : null;
-    return this.store.transaction(() => {
+    return this.files.transaction(() => {
       const scope = this.scope(actor);
       const { library, owner, agent } = scope;
       const origin = doc && this.document(scope, doc, 'create');

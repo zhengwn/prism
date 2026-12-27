@@ -24,6 +24,8 @@ type Upload = {
   key: string; name: string; size: number; offset: number; hash: Hash;
   chunks: Map<number, string>; sha256?: string; uploaded?: string; touched: number;
 };
+type Receipt = Attachment & { offsets: Uint32Array; touched: number; uploaded?: string };
+const lifetime = 3600_000;
 
 function badge(actor: Actor) {
   if (typeof actor === 'string') return 'owner:' + actor;
@@ -49,6 +51,8 @@ export class Attachments {
   // Retain at most one verified object for a sequential MCP transfer. Every chunk still checks live access.
   private transfer: { id: string; digest: string; until: number; bytes: Uint8Array } | undefined;
   private readonly pending = new Map<string, Upload>();
+  private readonly receipts = new Map<string, Receipt>();
+  private committing: Set<string> | undefined;
 
   constructor(private readonly store: DocumentStore, readonly maxBytes: number = sourceLimits.fileBytes,
       private readonly backend?: ObjectBackend) {
@@ -62,8 +66,32 @@ export class Attachments {
 
   close() {
     for (const [id, item] of this.pending) this.discard(id, item);
+    this.receipts.clear();
     this.transfer = undefined;
     this.backend?.close();
+  }
+
+  // Both document and source writes are synchronous. Only retire uploads after
+  // SQLite has committed every binding, citation, index and idempotency record.
+  transaction<T>(work: () => T) {
+    const consumed = new Set<string>();
+    const result = this.store.transaction(() => {
+      this.committing = consumed;
+      try { return work(); } finally { this.committing = undefined; }
+    });
+    for (const key of consumed) {
+      const upload = this.pending.get(key);
+      if (!upload?.sha256) continue;
+      // Store only chunk boundaries for replay. Even the last start offset is
+      // below 2^32 (8192 chunks of at most 512 KiB).
+      this.receipts.set(key, {
+        id: key, name: upload.name, size: upload.size, sha256: upload.sha256, touched: upload.touched,
+        offsets: Uint32Array.from(upload.chunks.keys()), ...(upload.uploaded && { uploaded: upload.uploaded }),
+      });
+      this.pending.delete(key);
+      if (this.receipts.size > 1024) this.receipts.delete(this.receipts.keys().next().value!);
+    }
+    return result;
   }
 
   // An upload is never a download capability. Its temporary ID is local to one actor and process.
@@ -79,13 +107,34 @@ export class Attachments {
     if (size > this.maxBytes || bytes.byteLength > sourceLimits.chunkBytes) throw new PageError('too_large');
     const key = principal + ':' + id;
     const now = Date.now();
+    for (const [other, item] of this.receipts) {
+      if (item.touched + lifetime <= now) this.receipts.delete(other);
+    }
+    const receipt = this.receipts.get(key);
+    if (receipt) {
+      const index = receipt.offsets.indexOf(offset);
+      if (receipt.name !== name || receipt.size !== size || index < 0
+          || (receipt.offsets[index + 1] ?? size) !== offset + bytes.length) throw new PageError('request_reused');
+      let original: Uint8Array;
+      try { original = this.store.attachments.read(receipt, offset, bytes.length); }
+      catch { throw new PageError('attachment_unavailable'); }
+      if (!Buffer.from(original).equals(bytes)) throw new PageError('request_reused');
+      receipt.touched = now;
+      return { id, offset: size, complete: true };
+    }
+    let active = 0;
     for (const [other, item] of this.pending) {
-      if (item.touched + 3600_000 <= now) this.discard(other, item);
+      if (item.touched + lifetime <= now) this.discard(other, item);
+      else if (other.startsWith(principal + ':')) active++;
     }
     let upload = this.pending.get(key);
     if (!upload) {
       if (offset !== 0) throw new PageError('missing');
-      if (this.pending.size >= 512) throw new PageError('limited');
+      // A single connection cannot occupy the whole queue. Reserve space for
+      // the owner even when several connections are concurrently uploading.
+      if (this.pending.size >= 512 || (typeof actor !== 'string' && (active >= 128 || this.pending.size >= 448))) {
+        throw new PageError('limited');
+      }
       upload = { name, size, key: randomUUID(), offset: 0, hash: createHash('sha256'), chunks: new Map(), touched: now };
       this.pending.set(key, upload);
     }
@@ -126,7 +175,8 @@ export class Attachments {
     if (!status.complete) return status;
     const backend = this.activeBackend();
     if (!backend) return status;
-    const upload = this.pending.get(badge(actor) + ':' + status.id);
+    const key = badge(actor) + ':' + status.id;
+    const upload = this.pending.get(key) ?? this.receipts.get(key);
     if (!upload?.sha256) throw new PageError('missing');
     if (upload.uploaded !== backend.fingerprint) {
       const file = { size: upload.size, sha256: upload.sha256 };
@@ -144,10 +194,13 @@ export class Attachments {
 
   prepared(actor: Actor, ids: string[]) {
     return ids.map(id => {
-      const item = this.pending.get(badge(actor) + ':' + id);
-      if (!item?.sha256 || item.touched + 3600_000 <= Date.now()) throw new PageError('missing');
+      const key = badge(actor) + ':' + id;
+      const item = this.pending.get(key) ?? this.receipts.get(key);
+      if (!item?.sha256 || item.touched + lifetime <= Date.now()) throw new PageError('missing');
       const backend = this.activeBackend();
       if (backend && item.uploaded !== backend.fingerprint) throw new PageError('attachment_unavailable');
+      // A duplicate collection also finishes a request without creating a binding.
+      this.committing?.add(key);
       return { id: randomUUID(), name: item.name, size: item.size, sha256: item.sha256 };
     });
   }

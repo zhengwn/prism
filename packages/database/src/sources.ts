@@ -2,6 +2,7 @@ import type { SQLOutputValue } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentAccess, Citation, EffectiveAccess, SourceSnapshot, SourceSummary } from '@prism/contracts';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 
 export function createSourceTables(db: Database) {
   db.exec(`
@@ -188,8 +189,8 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
   const get = db.prepare(`SELECT ${fields}, p.text FROM sources s
     JOIN source_snapshots p ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=coalesce(?, s.current_version)
     ${collector} WHERE s.library_id=? AND s.id=?`);
-  const readers = `FROM source_permissions g JOIN agent_connections c
-    ON c.library_id=g.library_id AND c.id=g.agent_id AND c.revoked_at IS NULL`;
+  const readers = `FROM source_permissions g JOIN ${activeConnections} c
+    ON c.library_id=g.library_id AND c.id=g.agent_id`;
   // The source ID scan precedes the snapshot lookup. Avoid sorting or collecting full texts in memory.
   const visible = `WITH visible AS (
     SELECT s.id,s.current_version FROM sources s WHERE s.library_id=$library AND ($agent IS NULL OR EXISTS (

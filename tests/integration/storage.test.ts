@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
-import { schemaVersion } from '../../packages/database/src/schema.js';
+import { restoreReservation, schemaVersion } from '../../packages/database/src/schema.js';
 import { openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
 const scratch: string[] = [];
@@ -46,6 +46,35 @@ function schemaOne(dir: string) {
   `);
   return db;
 }
+
+test('a failed sibling reservation cannot block a live library under a read-only parent', () => {
+  const parent = tempDir();
+  const original = join(parent, 'Atlas');
+  const sibling = join(parent, 'atlas');
+  const storage = openStorage(original);
+  storage.auth.createOwner('owner', 'Tester', 'disabled');
+  storage.close();
+  // Simulate a failed marker write. On a case-sensitive filesystem the empty
+  // destination is distinct from the library. Test the reservation on both.
+  if (!existsSync(sibling)) mkdirSync(sibling);
+  mkdirSync(restoreReservation(sibling));
+  chmodSync(parent, 0o500);
+  try {
+    for (const create of [true, false]) {
+      const reopened = openStorage(original, { create });
+      try {
+        expect(reopened.auth.owner()?.id).toBe('owner');
+      } finally {
+        reopened.close();
+      }
+    }
+    if (!existsSync(join(sibling, 'prism.db'))) expect(() => openStorage(sibling)).toThrow(/Incomplete restore/);
+    writeFileSync(join(original, 'restoring.sqlite'), '');
+    expect(() => openStorage(original)).toThrow(/Incomplete restore/);
+  } finally {
+    chmodSync(parent, 0o700);
+  }
+});
 
 test('upgrades the service baseline once without overwriting migration history', () => {
   const dir = tempDir();

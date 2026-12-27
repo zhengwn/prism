@@ -2,6 +2,15 @@ import type { SQLOutputValue } from 'node:sqlite';
 import type { Database } from './sqlite.js';
 import { writer } from './transaction.js';
 
+// Grant cleanup is opportunistic. Project expiry on every live read, even while the
+// OAuth provider is idle. A pre-Schema 6 connection may have no persisted Grant.
+// As in oauthStore.prune, a live Grant in another namespace keeps the binding active.
+const connections = `(SELECT c.*, coalesce(c.revoked_at, CASE WHEN c.oauth_client_id IS NOT NULL THEN (
+    SELECT max(g.expires_at) * 1000 FROM oauth_records g
+    WHERE g.model='Grant' AND g.grant_digest=c.key_digest HAVING max(g.expires_at)<=unixepoch()
+  ) END) AS inactive_at FROM agent_connections c)`;
+export const activeConnections = `(SELECT * FROM ${connections} WHERE inactive_at IS NULL)`;
+
 export function createAgentTables(db: Database) {
   db.exec(`
     CREATE TABLE agent_connections (
@@ -48,17 +57,19 @@ export function agentStore(db: Database) {
   // Older service fixtures predate the trash view. A current database must always have it.
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
   const roots = version < 11 ? 'documents' : 'live_documents';
-  const fields = 'a.id, a.name, a.access, a.oauth_client_id, a.revoked_at' + (version >= 15 ? ', a.suggest_only' : '');
+  const table = version < 6 ? 'agent_connections' : connections;
+  const inactive = version < 6 ? 'a.revoked_at' : 'a.inactive_at';
+  const fields = `a.id, a.name, a.access, a.oauth_client_id, ${inactive} AS revoked_at` + (version >= 15 ? ', a.suggest_only' : '');
   const select = `SELECT ${fields}, a.root_id, a.created_at, r.title, l.owner_id
-    FROM agent_connections a JOIN libraries l ON a.library_id=l.id
+    FROM ${table} a JOIN libraries l ON a.library_id=l.id
     LEFT JOIN ${roots} d ON d.library_id=l.id AND a.root_id=d.id
     LEFT JOIN revisions r ON r.library_id=l.id AND r.document_id=d.id AND r.version=d.current_version`;
   const listing = db.prepare(select + ' WHERE l.owner_id=? ORDER BY a.created_at DESC, a.id');
   const lookup = db.prepare(select + ' WHERE l.owner_id=? AND a.id=?');
   // The original entry page can now be hidden. It is only part of the owner's directory.
   const key = db.prepare(`SELECT ${fields}, l.owner_id
-    FROM agent_connections a JOIN libraries l ON a.library_id=l.id
-    WHERE a.key_digest=? AND a.revoked_at IS NULL`);
+    FROM ${table} a JOIN libraries l ON a.library_id=l.id
+    WHERE a.key_digest=? AND ${inactive} IS NULL`);
   const insert = db.prepare(`INSERT INTO agent_connections
     (id, library_id, root_id, name, access, key_digest, created_at, oauth_client_id${version >= 15 ? ', suggest_only' : ''})
     SELECT ?, l.id, d.id, ?, ?, ?, ?, ?${version >= 15 ? ', ?' : ''} FROM libraries l JOIN ${roots} d ON d.library_id=l.id

@@ -1,5 +1,6 @@
 import { filterDocumentTargets, type PageMetadata, type SourceContent } from '@prism/contracts';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 import { pageMetadata } from './templates.js';
 
 type Kind = 'document' | 'source';
@@ -9,6 +10,10 @@ type Candidate = { kind: Kind; id: string };
 // queries searchable. The reserved separator cannot occur in a user phrase.
 function tokens(text: string) {
   return Array.from(text.normalize('NFKC').toLowerCase(), char => 'x' + char.codePointAt(0)!.toString(16)).join(' ');
+}
+
+export function searchPhrase(text: string) {
+  return '"' + tokens(text) + '"';
 }
 
 function fields(values: string[]) {
@@ -144,8 +149,8 @@ export function verifySearch(db: Database) {
 export function searchIndex(db: Database) {
   const sources = db.prepare(`SELECT s.id FROM sources s WHERE s.library_id=$library
     AND ($agent IS NULL OR EXISTS (
-      SELECT 1 FROM source_permissions p JOIN agent_connections a ON a.library_id=p.library_id AND a.id=p.agent_id
-      WHERE p.library_id=s.library_id AND p.source_id=s.id AND p.agent_id=$agent AND a.revoked_at IS NULL
+      SELECT 1 FROM source_permissions p JOIN ${activeConnections} a ON a.library_id=p.library_id AND a.id=p.agent_id
+      WHERE p.library_id=s.library_id AND p.source_id=s.id AND p.agent_id=$agent
     )) ORDER BY s.id`);
   const allowed = `WITH allowed AS MATERIALIZED (
     SELECT 'document' AS kind,d.id,d.current_version AS version FROM json_each($documents) input
@@ -169,8 +174,8 @@ export function searchIndex(db: Database) {
     },
     candidates(library: string, documentIds: string[], sourceIds: string[], terms: string[]): Candidate[] {
       const ids = { library, documents: JSON.stringify(documentIds), sources: JSON.stringify(sourceIds) };
-      const phrases = new Set(terms.map(term => tokens(term.trim())).filter(Boolean));
-      const rows = phrases.size ? matching.all({ ...ids, phrase: [...phrases].map(t => '"' + t + '"').join(' AND ') })
+      const phrases = new Set(terms.map(term => term.trim()).filter(Boolean).map(searchPhrase));
+      const rows = phrases.size ? matching.all({ ...ids, phrase: [...phrases].join(' AND ') })
         : all.all(ids);
       return rows.map(row => ({ kind: row.kind === 'source' ? 'source' : 'document', id: String(row.id) }));
     },

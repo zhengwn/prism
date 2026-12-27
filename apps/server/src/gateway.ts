@@ -31,17 +31,30 @@ function readToken(file: string) {
   }
 }
 
+function checkedOrigin(origin: string) {
+  const url = URL.parse(origin);
+  if (!url || url.protocol !== 'https:' || url.origin !== origin || url.port === '0'
+      || url.hostname.includes('*')) throw new Error('Invalid gateway');
+  return origin;
+}
+
+// Export jobs use only the configured origin, never request headers or proxy credentials.
+export function readingOrigin(port: number, httpsOrigin?: string, vite = false) {
+  if (httpsOrigin !== undefined) return checkedOrigin(httpsOrigin);
+  if (vite) return 'http://127.0.0.1:5173';
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PRISM_SERVER_PORT');
+  return new URL('http://127.0.0.1:' + port).origin;
+}
+
 export function gatewayFromEnv(env: NodeJS.ProcessEnv): Gateway | undefined {
   const { PRISM_HTTPS_ORIGIN: origin, PRISM_PROXY_SECRET_FILE: file } = env;
   if (origin === undefined && file === undefined) return undefined;
   try {
-    const url = origin && URL.parse(origin);
-    if (!file || !url || url.protocol !== 'https:' || url.origin !== origin || url.port === '0'
-        || url.hostname.includes('*')) throw new Error('Invalid gateway');
+    if (!file || !origin) throw new Error('Invalid gateway');
     // Keep the credential out of configuration dumps and exception messages.
     const expected = readToken(file);
     return {
-      origin,
+      origin: checkedOrigin(origin),
       matchesToken(value) {
         const supplied = Buffer.from(value);
         return supplied.length === expected.length && timingSafeEqual(supplied, expected);

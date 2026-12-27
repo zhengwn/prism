@@ -65,6 +65,26 @@ function checkLinks(files: ExportFile[]) {
   }
 }
 
+test('absolute autolinks and definition destinations export as working Markdown without changing external links or code', () => {
+  const { add, docs, store } = fixture();
+  const target = add('Decision', 'Original evidence');
+  const origin = 'https://prism.example.invalid';
+  const url = origin + '/#doc/' + target.id + '/revisions/1';
+  const outside = url.replace('prism.', 'other.');
+  const report = add('Report', [url, '<' + url + '>', '[source][ref]', '[ref]: ' + url, outside, '`' + url + '`'].join('\n\n'));
+  const first = docs.references(owner, report.id).anchors[0]!;
+  add('Citing the autolink', '[pin](#doc/' + report.id + '/anchors/' + first.id + ')');
+  docs.write(owner, target.id, { ...stamp(1), markdown: 'Revised' });
+  const files = markdownExport(store, owner, origin);
+  const body = text(files, current(files, report.id)).split('## 正文')[1]!;
+  expect(body.split(revision(target.id, 1))).toHaveLength(4);
+  expect(body).toContain(outside);
+  expect(body).toContain('`' + url + '`');
+  expect(text(files, revision(target.id, 1))).toContain('Original evidence');
+  expect(markdownExport(store, owner, 'https://another.invalid').some(file => file.path === revision(target.id, 1))).toBe(false);
+  checkLinks(files);
+});
+
 test('the catalog preserves labels and metadata without trusting user titles as file paths or syntax', () => {
   const { add, docs, render } = fixture();
   const names = ['CON', 'aux.txt', '.', '..', '/../../', 'a/b', 'a\\b', 'Ａ', 'a', 'a', 'Ä', 'A\u0308',

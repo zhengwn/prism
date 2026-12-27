@@ -4,7 +4,7 @@ import {
   metadataLimits as limits, type PageMetadata, type PageWrite, type Property, type Template, type TemplateRef,
 } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
-import { Templates } from './Templates';
+import type { ChooseTemplate } from './Templates';
 import { readTemplate } from './templateApi';
 
 function TemplateSource({ template }: { template: TemplateRef }) {
@@ -51,15 +51,14 @@ type EditorProps = {
   value: PageWrite;
   update: (patch: Partial<PageWrite>) => void;
   busy: boolean;
-  expired: () => void;
+  chooseTemplate: ChooseTemplate;
 };
 
 const field = 'min-w-0 rounded-lg border border-line bg-paper px-3 py-2 text-ink';
 const states = ['value', 'unset', 'unverified', 'not_applicable'] as const;
 
-export function MetadataEditor({ value, update, busy, expired }: EditorProps) {
+export function MetadataEditor({ value, update, busy, chooseTemplate }: EditorProps) {
   const { t } = useLanguage();
-  const [choosing, setChoosing] = useState(false);
   const [tagInput, setTagInput] = useState<string>();
   const [problem, setProblem] = useState(false);
   const { tags = [], properties = [], template } = value;
@@ -77,7 +76,6 @@ export function MetadataEditor({ value, update, busy, expired }: EditorProps) {
   }
 
   function apply(item: Template) {
-    setChoosing(false);
     const additions = item.fields.filter(name => !names.has(name)).map(name => ({ name, state: 'unset' as const }));
     if (properties.length + additions.length > limits.fields) {
       setProblem(true);
@@ -94,7 +92,7 @@ export function MetadataEditor({ value, update, busy, expired }: EditorProps) {
     <summary className="cursor-pointer px-4 py-3 font-medium text-ink">{t('metadata.title')}</summary>
     <fieldset disabled={busy} className="min-w-0 space-y-4 px-4 pb-4">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="flex items-center gap-1.5 text-accent hover:underline" onClick={() => setChoosing(true)}>
+        <button type="button" className="flex items-center gap-1.5 text-accent hover:underline" onClick={() => chooseTemplate(apply)}>
           <FileStack size={15} />{t('metadata.choose')}
         </button>
         {template && <TemplateSource template={template} />}
@@ -140,6 +138,5 @@ export function MetadataEditor({ value, update, busy, expired }: EditorProps) {
         <Plus size={15} />{t('metadata.add')}
       </button>
     </fieldset>
-    {choosing && <Templates expired={expired} onClose={() => setChoosing(false)} onApply={apply} />}
   </details>;
 }

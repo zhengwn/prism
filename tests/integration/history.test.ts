@@ -105,7 +105,7 @@ test('restoring the owner correction adds a fourth revision without changing gra
   for (const page of [first, second, third]) {
     const detail = await get(id, '/' + page.version);
     expect(detail.statusCode).toBe(200);
-    expect(detail.json()).toEqual({ ...page, currentVersion: 4 });
+    expect(detail.json()).toEqual({ ...page, currentVersion: 4, readingOrigin: 'http://127.0.0.1:8787' });
   }
   // Restoring A's original text neither reopens its revoked connection nor credits A with the new edit.
   const fifth = await restore(id, { requestId: 'original', baseVersion: 4, sourceVersion: 1 });
@@ -115,7 +115,7 @@ test('restoring the owner correction adds a fourth revision without changing gra
   expect(() => docs.read(author, id)).toThrow('unauthorized');
   expect(docs.read(reader, id).version).toBe(5);
   expect((await get(id, '/4')).json()).toEqual({
-    ...fourth, currentVersion: 5, restoredFrom: 2, restoreReason: reason,
+    ...fourth, currentVersion: 5, restoredFrom: 2, restoreReason: reason, readingOrigin: 'http://127.0.0.1:8787',
   });
 });
 

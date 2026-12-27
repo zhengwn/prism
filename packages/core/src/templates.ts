@@ -82,7 +82,7 @@ export class Templates {
     const library = this.store.library(identity.owner);
     if (!library) throw new PageError('missing');
     if (!('id' in identity)) return { library, agent: null };
-    return { library, agent: identity.id, visibility: new Visibility(this.store.tree.topology(library, identity.id), identity.access) };
+    return { library, agent: identity.id, visibility: Visibility.forAgent(this.store, library, identity.id, identity.access) };
   }
 
   connections(actor: Actor) {

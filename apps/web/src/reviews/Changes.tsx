@@ -142,6 +142,7 @@ export function Changes({ recent, username, refresh, expired }: Props) {
       {choosing && <TargetPicker mode="root" expired={expired} close={() => setChoosing(false)}
         choose={hit => { setRoot(hit); setChoosing(false); }} />}
     </div>}
+    {batch && feed.restarted && <p role="status" className="mb-4 text-sm text-muted">{t('changes.restarted')}</p>}
     {batch && <ol className="divide-y divide-line border-y border-line">
       {batch.items.map(item => <Row key={item.documentId + ':' + item.version} item={item} username={username} expired={expired} />)}
     </ol>}

@@ -62,14 +62,25 @@ function label(node: Heading | Paragraph) {
   return Array.from(text.slice(0, 240)).slice(0, 120).join('');
 }
 
-type Target = Omit<MarkdownLink, 'start' | 'end'>;
+type Target = Omit<MarkdownLink, 'start' | 'end'> | { sourcePath: string };
 const route = /^#doc\/([a-zA-Z0-9_-]{1,128})(?:\/revisions\/([1-9]\d{0,15}))?(?:\/anchors\/([a-zA-Z0-9_-]{1,128}))?$/;
+const sourceRoute = /^#source\/[a-zA-Z0-9_-]{1,128}(?:\/snapshots\/([1-9]\d{0,15}))?$/;
 
-function target(node: Link | Definition, source: string): Target | undefined {
-  const match = route.exec(node.url);
-  if (!match || !match[1]) return;
-  const version = match[2] ? Number(match[2]) : undefined;
-  if (version !== undefined && !Number.isSafeInteger(version)) return;
+// Keep the persisted index origin-independent. At read/export time only the
+// configured instance's literal root URL can stand in for a relative route.
+export function internalPath(url: string, origin?: string) {
+  if (url.startsWith('#')) return url;
+  if (origin && url.startsWith(origin + '/#')) return url.slice(origin.length + 1);
+  return undefined;
+}
+
+export function literalAutolink(raw: string, url: string) {
+  return raw === url || raw === '<' + url + '>';
+}
+
+function target(node: Link | Definition, source: string, origin?: string): Target | undefined {
+  const path = internalPath(node.url, origin);
+  if (!path) return;
 
   // The parser decodes entities and backslash escapes. Only index a literal
   // Prism destination, never text from the caption, title or an encoded route.
@@ -79,7 +90,15 @@ function target(node: Link | Definition, source: string): Target | undefined {
   const destination = node.type === 'definition'
     ? source.slice(start, end).replace(/^\[(?:\\[\s\S]|[^\\\]])*\]:/, '')
     : source.slice(node.children.at(-1)?.position?.end.offset ?? start + 1, end).replace(/^\]\(/, '');
-  if (!destination.replace(/^[\t\r\n >]*<?/, '').startsWith(node.url)) return;
+  if (!destination.replace(/^[\t\r\n >]*<?/, '').startsWith(node.url)
+      && !(origin && node.type === 'link' && node.url.startsWith(origin + '/#')
+        && literalAutolink(source.slice(start, end), node.url))) return;
+  const snapshot = sourceRoute.exec(path);
+  if (snapshot && (!snapshot[1] || Number.isSafeInteger(Number(snapshot[1])))) return { sourcePath: path };
+  const match = route.exec(path);
+  if (!match?.[1]) return;
+  const version = match[2] ? Number(match[2]) : undefined;
+  if (version !== undefined && !Number.isSafeInteger(version)) return;
   return {
     documentId: match[1],
     ...(version !== undefined && { version }),
@@ -87,18 +106,19 @@ function target(node: Link | Definition, source: string): Target | undefined {
   };
 }
 
-export function analyzeMarkdown(source: string): { anchors: MarkdownAnchor[]; links: MarkdownLink[] } {
+export function analyzeMarkdown(source: string, origin?: string) {
   const tree = parseMarkdown(source);
   const definitions = new Map<string, Target | undefined>();
   // References can precede definitions. The first definition wins even when external.
   for (const node of walk(tree)) {
     if (node.type === 'definition' && !definitions.has(node.identifier)) {
-      definitions.set(node.identifier, target(node, source));
+      definitions.set(node.identifier, target(node, source, origin));
     }
   }
 
   const anchors: MarkdownAnchor[] = [];
   const links: MarkdownLink[] = [];
+  const sourceLinks: { start: number; end: number; sourcePath: string }[] = [];
   const sections: MarkdownAnchor[] = [];
   for (const block of tree.children) {
     if (block.type === 'heading' && block.position?.start.offset !== undefined) {
@@ -119,10 +139,11 @@ export function analyzeMarkdown(source: string): { anchors: MarkdownAnchor[]; li
         const text = label(node);
         if (text) anchors.push({ kind: 'paragraph', start, end, depth: 0, label: text });
       } else if (node.type === 'link' || node.type === 'linkReference') {
-        const resolved = node.type === 'link' ? target(node, source) : definitions.get(node.identifier);
-        if (resolved) links.push({ start, end, ...resolved });
+        const resolved = node.type === 'link' ? target(node, source, origin) : definitions.get(node.identifier);
+        if (resolved && 'sourcePath' in resolved) sourceLinks.push({ start, end, ...resolved });
+        else if (resolved) links.push({ start, end, ...resolved });
       }
     }
   }
-  return { anchors, links };
+  return { anchors, links, sourceLinks };
 }

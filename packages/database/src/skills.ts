@@ -1,6 +1,7 @@
 import type { SkillEntry, SkillSummary, SkillSuggestion } from '@prism/contracts';
 import type { SQLOutputValue } from 'node:sqlite';
 import type { Database } from './sqlite.js';
+import { activeConnections } from './agents.js';
 import { writer } from './transaction.js';
 
 // One immutable owner timeline. Only publish and rollback advance the release
@@ -131,8 +132,8 @@ function summary(row: Row): SkillSummary {
 export function skillStore(db: Database) {
   const columns = 'v.id,v.version,v.name,v.description,v.action,v.release,v.updated_at,v.published_version,v.rollback_from';
   const bySkill = 'FROM skill_versions latest WHERE latest.library_id=v.library_id AND latest.id=v.id ORDER BY version DESC LIMIT 1';
-  const readers = `FROM skill_grants g JOIN agent_connections a
-    ON a.library_id=g.library_id AND a.id=g.agent_id AND a.revoked_at IS NULL`;
+  const readers = `FROM skill_grants g JOIN ${activeConnections} a
+    ON a.library_id=g.library_id AND a.id=g.agent_id`;
   const audience = `($agent IS NULL OR EXISTS (SELECT 1 ${readers}
     WHERE g.library_id=v.library_id AND g.skill_id=v.id AND g.version=v.version AND g.agent_id=$agent))`;
   const list = db.prepare(`SELECT ${columns} FROM skill_versions v

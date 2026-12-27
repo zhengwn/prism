@@ -155,6 +155,35 @@ test('the home list includes deep pages once and change filters compare exactly 
   await expect(page.getByText('补充说明', { exact: true })).toBeVisible();
 });
 
+test('removing a change-page boundary reloads the first page with the same author filter', async ({ page, library }) => {
+  const { url, docs, root, owner } = library;
+  const { actor, id } = client(library, 'create');
+  for (let i = 1; i <= 23; i++) {
+    docs.write(actor, null, { title: 'Report ' + i, parentId: root.id, baseVersion: 0, requestId: randomUUID() });
+  }
+  await page.goto(url + '/#changes');
+  const author = page.getByRole('combobox', { name: '修改者' });
+  const filtered = page.waitForResponse(response => new URL(response.url()).searchParams.get('authorId') === id);
+  await author.selectOption(id);
+  await filtered;
+  const feed = page.getByRole('region', { name: '变更记录' });
+  const rows = feed.getByRole('listitem');
+  await expect(rows).toHaveCount(20);
+  const last = docs.reviews.changes(owner, { authorId: id, limit: '20' }).items.at(-1)!;
+  await expect(rows.last().getByRole('link').first()).toHaveAttribute('href', '#doc/' + last.documentId);
+  const { operation, treeVersion, sourceVersion, baseVersion, previewToken } = docs.trash.preview(owner, last.documentId, 'trash');
+  docs.trash.apply(owner, last.documentId, {
+    operation, treeVersion, sourceVersion, baseVersion, previewToken, requestId: randomUUID(),
+  });
+  await button(page, '加载更多变更').click();
+  await expect(feed.getByRole('status')).toContainText('已重新加载第一页');
+  await expect(author).toHaveValue(id);
+  await expect(rows).toHaveCount(20);
+  await button(page, '加载更多变更').click();
+  await expect(rows).toHaveCount(22);
+  await expect(feed.locator('a[href="#doc/' + last.documentId + '"]')).toHaveCount(0);
+});
+
 test('change pages retain their cursor and owner filters in a narrow English view', async ({ page, library }) => {
   const { url, docs, root, owner } = library;
   for (let version = 1; version < 23; version++) {

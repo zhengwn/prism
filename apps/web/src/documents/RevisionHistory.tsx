@@ -25,6 +25,11 @@ type Props = {
 
 const link = (id: string, version: number) => '#doc/' + id + '/revisions/' + version;
 
+// Confirmation may be added by another tab without creating a new revision.
+function confirmed(entry: Pick<LibraryPage, 'version' | 'confirmedAt'>, current: LibraryPage) {
+  return entry.confirmedAt !== undefined || (current.version === entry.version && current.confirmedAt !== undefined);
+}
+
 function Timeline({ current, version, expired, username }: Props) {
   const { t, language } = useLanguage();
   const [list, setList] = useState<RevisionList>();
@@ -59,7 +64,7 @@ function Timeline({ current, version, expired, username }: Props) {
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-accent">
                 {t('history.version', { version: entry.version })}
                 {entry.version === list.currentVersion && <span>{t('history.current')}</span>}
-                {entry.confirmedAt !== undefined && <span>{t('changes.confirmed')}</span>}
+                {confirmed(entry, current) && <span>{t('changes.confirmed')}</span>}
                 {entry.restoredFrom && <span>{t('history.from', { version: entry.restoredFrom })}</span>}
               </div>
               <p className="my-1 truncate font-medium text-ink">{entry.title}</p>
@@ -87,8 +92,8 @@ function Timeline({ current, version, expired, username }: Props) {
 }
 
 // The parent keys this reader by version so a failed request never shows another revision.
-function Snapshot({ id, version, expired, children }: {
-  id: string; version: number; expired: () => void; children: (page: HistoricalPage) => React.ReactNode;
+function Snapshot({ id, version, head, expired, children }: {
+  id: string; version: number; head?: number; expired: () => void; children: (page: HistoricalPage) => React.ReactNode;
 }) {
   const { t } = useLanguage();
   const [page, setPage] = useState<HistoricalPage>();
@@ -98,25 +103,28 @@ function Snapshot({ id, version, expired, children }: {
     if (!version) return;
     const controller = new AbortController();
     void readRevision(id, version, controller.signal).then(result => {
-      if (!controller.signal.aborted) setPage(result);
+      if (!controller.signal.aborted) {
+        setPage(result);
+        setError('');
+      }
     }, reason => {
       if (controller.signal.aborted) return;
       if (reason instanceof RequestError && reason.reason === 'expired') expired();
       setError(reason instanceof RequestError && reason.reason === 'missing' ? 'history.missing' : 'pages.loadFailed');
     });
     return () => controller.abort();
-  }, [id, version, expired, attempt]);
-  if (!version || error) return (
-    <div role="alert" className="text-sm text-warning">
-      <p>{t(error || 'history.missing')}</p>
-      {error === 'pages.loadFailed' && <button className="mt-3 text-accent" onClick={() => {
+  }, [id, version, head, expired, attempt]);
+  if (!version || error === 'history.missing') return <p role="alert" className="text-sm text-warning">{t('history.missing')}</p>;
+  return <>
+    {error && <div role="alert" className="text-sm text-warning">
+      <p>{t(page ? 'pages.refreshFailed' : error)}</p>
+      <button className="mt-3 text-accent" onClick={() => {
         setError('');
         setAttempt(n => n + 1);
-      }}>{t('auth.retry')}</button>}
-    </div>
-  );
-  if (!page) return <p role="status">{t('pages.loading')}</p>;
-  return children(page);
+      }}>{t('auth.retry')}</button>
+    </div>}
+    {page ? children(page) : !error && <p role="status">{t('pages.loading')}</p>}
+  </>;
 }
 
 function Compare({ source, current, expired, username }: Props & { source: HistoricalPage }) {
@@ -210,17 +218,18 @@ function Restore({ source, current, expired, restored, refresh, cancel }: Props 
 function Revision({ source, ...props }: Props & { source: HistoricalPage }) {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'preview' | 'source' | 'compare' | 'restore'>('preview');
-  const [copy, setCopy] = useState<'copy' | 'copied' | 'manual'>('copy');
+  const [copy, setCopy] = useState<'copied' | 'copiedPath' | 'manual' | 'manualPath'>();
   const current = Math.max(source.currentVersion, props.current.version);
   const older = source.version < current;
-  const anchor = location.origin + location.pathname + link(source.id, source.version);
+  const path = link(source.id, source.version);
+  const anchor = (source.readingOrigin ?? location.origin) + '/' + path;
   const version = source.version;
-  async function copyLink() {
+  async function copyLink(internal: boolean) {
     try {
-      await navigator.clipboard.writeText(anchor);
-      setCopy('copied');
+      await navigator.clipboard.writeText(internal ? path : anchor);
+      setCopy(internal ? 'copiedPath' : 'copied');
     } catch {
-      setCopy('manual');
+      setCopy(internal ? 'manualPath' : 'manual');
     }
   }
   useEffect(() => {
@@ -232,15 +241,20 @@ function Revision({ source, ...props }: Props & { source: HistoricalPage }) {
       {older ? <a className="text-accent hover:underline" href={'#doc/' + source.id}>
         {t('history.newer', { version: current })}
       </a> : <span className="text-muted">{t('history.current')}</span>}
-      <button className="ml-auto flex items-center gap-1 text-accent" onClick={copyLink}>
+      <button className="ml-auto flex items-center gap-1 text-accent" onClick={() => void copyLink(false)}>
         {copy === 'copied' ? <Check size={14} /> : <Copy size={14} />}{t(copy === 'copied' ? 'history.copied' : 'history.copy')}
       </button>
+      <button className="flex items-center gap-1 text-accent" onClick={() => void copyLink(true)}>
+        {copy === 'copiedPath' ? <Check size={14} /> : <Copy size={14} />}
+        {t(copy === 'copiedPath' ? 'history.copiedPath' : 'history.copyPath')}
+      </button>
     </div>
-    {copy === 'manual' && <input className="mb-4 w-full rounded-lg border border-line bg-paper p-2 text-xs"
-      readOnly value={anchor} aria-label={t('history.copy')} onFocus={e => e.target.select()} />}
+    {(copy === 'manual' || copy === 'manualPath') && <input className="mb-4 w-full rounded-lg border border-line bg-paper p-2 text-xs"
+      readOnly value={copy === 'manualPath' ? path : anchor} aria-label={t(copy === 'manualPath' ? 'history.copyPath' : 'history.copy')}
+      onFocus={e => e.target.select()} />}
     <h1 className="wrap-anywhere text-3xl font-bold leading-tight tracking-tight text-ink">{source.title}</h1>
     <p className="mt-2 wrap-anywhere text-xs leading-6 text-muted"><RevisionInfo page={source} username={props.username} /></p>
-    <p className="text-xs leading-6 text-muted">{t(source.confirmedAt === undefined ? 'changes.unconfirmed' : 'changes.confirmed')}</p>
+    <p className="text-xs leading-6 text-muted">{t(confirmed(source, props.current) ? 'changes.confirmed' : 'changes.unconfirmed')}</p>
     <Metadata value={source} />
     {(mode === 'preview' || mode === 'source') && <EvidenceHistory page={source} expired={props.expired} />}
     {source.restoredFrom && <p className="mt-2 wrap-anywhere text-sm">
@@ -286,7 +300,8 @@ export function RevisionHistory(props: Props) {
     </header>
     <div className="grid min-w-0 items-start gap-9 xl:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="min-w-0">
-        <Snapshot key={version} id={current.id} version={version} expired={expired}>
+        {/* Recheck confirmation when this revision leaves the head, without resetting an open restore or comparison. */}
+        <Snapshot key={version} id={current.id} version={version} head={current.version} expired={expired}>
           {source => <Revision key={props.anchorId ?? null} {...props} source={source} />}
         </Snapshot>
       </div>

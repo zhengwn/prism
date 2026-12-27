@@ -112,6 +112,69 @@ test('publication never overwrites a damaged object and reads verify content out
   expect(() => files.read(file, 0, 1)).toThrow(unavailable);
 });
 
+test('a retry after interrupted publication repairs only the verified orphaned upload link', () => {
+  const { dir, root, files, document } = fixture();
+  const bytes = Buffer.from('interrupted publication');
+  const file = info(bytes);
+  const key = randomUUID();
+  const stage = join(root, '.upload-' + key);
+  const path = join(root, file.sha256);
+  files.writeChunk(key, 0, bytes);
+  const crash = vi.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => { throw new Error('interrupted'); });
+  try {
+    expect(() => files.finish(key, bytes.length, file.sha256)).toThrow(unavailable);
+  } finally {
+    crash.mockRestore();
+  }
+  expect(fs.statSync(path).nlink).toBe(2);
+  expect(fs.statSync(stage).ino).toBe(fs.statSync(path).ino);
+  expect(() => files.read(file, 0, 1)).toThrow(unavailable);
+
+  const restarted = openStorage(dir);
+  try {
+    const retry = randomUUID();
+    restarted.documents.attachments.writeChunk(retry, 0, bytes);
+    restarted.documents.attachments.finish(retry, bytes.length, file.sha256);
+    expect(fs.readdirSync(root)).toEqual([file.sha256]);
+    expect(Buffer.from(restarted.documents.attachments.read(file, 0, bytes.length))).toEqual(bytes);
+    document(1, [file]);
+  } finally {
+    restarted.close();
+  }
+});
+
+test('retry leaves unknown, damaged, excessive or already committed links untouched', () => {
+  const { root, files, upload, document } = fixture();
+  const bytes = Buffer.from('original');
+  const file = upload(bytes);
+  const path = join(root, file.sha256);
+  const privateName = join(root, '.upload-' + randomUUID());
+  const unknown = join(root, '.upload-unrecognized');
+  function reject() {
+    const key = randomUUID();
+    files.writeChunk(key, 0, bytes);
+    expect(() => files.finish(key, file.size, file.sha256)).toThrow(unavailable);
+    files.discard(key);
+  }
+  fs.linkSync(path, unknown);
+  reject();
+  expect(fs.existsSync(unknown)).toBe(true);
+  fs.linkSync(path, privateName);
+  reject();
+  expect(fs.statSync(privateName).nlink).toBe(3);
+  fs.unlinkSync(unknown);
+  fs.writeFileSync(path, 'tampered');
+  reject();
+  expect(fs.readFileSync(privateName, 'utf8')).toBe('tampered');
+  fs.writeFileSync(path, bytes);
+  fs.unlinkSync(privateName);
+  document(1, [file]);
+  fs.linkSync(path, privateName);
+  reject();
+  expect(fs.statSync(privateName).nlink).toBe(2);
+  expect(() => files.read(file, 0, 1)).toThrow(unavailable);
+});
+
 test('invalid keys, symlinks and hard links cannot write outside staging or alias published files', () => {
   const { files, root, upload, dir } = fixture();
   const bytes = Buffer.from('test');

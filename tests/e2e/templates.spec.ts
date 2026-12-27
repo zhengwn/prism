@@ -55,6 +55,50 @@ async function edit(page: Page) {
   await page.getByText('属性与标签', { exact: true }).click();
 }
 
+test('navigation protects template drafts and uncertain saves opened inside a document editor', async ({ page, library }) => {
+  const { docs, owner, url, document } = library;
+  const current = url + '/#doc/' + document;
+  await page.goto(url + '/#home');
+  await page.getByRole('navigation').getByRole('link', { name: 'Atlas', exact: true }).click();
+  await edit(page);
+  await field(page, '文档标题').fill('未提交的标题');
+  await button(page, '选用模板').click();
+  await action(page, '新建模板').click();
+  await field(page, '模板名称').fill(name);
+  await field(page, '初始 Markdown').fill('模板草稿');
+  const prompts: string[] = [];
+  page.on('dialog', dialog => {
+    prompts.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await page.goBack();
+  await expect.poll(() => prompts[0]).toContain('未保存的模板修改');
+  await expect(page).toHaveURL(current);
+  await expect(field(page, '初始 Markdown')).toHaveValue('模板草稿');
+  const writes: TemplateWrite[] = [];
+  await page.route(url + '/api/v1/templates', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    writes.push(route.request().postDataJSON());
+    if (writes.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await action(page, '保存模板').click();
+  await expect(action(page, '重试保存')).toBeVisible();
+  await page.goto(url + '/#home');
+  await expect.poll(() => prompts[1]).toContain('保存结果仍未确认');
+  await expect(page).toHaveURL(current);
+  await action(page, '重试保存').click();
+  await action(page, '应用此版本').click();
+  await expect(field(page, '文档标题')).toHaveValue('未提交的标题');
+  await button(page, 'Markdown 源码').click();
+  await expect(field(page, '文档正文')).toHaveValue('模板草稿');
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toEqual(writes[1]);
+  expect(docs.templates.list(owner).items).toHaveLength(1);
+  expect(docs.read(owner, document).version).toBe(1);
+});
+
 test('a private template can grant its latest version to one connection independently of document access', async ({ page, library }) => {
   const { docs, owner, url, a, b, document } = library;
   const templates = docs.templates;

@@ -143,12 +143,14 @@ function* passages(cards: Card[]): Generator<Passage> {
 }
 
 export class Search {
-  constructor(private readonly store: DocumentStore, private readonly provider?: EmbeddingProvider) {}
+  constructor(private readonly store: DocumentStore, private readonly provider?: EmbeddingProvider,
+      private readonly readingOrigin?: () => string) {}
 
   private project(actor: Actor, input: SearchInput, hybrid: boolean) {
     const grant = typeof actor === 'string' ? undefined : actor.authorize();
     const library = this.store.library(typeof actor === 'string' ? actor : grant!.owner);
     if (!library) throw new PageError('missing');
+    const stamp = hybrid ? this.stamp(library) : undefined;
     const { tree, searchIndex, sources } = this.store;
     const visible = grant ? new Visibility(tree.topology(library, grant.id), grant.access)
       : new Visibility(tree.snapshot(library).nodes.map(node => ({ ...node, setting: 'write' })), 'write');
@@ -161,7 +163,8 @@ export class Search {
       if (kind === 'document') {
         const page = pages.get(id);
         if (!page) throw new PageError('missing');
-        const refs = references(this.store.references, library, id, page.version, page.version, grant ? visible : undefined);
+        const refs = references(this.store.references, library, id, page.version, page.version,
+          grant ? visible : undefined, this.readingOrigin?.());
         const related = new Set([...refs.links, ...refs.backlinks].map(item => item.documentId));
         const evidence = new Set([...sources.sourceIds(library, id),
           ...sources.citations(library, id, page.version).map(item => item.sourceId)]);
@@ -199,23 +202,42 @@ export class Search {
     }
     const scope = grant?.id ?? 'owner';
     const signature = hash([library, scope, cards.map(c => c.head)]);
-    return { library, scope, cards, signature, matches: new Set(matches.map(ref)) };
+    return { library, scope, cards, signature, stamp, grant, matches: new Set(matches.map(ref)) };
+  }
+
+  // The generation covers revisions and evidence. Independent document and
+  // source grants have their own counters. Never expose these counters to clients.
+  private stamp(library: string) {
+    return [this.store.tree.version(library), this.store.sources.version(library), this.store.delivery.generation()].join(':');
   }
 
   async run(actor: Actor, body: unknown, signal: AbortSignal = new AbortController().signal, checkSession?: () => void): Promise<SearchResults> {
     const input = searchInput(body);
     const hybrid = input.mode === 'hybrid' && !!input.query;
-    const project = () => {
+    const checkRequest = () => {
       signal.throwIfAborted();
       checkSession?.();
-      return this.project(actor, input, hybrid && !!this.provider);
     };
-    const { cards, matches, scope, signature, library } = project();
+    checkRequest();
+    const initial = this.project(actor, input, hybrid && !!this.provider);
+    const { cards, matches, scope, signature, library, grant } = initial;
     let semantic: SearchResults['semantic'] = hybrid ? 'disabled' : 'off';
     let suggestions: Awaited<ReturnType<typeof similar>> | undefined;
     if (hybrid && this.provider) {
+      let stamp = initial.stamp;
       const check = () => {
-        if (project().signature !== signature) throw new PageError('cursor_changed');
+        checkRequest();
+        if (typeof actor !== 'string') {
+          const live = actor.authorize();
+          if (live.id !== grant?.id || live.owner !== grant.owner || live.access !== grant.access) {
+            throw new PageError('cursor_changed');
+          }
+        }
+        if (this.stamp(library) === stamp) return;
+        // A change elsewhere in the library need not invalidate this caller's view.
+        const next = this.project(actor, input, true);
+        if (next.signature !== signature) throw new PageError('cursor_changed');
+        stamp = next.stamp;
       };
       suggestions = await similar(this.provider, this.store.searchIndex, library, scope, input, passages(cards), check, signal);
       check();
