@@ -5,7 +5,7 @@ import { buildApp } from '../../apps/server/dist/app.js';
 import { Documents, OwnerAuth } from '../../packages/core/dist/index.js';
 import { openMemoryStorage } from '../../packages/database/dist/index.js';
 
-type Library = { target: string; edit: (markdown: string) => Promise<() => string> };
+type Library = { url: string; originalTarget: string; target: string; edit: (markdown: string) => Promise<() => string> };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const visual = (page: Page) => page.getByRole('region', { name: '可视化正文' });
 const picker = (page: Page) => page.getByRole('dialog', { name: '插入文档链接' });
@@ -26,9 +26,10 @@ const test = base.extend<{ library: Library }>({
       const owner = storage.auth.owner()!.id;
       const add = (title: string, markdown: string) =>
         docs.write(owner, null, { title, markdown, requestId: randomUUID(), baseVersion: 0 });
+      const originalTarget = '#doc/' + add('初始依据', '初始内容').id;
       const target = '#doc/' + add('引用目标', '合成内容').id;
       await use({
-        target,
+        url, originalTarget, target,
         async edit(markdown) {
           const doc = add('编辑样本', markdown);
           await page.goto(url + '/#doc/' + doc.id);
@@ -108,6 +109,64 @@ test('link labels open the exact source span and contain no editable descendants
     await button(page, '可视化编辑').click();
   }
   expect(read()).toBe(markdown);
+});
+
+test('inserting a document link preserves existing source, absolute and external links', async ({ page, library }) => {
+  const markdown = [
+    '[原始引文](#source/source1/snapshots/1)',
+    '[固定引文](' + library.url + '/' + library.target + '/revisions/1)',
+    '[外部引文](https://example.invalid/ref)',
+    '[间接引文][ref]',
+    '[ref]: #source/source1',
+  ].join('\n\n');
+  const read = await library.edit(markdown);
+  await button(page, 'Markdown 源码').click();
+  const body = page.getByLabel('文档正文');
+  for (const label of ['原始', '固定', '外部', '间接']) {
+    const caret = markdown.indexOf(label) + label.length;
+    await body.focus();
+    await body.evaluate((element, index) => {
+      if (element instanceof HTMLTextAreaElement) element.setSelectionRange(index, index);
+    }, caret);
+    await button(page, '插入文档链接').click();
+    await insert(page);
+    await expect(page.getByRole('alert')).toContainText('请移出已有链接');
+    await expect(body).toHaveValue(markdown);
+  }
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(read()).toBe(markdown);
+});
+
+test('source insertion protects the active definition and can replace an unused duplicate', async ({ page, library }) => {
+  const first = '[r]: ' + library.originalTarget;
+  const duplicate = '[r]: https://example.invalid/other';
+  const markdown = ['[依据][r]', first, duplicate].join('\n\n');
+  const read = await library.edit(markdown);
+  await button(page, 'Markdown 源码').click();
+  const body = page.getByLabel('文档正文');
+  async function replaceDefinition(definition: string) {
+    await body.focus();
+    await body.evaluate((element, text) => {
+      if (!(element instanceof HTMLTextAreaElement)) throw new Error('Expected the Markdown editor');
+      const start = element.value.indexOf(text);
+      element.setSelectionRange(start, start + text.length);
+    }, definition);
+    await button(page, '插入文档链接').click();
+    await insert(page);
+  }
+  await replaceDefinition(first);
+  await expect(page.getByRole('alert')).toContainText('请移出已有链接');
+  await expect(body).toHaveValue(markdown);
+  await replaceDefinition(duplicate);
+  const expected = markdown.replace(duplicate, '[引用目标](' + library.target + ')');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(body).toHaveValue(expected);
+  await button(page, '保存').click();
+  const article = page.locator('article .markdown');
+  await expect(article.getByRole('link', { name: '依据', exact: true })).toHaveAttribute('href', library.originalTarget);
+  await expect(article.getByRole('link', { name: '引用目标', exact: true })).toHaveAttribute('href', library.target);
+  expect(read()).toBe(expected);
 });
 
 for (const method of ['empty paragraph', 'no selection', 'typed brackets']) {

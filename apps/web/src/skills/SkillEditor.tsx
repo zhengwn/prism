@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { skillLimits, type SkillChange, type SkillContent, type SkillEntry, type SkillSummary } from '@prism/contracts';
-import { editText, projectText } from '@prism/markdown';
 import { useItem } from './useSkillData';
 import { useLanguage } from '@/hooks/useLanguage';
+import { useSourceText } from '@/hooks/useSourceText';
 import { readSkill, saveSkill, SkillError } from './api';
 import { field, LoadError, secondary, type FormSession, type Session } from './Data';
 import { ChooseTarget, Readers, Rule } from './Rule';
@@ -68,6 +68,8 @@ export function SkillEditor({ mode, entry, head, expired, onDirty, cancel, saved
     setProblem(undefined);
     markDirty();
   }
+
+  const body = useSourceText(value.body, body => change({ body }));
 
   function back() {
     if (dirty && !window.confirm(t('skills.discard'))) return;
@@ -147,8 +149,7 @@ export function SkillEditor({ mode, entry, head, expired, onDirty, cancel, saved
             onChange={e => change({ description: e.target.value })} />
         </label>
         <label className="block">{t('skills.body')}
-          <textarea required className={field + ' resize-y font-mono leading-6'} rows={12} value={projectText(value.body)}
-            onChange={e => change({ body: editText(value.body, e.target.value) })} />
+          <textarea required className={field + ' resize-y font-mono leading-6'} rows={12} {...body} />
         </label>
         {tooLarge && <p role="alert" className="text-warning">{t('skills.tooLarge', { limit: skillLimits.bodyBytes / 1024 })}</p>}
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">

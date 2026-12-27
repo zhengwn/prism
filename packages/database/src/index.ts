@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempDisposableSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempDisposableSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from './sqlite.js';
@@ -19,7 +19,11 @@ export function openStorage(directory: string, { create = true } = {}) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
   }
   // Recheck the reservation after mkdir in case a concurrent restore won the name.
-  return initialize(new Database(databaseFile(directory, !create)), directory, create);
+  const file = databaseFile(directory, !create);
+  // Only the process that created this file may initialize an empty schema.
+  const fresh = create && !existsSync(file);
+  if (fresh) closeSync(openSync(file, 'wx', 0o600));
+  return initialize(new Database(file), directory, fresh);
 }
 
 export function openMemoryStorage() {
@@ -32,12 +36,12 @@ export function openMemoryStorage() {
   }
 }
 
-function initialize(db: Database, directory: string, create: boolean, cleanup?: () => void) {
+function initialize(db: Database, directory: string, fresh: boolean, cleanup?: () => void) {
   const temporary = Boolean(cleanup);
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
     writer(db)(() => {
-      const version = inspectSchema(db, create);
+      const version = inspectSchema(db, fresh);
       if (version === 0) migrate(db, version);
       else if (version !== schemaVersion) throw new Error('Run pnpm db:upgrade before opening this service database.');
     });

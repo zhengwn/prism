@@ -62,7 +62,24 @@ function register(server: McpServer, docs: Documents, session: AgentSession, lin
       max_chars: z.number().int().min(1).max(32000).optional(), cursor: z.string().max(320).optional(),
     }), annotations: readOnly,
   }, args => call(() => {
-    const page = docs.read(session, args.document_id, args.anchor_id, args.revision);
+    // Continuation carries the original revision even when the client omits it.
+    // Let core verify visibility and that revision before resolving a possibly removed anchor.
+    let expected = args.revision;
+    let offset = 0;
+    let lastView: string | undefined;
+    if (args.cursor !== undefined) {
+      const [doc, revision, start, view, anchor, ...rest] = args.cursor.split(':');
+      if (rest.length || doc !== args.document_id || anchor !== args.anchor_id
+          || !revision || !/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))
+          || (expected !== undefined && expected !== Number(revision))
+          || !start || !/^[1-9]\d{0,6}$/.test(start) || !view || !/^[\w-]{22}$/.test(view)) {
+        throw new PageError('invalid');
+      }
+      expected = Number(revision);
+      offset = Number(start);
+      lastView = view;
+    }
+    const page = docs.read(session, args.document_id, args.anchor_id, expected);
     // Grants and confirmation can change what accompanies a chunk without a new revision.
     const metadata = {
       title: page.title, confirmed: page.confirmedAt !== undefined,
@@ -72,15 +89,7 @@ function register(server: McpServer, docs: Documents, session: AgentSession, lin
       author: page.agentName ? { type: 'agent', name: page.agentName } : { type: 'owner' },
     };
     const view = viewId(JSON.stringify([page.markdown, metadata]));
-    let offset = 0;
-    if (args.cursor !== undefined) {
-      const [doc, revision, start, lastView, anchor, ...rest] = args.cursor.split(':');
-      if (rest.length || doc !== page.id || anchor !== args.anchor_id
-          || !start || !/^[1-9]\d{0,6}$/.test(start)) throw new PageError('invalid');
-      if (String(page.version) !== revision) throw new PageError('conflict', page);
-      if (lastView !== view) throw new PageError('cursor_changed');
-      offset = Number(start);
-    }
+    if (lastView !== undefined && lastView !== view) throw new PageError('cursor_changed');
     const chars = Array.from(page.markdown);
     if (offset > chars.length) throw new PageError('invalid');
     const end = offset + (args.max_chars ?? 8000);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
-import { Agents, Documents, migrateAttachments, type ObjectBackend, type StoredObject } from '../../packages/core/src/index.js';
+import { Agents, Documents, migrateAttachments, OwnerAuth, type ObjectBackend, type StoredObject } from '../../packages/core/src/index.js';
 import { backupStorage, openStorage, restoreStorage } from '../../packages/database/src/index.js';
 
 const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -193,6 +193,53 @@ test('a target change or agent revocation during an upload prevents a successful
   wait.release();
   await expect(uploading).rejects.toThrow('attachment_unavailable');
   expect(delivery.files()).toHaveLength(1);
+});
+
+test.each(['logout', 'recover'])('Web %s while an upload waits for storage requires a new verified completion', async action => {
+  const { storage, backend, delivery } = fixture();
+  await migrateAttachments(delivery, backend, 's3');
+  backend.put.mockClear();
+  const app = buildApp({ storage, backend });
+  onTestFinished(() => app.close());
+  function session() {
+    const token = randomUUID();
+    storage.auth.startSession(owner, digest(token), Date.now() + 60_000, Date.now());
+    return { host, cookie: 'prism_session=' + token, origin: 'http://' + host, 'x-prism-request': 'web' };
+  }
+  const id = randomUUID();
+  const bytes = Buffer.from('new object');
+  const upload = (headers: ReturnType<typeof session>) => app.inject({
+    method: 'POST', url: '/api/v1/uploads/' + id + '?name=file&offset=0&size=' + bytes.length,
+    headers: { ...headers, 'content-type': 'application/octet-stream' }, payload: bytes,
+  });
+  const original = session();
+  const pause = backend.pauseRead();
+  const pending = upload(original).then(response => response);
+  await pause.started;
+  try {
+    const payload = action === 'recover'
+      ? { code: new OwnerAuth(storage.auth).issueCode('recover'), password: randomUUID() } : {};
+    const result = await app.inject({ method: 'POST', url: '/api/v1/auth/' + action, headers: original, payload });
+    expect(result.statusCode).toBe(200);
+  } finally {
+    pause.release();
+  }
+  const response = await pending;
+  expect(response.statusCode).toBe(401);
+  expect(response.json()).toEqual({ error: 'unauthorized' });
+  expect((await upload(original)).statusCode).toBe(401);
+
+  const headers = session();
+  const bind = () => app.inject({
+    method: 'POST', url: '/api/v1/documents', headers,
+    payload: { title: 'Report', baseVersion: 0, requestId: randomUUID(), uploadIds: [id] },
+  });
+  expect((await bind()).json()).toEqual({ error: 'attachment_unavailable' });
+  for (let retry = 0; retry < 2; retry++) {
+    expect((await upload(headers)).json()).toEqual({ id, offset: bytes.length, complete: true });
+  }
+  expect(backend.put).toHaveBeenCalledTimes(2);
+  expect((await bind()).json()).toMatchObject({ version: 1, attachments: [{ sha256: digest(bytes) }] });
 });
 
 test('cached ranges and a local fallback both check current permissions before releasing bytes', async () => {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowLeft, Check, FileStack, Plus, X } from 'lucide-react';
 import { metadataLimits as limits, type Template, type TemplateList, type TemplateWrite } from '@prism/contracts';
-import { editText, projectText } from '@prism/markdown';
 import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
+import { useSourceText } from '@/hooks/useSourceText';
 import { listTemplates, readTemplate, saveTemplate, templateAgents, TemplateError, type TemplateAgent } from './templateApi';
 
 export type ChooseTemplate = (apply: (item: Template) => void) => void;
@@ -93,6 +93,7 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
 }) {
   const { t } = useLanguage();
   const selected = new Set(draft.agentIds);
+  const body = useSourceText(draft.markdown, markdown => change({ markdown }));
   return <>
     <label className="block">{t('templates.name')}
       <input className={field} required maxLength={limits.name} value={draft.name}
@@ -104,8 +105,7 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
     </label>
     <label className="block">{t('templates.markdown')}
       <textarea aria-label={t('templates.markdown')} className={field + ' resize-y font-mono text-sm leading-6'}
-        rows={6} value={projectText(draft.markdown)}
-        onChange={event => change({ markdown: editText(draft.markdown, event.target.value) })} />
+        rows={6} {...body} />
     </label>
     <label className="block">{t('templates.fields')}
       <textarea aria-label={t('templates.fields')} className={field + ' resize-y'} rows={3} value={draft.fields.join('\n')}

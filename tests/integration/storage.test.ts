@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { restoreReservation, schemaVersion } from '../../packages/database/src/schema.js';
-import { openStorage, upgradeStorage } from '../../packages/database/src/index.js';
+import { backupStorage, openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
 const scratch: string[] = [];
 function tempDir() {
@@ -33,6 +33,41 @@ test('initialization is persistent, restart-safe, and closes the connection', ()
   } finally {
     db.close();
   }
+});
+
+test('startup never initializes a backup, a partial instance or an existing empty database', () => {
+  const root = tempDir();
+  const live = openStorage(join(root, 'live'));
+  live.auth.createOwner('owner', 'Tester', 'disabled');
+  live.close();
+  const backup = backupStorage(join(root, 'live'));
+  const files = readdirSync(backup);
+  const snapshot = readFileSync(join(backup, 'snapshot.sqlite'));
+  expect(() => openStorage(backup).close()).toThrow(/backup/i);
+  expect(readdirSync(backup)).toEqual(files);
+  expect(readFileSync(join(backup, 'snapshot.sqlite'))).toEqual(snapshot);
+  for (const name of ['snapshot.sqlite', 'sha256', 'incoming.sqlite', 'prism.db-wal', 'prism.db-shm', 'prism.db-journal',
+    'attachments', 'backups']) {
+    const dir = tempDir();
+    if (name === 'attachments' || name === 'backups') mkdirSync(join(dir, name));
+    else writeFileSync(join(dir, name), 'preserve');
+    expect(() => openStorage(dir).close()).toThrow(/backup|incomplete/i);
+    expect(readdirSync(dir)).toEqual([name]);
+  }
+  const empty = tempDir();
+  const file = join(empty, 'prism.db');
+  writeFileSync(file, '');
+  expect(() => openStorage(empty).close()).toThrow(/empty|unsupported schema/i);
+  expect(readFileSync(file).length).toBe(0);
+  expect(readdirSync(empty)).toEqual(['prism.db']);
+  // Even a valid SQLite header must not turn an unrelated schema-less file into a Prism instance.
+  const db = new Database(file);
+  db.exec('VACUUM');
+  db.close();
+  const before = readFileSync(file);
+  expect(before.length).toBeGreaterThan(0);
+  expect(() => openStorage(empty).close()).toThrow(/unsupported schema/);
+  expect(readFileSync(file)).toEqual(before);
 });
 
 function schemaOne(dir: string) {

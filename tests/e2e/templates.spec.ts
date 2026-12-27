@@ -55,6 +55,43 @@ async function edit(page: Page) {
   await page.getByText('属性与标签', { exact: true }).click();
 }
 
+test('deleting a repeated line in a template preserves untouched line endings', async ({ page, library }) => {
+  const { docs, owner, url } = library;
+  const { id } = docs.templates.write(owner, null, { ...template(), markdown: 'A\r\nA\nA\r' });
+  await page.goto(url);
+  await button(page, '模板库').click();
+  await action(page, name).click();
+  await action(page, '编辑模板').click();
+  const area = field(page, '初始 Markdown');
+  await area.focus();
+  await area.press('Shift+ArrowDown');
+  await area.press('Backspace');
+  await action(page, '保存模板').click();
+  await expect(modal(page).getByText('第 2 版')).toBeVisible();
+  expect(docs.templates.get(owner, id).markdown).toBe('A\nA\r');
+});
+
+test('template undo after deleting every CR restores the original line endings', async ({ page, library }) => {
+  const { docs, owner, url } = library;
+  const markdown = '一\r二\r\n三\n四';
+  const { id } = docs.templates.write(owner, null, { ...template(), markdown });
+  await page.goto(url);
+  await button(page, '模板库').click();
+  await action(page, name).click();
+  await action(page, '编辑模板').click();
+  const area = field(page, '初始 Markdown');
+  await area.focus();
+  await area.press('Shift+ArrowDown');
+  await area.press('Shift+ArrowDown');
+  await area.press('Backspace');
+  await expect(area).toHaveValue('三\n四');
+  await area.press('ControlOrMeta+z');
+  await expect(area).toHaveValue('一\n二\n三\n四');
+  await action(page, '保存模板').click();
+  await expect(modal(page).getByText('第 2 版')).toBeVisible();
+  expect(docs.templates.get(owner, id).markdown).toBe(markdown);
+});
+
 test('navigation protects template drafts and uncertain saves opened inside a document editor', async ({ page, library }) => {
   const { docs, owner, url, document } = library;
   const current = url + '/#doc/' + document;

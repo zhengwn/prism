@@ -1,5 +1,37 @@
 import { expect, test } from 'vitest';
-import { analyzeMarkdown, parseMarkdown } from '../../packages/markdown/src/parse.js';
+import { analyzeMarkdown, insertMarkdownLink, parseMarkdown } from '../../packages/markdown/src/parse.js';
+
+function replaceWithLink(source: string, selection: string) {
+  const start = source.indexOf(selection);
+  expect(start).toBeGreaterThanOrEqual(0);
+  return insertMarkdownLink(source, { start, end: start + selection.length }, '[新链接](#doc/B)');
+}
+
+test.each([
+  ['[依据][r]', '#doc/A', 'https://example.invalid/other'],
+  ['[R][]', '#source/paper/snapshots/1', '#source/paper/snapshots/2'],
+  ['![图片][R]', 'https://example.invalid/one', 'https://example.invalid/two'],
+  ['![r]', '#doc/A', '#doc/B'],
+  ['[r]', '#doc/A', '&#35;doc/A'],
+])('replacing a definition cannot redirect %s from %s to %s', (reference, first, fallback) => {
+  const selected = '[r]: ' + first;
+  const second = '[R]: ' + fallback;
+  for (const blocks of [[reference, selected, second], [selected, second, reference]]) {
+    expect(replaceWithLink(blocks.join('\n\n'), selected)).toBeUndefined();
+  }
+});
+
+test('an equal number of links to the same URL cannot hide a change of occurrence', () => {
+  expect(replaceWithLink('`[隐藏](#doc/A)` [保留](#doc/A) `', '`')).toBeUndefined();
+});
+
+test('whole links and redundant definitions can be replaced while surrounding links retain their targets', () => {
+  const source = '\uFEFF🍃[依据][r]\r\n\r\n旧文字 [外链](https://example.invalid/ref) [![图][R]](#source/a)'
+    + '\n\n[r]: #doc/A\n\n[R]: #doc/A';
+  for (const selection of ['旧文字', '[依据][r]', '[外链](https://example.invalid/ref)', '[r]: #doc/A', '[R]: #doc/A']) {
+    expect(replaceWithLink(source, selection)).toBe(source.replace(selection, '[新链接](#doc/B)'));
+  }
+});
 
 test('Markdown positions slice the original UTF-16 string including a BOM, astral text and mixed endings', () => {
   const heading = '# **标题🍃** ##';

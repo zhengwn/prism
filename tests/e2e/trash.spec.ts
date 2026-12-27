@@ -64,6 +64,40 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const link = (page: Page, name: string) => page.getByRole('link', { name, exact: true });
 const dialog = (page: Page) => page.getByRole('dialog');
 
+for (const action of ['trashed', 'moved']) {
+  test('loading more documents recovers when the last visible item is ' + action, async ({ page, library }) => {
+    const { docs, owner, url, remove, root } = library;
+    for (let i = 1; i <= 54; i++) {
+      docs.write(owner, null, { title: '文档 ' + i, baseVersion: 0, requestId: randomUUID() });
+    }
+    const cursor = docs.list(owner, {}).next!;
+    await page.goto(url);
+    if (action === 'moved') {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.getByLabel('语言').selectOption('en');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('html')).toHaveClass('dark');
+      await button(page, 'Open navigation').click();
+    }
+    const navigation = page.getByRole('navigation');
+    const entries = navigation.locator('a[href^="#doc/"]');
+    await expect(entries).toHaveCount(50);
+    if (action === 'trashed') remove(cursor);
+    else {
+      const parentId = root.id;
+      const { treeVersion, baseVersion, previewToken, expands } = docs.tree.preview(owner, cursor, { parentId });
+      docs.tree.apply(owner, cursor, 'move', {
+        requestId: randomUUID(), parentId, treeVersion, baseVersion, previewToken, acceptExpansion: expands,
+      });
+    }
+    await navigation.getByRole('button', { name: action === 'moved' ? 'Load more' : '加载更多' }).click();
+    await expect(entries).toHaveCount(54);
+    await expect(navigation.locator('a[href="#doc/' + cursor + '"]')).toHaveCount(0);
+    expect(await entries.allTextContents()).toEqual(docs.list(owner, { limit: '100' }).items.map(item => item.title));
+    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test('the owner can cancel or restore a complete branch without losing revisions, files or independent source access', async ({ page, library }) => {
   const { url, root, docs, owner, agent, child, sourceId } = library;
   await page.goto(url + '/#doc/' + root.id);

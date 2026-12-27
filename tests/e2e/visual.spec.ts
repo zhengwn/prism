@@ -181,6 +181,95 @@ test('a visual line break at the end of bold text retains the marker and the fol
   expect(library.read(doc.id).markdown).toBe('**alpha\ntail**\r\n\r\n**bravo\ntail** 结尾\n\n下一段。');
 });
 
+test('native undo and redo survive leaving and returning to a plain visual leaf', async ({ page, library }) => {
+  const source = 'abc\r\n\r\n123';
+  const doc = library.add('撤销编辑', source);
+  await edit(page, library, doc);
+  const first = visual(page).locator(editable).first();
+  await first.focus();
+  await first.evaluate(el => window.getSelection()!.collapse(el.firstChild!, 3));
+  await page.keyboard.type('XYZ');
+  await page.getByLabel('文档标题').focus();
+  await first.focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(first).toHaveText('abc');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(first).toHaveText('abcXYZ');
+  await page.keyboard.press('ControlOrMeta+z');
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(library.read(doc.id).markdown).toBe(source);
+});
+
+test('editing a later leaf keeps the previous paragraph focusable on the first click', async ({ page, library }) => {
+  const doc = library.add('反向编辑', 'abc\n\n123');
+  await edit(page, library, doc);
+  const first = visual(page).locator('p').first().locator(editable);
+  const second = visual(page).locator('p').nth(1).locator(editable);
+  await second.fill('456');
+  await second.press('End');
+  await page.keyboard.insertText('**bold**');
+  await first.click();
+  await expect(first).toBeFocused();
+  await first.fill('def');
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(library.read(doc.id).markdown).toBe('def\n\n456**bold**');
+});
+
+test('source undo restores a deleted non-repeated line and its original CRLF', async ({ page, library }) => {
+  const source = '首行\r\n中间行\n末行\r';
+  const doc = library.add('撤销删除', source);
+  await edit(page, library, doc);
+  await button(page, 'Markdown 源码').click();
+  const field = page.getByLabel('文档正文');
+  await field.focus();
+  await field.press('Shift+ArrowDown');
+  await field.press('Delete');
+  await expect(field).toHaveValue('中间行\n末行\n');
+  await field.press('ControlOrMeta+z');
+  await expect(field).toHaveValue('首行\n中间行\n末行\n');
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(library.read(doc.id).markdown).toBe(source);
+});
+
+for (const input of ['**beta**', '[原文](#doc/target)', 'Enter']) {
+  test('native redo does not duplicate a reparsed ' + input + ' after blur', async ({ page, library }) => {
+    const doc = library.add('重做', 'abc\n\n123');
+    await edit(page, library, doc);
+    const first = visual(page).locator('p').first().locator(editable).first();
+    await first.focus();
+    await first.evaluate(el => window.getSelection()!.collapse(el.firstChild!, 3));
+    if (input === 'Enter') await page.keyboard.press(input);
+    else await page.keyboard.insertText(input);
+    await page.getByLabel('文档标题').focus();
+    await first.focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await button(page, '保存').click();
+    await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+    expect(library.read(doc.id).markdown).toBe('abc' + (input === 'Enter' ? '\n' : input) + '\n\n123');
+  });
+
+  test('revisiting a visual paragraph after ' + input + ' saves each insertion once', async ({ page, library }) => {
+    const doc = library.add('重新编辑', 'abc\n\n123');
+    await edit(page, library, doc);
+    const first = visual(page).locator('p').first().locator(editable).first();
+    await first.focus();
+    await first.evaluate(el => window.getSelection()!.collapse(el.firstChild!, el.textContent!.length));
+    if (input === 'Enter') await page.keyboard.press(input);
+    else await page.keyboard.insertText(input);
+    await page.getByLabel('文档标题').focus();
+    await first.focus();
+    await first.evaluate(el => window.getSelection()!.collapse(el.firstChild!, 0));
+    await page.keyboard.insertText('前缀');
+    await button(page, '保存').click();
+    await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+    expect(library.read(doc.id).markdown).toBe('前缀abc' + (input === 'Enter' ? '\n' : input) + '\n\n123');
+  });
+}
+
 test('a new visual draft can apply bold to just the selected words', async ({ page, library }) => {
   await page.goto(library.url + '/#new');
   await page.getByLabel('文档标题').fill('标记重点');

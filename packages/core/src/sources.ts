@@ -7,6 +7,7 @@ import { AgentError, cappedAccess, type AgentSession } from './agents.js';
 import { uploadIds, type Attachments } from './attachments.js';
 import type { DocumentStore } from './documents.js';
 import { identifier, PageError } from './page-input.js';
+import { originalText } from './projected-input.js';
 import { Visibility, type DocumentTree } from './tree.js';
 
 export interface SourceStore {
@@ -23,6 +24,7 @@ export interface SourceStore {
   version(library: string): number;
   documentIds(library: string, id: string): string[];
   sourceIds(library: string, document: string): string[];
+  linkedSummaries(library: string, document: string, agent: string | null): SourceSummary[];
   associate(library: string, id: string, document: string, linked: boolean): void;
   citations(library: string, document: string, version: number): Citation[];
   cite(library: string, document: string, version: number, items: Citation[]): void;
@@ -111,7 +113,7 @@ export class Sources {
     identifier(id);
     const level = scope.visible?.access(id) ?? 'write';
     if (action && (level === 'read' || (action === 'write' && level !== 'write'))) throw new AgentError('forbidden');
-    const document = this.store.read(scope.library, id);
+    const [document] = this.store.summaries(scope.library, [id]);
     if (!document) throw new PageError('missing');
     return document;
   }
@@ -177,6 +179,13 @@ export class Sources {
       if (agent && (current ? this.access(scope, current.id) !== 'write' : !origin)) throw new AgentError('forbidden');
       return this.once(scope, data.requestId, ['collect', id, base, doc, documentVersion, input, files], () => {
         if (origin && origin.version !== documentVersion || current && current.version !== base) throw new PageError('conflict');
+        // Preserve the submitted fingerprint above. The snapshot and its duplicate
+        // check must use the same full content, even when one field was masked.
+        if (current && scope.visible) {
+          for (const field of ['title', 'author', 'published', 'url', 'text'] as const) {
+            input[field] = originalText(scope.visible, input[field], current[field]);
+          }
+        }
         const address = input.url && new URL(input.url);
         if (address) address.hash = '';
         const hashes = this.files.prepared(actor, files).map(item => item.sha256);
@@ -247,8 +256,9 @@ export class Sources {
     const scope = this.scope(actor);
     const { library, visible } = scope;
     const baseVersion = this.document(scope, document).version;
-    const items = this.store.sources.sourceIds(library, document).filter(id => this.access(scope, id) !== 'none').map(id => {
-      const { version, title, url, published, author, collectorId, collectedAt, agentName, hasText } = this.snapshot(scope, id);
+    const items = this.store.sources.linkedSummaries(library, document, scope.agent).map(item => {
+      // Preserve the field order used by existing association receipts.
+      const { id, version, title, url, published, author, collectorId, collectedAt, agentName, hasText } = item;
       return summary({ id, version, title, url, published, author, collectorId, collectedAt, hasText,
         ...(agentName && { agentName }) }, visible);
     });

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
 import { buildApp } from '../../apps/server/src/app.js';
@@ -54,6 +54,100 @@ test('single-character, mixed-script and punctuation searches use visible fields
   expect((await post({}, { origin: 'https://example.invalid' })).statusCode).toBe(403);
   expect((await post({}, { 'x-prism-request': '' })).statusCode).toBe(403);
   expect((await post({ query: '知识' })).headers['cache-control']).toContain('no-store');
+});
+
+test('multi-term snippets and read-back prefer a complete phrase, then the paragraph covering the most terms', async () => {
+  const { add, query, root, docs, actor } = await fixture();
+  const exact = 'Atlas overview. ' + '引'.repeat(300) + 'Ａｔｌａｓ launch is postponed.';
+  const report = add('Atlas', root.id, 'Atlas overview.\r\n\r\nAtlas next launch.\r\n\r\n' + exact);
+  const covered = add('复盘', root.id, 'Atlas overview.\n\nThe next launch of Atlas.');
+  const code = add('记录', root.id, 'Atlas overview.\n\n```\nAtlas launch\n```');
+  const found = await query({ query: 'Atlas launch' });
+  expect(found.total).toBe(3);
+  for (const [id, paragraph, phrase] of [
+    [report.id, exact, 'Ａｔｌａｓ launch'],
+    [covered.id, 'The next launch of Atlas.', 'launch of Atlas'],
+  ] as const) {
+    const hit = found.items.find(item => item.id === id)!;
+    expect(hit.snippet).toContain(phrase);
+    expect(hit.anchorId).toBeDefined();
+    expect(docs.read(actor, id, hit.anchorId, hit.version).markdown).toBe(paragraph);
+  }
+  const unanchored = found.items.find(item => item.id === code.id)!;
+  expect(unanchored.snippet).toContain('Atlas launch');
+  expect(unanchored.anchorId).toBeUndefined();
+});
+
+test('headings and code covering more terms keep their own snippet without an unrelated paragraph anchor', async () => {
+  const { add, root, query, docs, actor } = await fixture();
+  const heading = add('标题', root.id, '# Atlas next launch\n\nlaunch overview.');
+  const code = add('代码', root.id, 'launch overview.\r\n\r\n```\r\nAtlas next launch\r\n```');
+  const found = await query({ query: 'Atlas launch' });
+  for (const page of [heading, code]) {
+    const hit = found.items.find(item => item.id === page.id)!;
+    expect(hit.snippet).toContain('Atlas next launch');
+    expect(hit.anchorId).toBeUndefined();
+    expect(docs.read(actor, hit.id, hit.anchorId, hit.version).markdown).toBe(page.markdown);
+  }
+});
+
+test('words scattered across paragraphs or beyond a snippet do not outrank a better title or tag', async () => {
+  const { add, root, query } = await fixture();
+  const split = 'Atlas\n\nlaunch\n\n2026';
+  const title = add('Atlas launch', root.id, split);
+  const tag = add('标签', root.id, split, { tags: ['Atlas launch'] });
+  const long = add('长段落', root.id, split.replaceAll('\n\n', '甲'.repeat(300)), { tags: ['Atlas launch'] });
+  const found = await query({ query: 'Atlas launch 2026' });
+  expect(found.items[0]?.id).toBe(title.id);
+  for (const [page, field] of [[title, 'title'], [tag, 'tag'], [long, 'tag']] as const) {
+    const hit = found.items.find(item => item.id === page.id)!;
+    expect(hit).toMatchObject({ field, snippet: 'Atlas launch' });
+    expect(hit.anchorId).toBeUndefined();
+  }
+});
+
+test('long paragraphs show nearby terms even after earlier isolated hits and expanding Unicode', async () => {
+  const { add, root, query, docs, actor } = await fixture();
+  const text = 'Atlas ' + '㍿🧭'.repeat(320) + 'launch of Ａｔｌａｓ' + '尾'.repeat(300);
+  const page = add('Atlas', root.id, text);
+  const hit = (await query({ query: 'Atlas launch' })).items[0]!;
+  expect(hit.snippet).toContain('launch of Ａｔｌａｓ');
+  expect(hit.snippet).not.toMatch(/\p{Cs}/u);
+  expect(Array.from(hit.snippet).length).toBeLessThanOrEqual(251);
+  expect(hit.anchorId).toBeDefined();
+  expect(docs.read(actor, page.id, hit.anchorId, hit.version).markdown).toBe(text);
+});
+
+test('a match longer than the displayed excerpt still leads to its own paragraph', async () => {
+  const { add, root, query, docs, actor } = await fixture();
+  const phrase = '㍿'.repeat(63);
+  const paragraph = '🧭'.repeat(300) + phrase.normalize('NFKC');
+  const page = add('记录', root.id, '无关段落\n\n' + paragraph + '\n\nAtlas');
+  const hit = (await query({ query: phrase })).items[0]!;
+  expect(hit.snippet).toContain('株式会社');
+  expect(hit.anchorId).toBeDefined();
+  expect(docs.read(actor, page.id, hit.anchorId, hit.version).markdown).toBe(paragraph);
+  const complete = (await query({ query: phrase + ' Atlas' })).items[0]!;
+  expect(complete.snippet).toBe('Atlas');
+});
+
+test('dense overlapping matches count distinct words without normalizing each candidate window', async () => {
+  const { add, root, query } = await fixture();
+  const words = [...'abcdefghijklmnopqrstuvwxyz'];
+  const spaced = words.map(word => word.padEnd(10, ' ')).join('').repeat(64);
+  const cluster = words.join('.');
+  add('记录', root.id, '🧭' + spaced + '🧭'.repeat(300) + cluster);
+  // Every 250-point window in the repeated text contains only 25 of the 26 words.
+  const normalize = vi.spyOn(String.prototype, 'normalize');
+  try {
+    const hit = (await query({ query: words.join(' ') })).items[0]!;
+    expect(hit.snippet).toContain(cluster);
+    expect(hit.snippet).not.toMatch(/\p{Cs}/u);
+    expect(Array.from(hit.snippet)).toHaveLength(251);
+    expect(normalize.mock.calls.length).toBeLessThan(100);
+  } finally {
+    normalize.mockRestore();
+  }
 });
 
 test('explicit property states differ from missing fields, and tags do not stand in for a property', async () => {

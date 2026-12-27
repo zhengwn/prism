@@ -1,4 +1,4 @@
-import { SkillChanged, PageError, type Documents } from '@prism/core';
+import { AgentError, SkillChanged, PageError, type Documents } from '@prism/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 export function owner(request: FastifyRequest) {
@@ -8,6 +8,7 @@ export function owner(request: FastifyRequest) {
 
 export function documentErrors(routes: FastifyInstance) {
   routes.setErrorHandler((error, _request, reply) => {
+    if (error instanceof AgentError && error.reason === 'unauthorized') return reply.code(401).send({ error: error.reason });
     if (error instanceof SkillChanged) return reply.code(409).send({ error: 'skill_changed', currentVersion: error.currentVersion });
     if (error instanceof PageError) {
       const status = error.reason === 'missing' ? 404 : error.reason === 'invalid' ? 400

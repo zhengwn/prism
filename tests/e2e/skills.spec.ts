@@ -122,6 +122,41 @@ test('an owner reviews the exact text and recipients, keeps the live version whi
   expect(external).toEqual([]);
 });
 
+test('deleting a repeated line in a skill preserves untouched line endings', async ({ page, library }) => {
+  const { docs: { skills }, owner, url } = library;
+  const { id } = skills.write(owner, null, { ...entry(0, 'A\r\nA\nA\r'), action: 'draft' });
+  await page.goto(url + '/#skills/' + id);
+  await button(page, '编辑规则').click();
+  const area = field(page, '规则正文');
+  await area.focus();
+  await area.press('Shift+ArrowDown');
+  await area.press('Delete');
+  await button(page, '保存草稿').click();
+  await expect(revision(page)).toHaveValue('2');
+  expect(skills.detail(owner, id).entry.body).toBe('A\nA\r');
+});
+
+test('skill redo deletes the original repeated line after a selection change', async ({ page, library }) => {
+  const { docs: { skills }, owner, url } = library;
+  const { id } = skills.write(owner, null, { ...entry(0, 'A\r\nA\nA\r'), action: 'draft' });
+  await page.goto(url + '/#skills/' + id);
+  await button(page, '编辑规则').click();
+  const area = field(page, '规则正文');
+  await area.focus();
+  await area.press('Shift+ArrowDown');
+  await area.press('Delete');
+  await area.press('ControlOrMeta+z');
+  await expect(area).toHaveValue('A\nA\nA\n');
+  await area.evaluate(el => {
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
+  });
+  await area.press('ControlOrMeta+Shift+z');
+  await expect(area).toHaveValue('A\nA\n');
+  await button(page, '保存草稿').click();
+  await expect(revision(page)).toHaveValue('2');
+  expect(skills.detail(owner, id).entry.body).toBe('A\nA\r');
+});
+
 test('history allows rollback of a release with a fresh audience and disable preserves the latest draft', async ({ page, library }) => {
   const { docs: { skills }, owner, a, b, url } = library;
   const { id } = skills.write(owner, null, { ...entry(), action: 'publish', agentIds: [a.id] });

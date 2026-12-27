@@ -29,9 +29,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
   useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
-    async function load() {
-      // Only "load more" can reuse the cursor. Refresh the visible batches together.
-      const previous = pages?.refresh === refresh ? pages : undefined;
+    async function load(previous?: typeof pages) {
       const items = previous ? [...previous.items] : [];
       let next = previous?.next ?? null;
       for (let i = previous?.count ?? 0; i < count; i++) {
@@ -43,7 +41,15 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
       }
       setPages({ items, next, refresh, count });
     }
-    void load().catch(reason => {
+    // Only "load more" can reuse the cursor. If its page moved or was trashed,
+    // rebuild the requested batches once. A missing parent still reaches retry.
+    const previous = pages?.refresh === refresh ? pages : undefined;
+    void load(previous).catch(reason => {
+      if (!controller.signal.aborted && previous?.next && reason instanceof RequestError && reason.reason === 'missing') {
+        return load();
+      }
+      throw reason;
+    }).catch(reason => {
       if (controller.signal.aborted) return;
       if (reason instanceof RequestError && reason.reason === 'expired') expired();
       setFailedRefresh(refresh);
