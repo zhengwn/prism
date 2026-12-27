@@ -255,7 +255,7 @@ test('citations retain their snapshot and locator through source updates, hidden
 });
 
 test('associations require both document write and source read, and stale or replayed writes do not reattach', () => {
-  const { sources, b, c, ai, indie, from, grant, linkInput, link } = fixture();
+  const { sources, b, c, ai, indie, from, grant, linkInput, link, changePage } = fixture();
   const { id } = sources.write(owner, null, from(ai));
   const denied = linkInput(b.actor, ai.id, id, false);
   expect(() => sources.associate(b.actor, ai.id, denied)).toThrow('forbidden');
@@ -270,6 +270,9 @@ test('associations require both document write and source read, and stale or rep
   link(indie.id, id, false);
   sources.associate(c.actor, indie.id, input);
   expect(sources.linked(owner, indie.id).items).toEqual([]);
+  changePage(indie.id, c.id, 'read');
+  expect(() => sources.associate(c.actor, indie.id, input, 'receipt')).toThrow('forbidden');
+  changePage(indie.id, c.id, 'write');
   grant(id, c.id, 'none');
   expect(() => sources.associate(c.actor, indie.id, input)).toThrow('missing');
 });

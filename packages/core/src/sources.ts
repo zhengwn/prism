@@ -3,19 +3,22 @@ import {
   agentAccess, sourceLimits, type AgentAccess, type Citation, type DocumentSources, type EffectiveAccess, type SourceContent,
   type SourceList, type SourcePermissions, type SourceReceipt, type SourceSnapshot, type SourceSummary, type SourceView,
 } from '@prism/contracts';
-import { AgentError, type AgentSession } from './agents.js';
+import { AgentError, cappedAccess, type AgentSession } from './agents.js';
 import { uploadIds, type Attachments } from './attachments.js';
 import type { DocumentStore } from './documents.js';
 import { identifier, PageError } from './page-input.js';
 import { Visibility, type DocumentTree } from './tree.js';
 
 export interface SourceStore {
+  head(library: string, id: string): { title: string; version: number };
   get(library: string, id: string, version?: number): SourceSnapshot | undefined;
   list(library: string, agent: string | null, query: string, after: string | null, limit: number,
     mask?: (value: string) => string): SourceSummary[];
-  duplicate(library: string, agent: string | null, identity: string): string | undefined;
+  duplicate(library: string, agent: string | null, identity: string | readonly string[]): string | undefined;
   append(library: string, page: SourceSnapshot, identity: string, owner: string, agent: string | null): void;
   access(library: string, id: string, agent: string): EffectiveAccess;
+  grants(library: string, id: string): { agentId: string; access: AgentAccess }[];
+  grantsFor(library: string, agent: string): { id: string; title: string; access: AgentAccess }[];
   grant(library: string, id: string, agent: string, access: EffectiveAccess): void;
   version(library: string): number;
   documentIds(library: string, id: string): string[];
@@ -25,6 +28,8 @@ export interface SourceStore {
   cite(library: string, document: string, version: number, items: Citation[]): void;
 }
 type Actor = string | AgentSession;
+type AssociationReceipt = Pick<DocumentSources, 'baseVersion' | 'sourceVersion'>;
+type StoredReceipt = SourceReceipt & { association?: AssociationReceipt };
 type Scope = { owner: string; library: string; agent: string | null; cap: AgentAccess; visible?: Visibility };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -92,7 +97,7 @@ export class Sources {
   private access({ library, agent, cap }: Scope, id: string) {
     const level = agent ? this.store.sources.access(library, id, agent) : 'write';
     if (level === 'none') return level;
-    return agentAccess.indexOf(level) > agentAccess.indexOf(cap) ? cap : level;
+    return cappedAccess(level, cap);
   }
 
   private snapshot(scope: Scope, id: string, version?: number) {
@@ -138,14 +143,14 @@ export class Sources {
     };
   }
 
-  private once(scope: Scope, requestId: unknown, payload: unknown[], change: () => SourceReceipt) {
+  private once(scope: Scope, requestId: unknown, payload: unknown[], change: () => StoredReceipt) {
     const { agent, library } = scope;
     const key = (agent ? 'agent:' + agent + ':' : '') + identifier(requestId);
     const fingerprint = digest(payload);
     const previous = this.store.tree.replay(library, key);
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw new PageError('request_reused');
-      const receipt = JSON.parse(previous.result) as SourceReceipt;
+      const receipt = JSON.parse(previous.result) as StoredReceipt;
       this.snapshot(scope, receipt.id);
       return receipt;
     }
@@ -175,14 +180,18 @@ export class Sources {
         const address = input.url && new URL(input.url);
         if (address) address.hash = '';
         const hashes = this.files.prepared(actor, files).map(item => item.sha256);
-        if (!address && !input.text.trim() && !hashes.length && current) {
-          hashes.push(...this.store.attachments.list(library, 'source', current.id, base).map(item => item.sha256));
+        const text = input.text.trim();
+        const fileOnly = !address && !text;
+        if (fileOnly) {
+          if (current) hashes.push(...this.store.attachments.list(library, 'source', current.id, base).map(item => item.sha256));
+          if (!hashes.length) throw new PageError('invalid');
+          hashes.sort();
         }
-        if (!address && !input.text.trim() && !hashes.length) throw new PageError('invalid');
-        const identity = digest(address ? ['url', address.href] : input.text.trim()
-          ? ['text', input.text.trim(), input.author] : ['files', hashes.sort()]);
-        const duplicate = this.store.sources.duplicate(library, agent, identity);
-        if (duplicate && !current) return { id: duplicate, version: this.snapshot(scope, duplicate).version, duplicate: true };
+        const identity = digest(address ? ['url', address.href] : text ? ['text', text, input.author] : ['files', hashes]);
+        if (!current) {
+          const duplicate = this.store.sources.duplicate(library, agent, fileOnly ? hashes : identity);
+          if (duplicate) return { id: duplicate, version: this.snapshot(scope, duplicate).version, duplicate: true };
+        }
         if (current && !files.length && Object.entries(input).every(([key, value]) => current[key as keyof SourceContent] === value)) {
           return { id: current.id, version: base, duplicate: true };
         }
@@ -248,7 +257,9 @@ export class Sources {
     return { baseVersion, sourceVersion, items };
   }
 
-  associate(actor: Actor, document: string, body: unknown) {
+  associate(actor: Actor, document: string, body: unknown): DocumentSources;
+  associate(actor: AgentSession, document: string, body: unknown, result: 'receipt'): AssociationReceipt;
+  associate(actor: Actor, document: string, body: unknown, result?: 'receipt') {
     const data = fields(body, ['requestId', 'sourceId', 'baseVersion', 'sourceVersion', 'linked']);
     const { linked } = data;
     const id = identifier(data.sourceId);
@@ -257,13 +268,20 @@ export class Sources {
       const scope = this.scope(actor);
       this.document(scope, document, 'write');
       const page = this.snapshot(scope, id);
-      this.once(scope, data.requestId, ['link-source', document, id, linked, positive(data.baseVersion), positive(data.sourceVersion)], () => {
+      const payload = ['link-source', document, id, linked, positive(data.baseVersion), positive(data.sourceVersion)];
+      let updated: DocumentSources | undefined;
+      const receipt = this.once(scope, data.requestId, payload, () => {
         const current = this.linked(actor, document);
         if (current.baseVersion !== data.baseVersion || current.sourceVersion !== data.sourceVersion) throw new PageError('stale_preview');
         this.store.sources.associate(scope.library, id, document, linked);
-        return { id, version: page.version, duplicate: false };
+        updated = this.linked(actor, document);
+        const { baseVersion, sourceVersion } = updated;
+        return { id, version: page.version, duplicate: false, ...(scope.agent && { association: { baseVersion, sourceVersion } }) };
       });
-      return this.linked(actor, document);
+      if (result === 'receipt' && receipt.association) return receipt.association;
+      // The Web response is always live. Older requests stored no association versions.
+      const list = updated ?? this.linked(actor, document);
+      return result === 'receipt' ? { baseVersion: list.baseVersion, sourceVersion: list.sourceVersion } : list;
     });
   }
 }

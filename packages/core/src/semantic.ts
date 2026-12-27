@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { SearchResults } from '@prism/contracts';
+import type { SearchInput } from './search-input.js';
 
 export interface EmbeddingProvider {
   readonly key: string;
@@ -28,7 +29,8 @@ function unit(values: number[]) {
 
 // Content addressing allows unchanged passages to survive edits without promoting a late result to the current head.
 export async function similar(provider: EmbeddingProvider, cache: VectorCache, library: string, scope: string,
-    query: string, passages: Iterable<Passage>, recheck: () => void, signal: AbortSignal): Promise<Result> {
+    { query, cursor }: Pick<SearchInput, 'query' | 'cursor'>, passages: Iterable<Passage>,
+    recheck: () => void, signal: AbortSignal): Promise<Result> {
   const model = digest(JSON.stringify([provider.key, scope]));
   const matches = new Map<string, Similarity>();
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
@@ -39,7 +41,8 @@ export async function similar(provider: EmbeddingProvider, cache: VectorCache, l
   for (const passage of passages) {
     const key = digest(passage.text);
     if (!pending.has(key) && !cache.vector(library, model, key)) {
-      if (pending.size >= budget) { partial = true; continue; }
+      // Only fresh searches expand coverage. A continuation must not rerank its own earlier pages.
+      if (cursor || pending.size >= budget) { partial = true; continue; }
       pending.set(key, passage.text);
     }
     inputs.push({ key, passage });

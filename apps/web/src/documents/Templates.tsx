@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, FileStack, Plus, X } from 'lucide-react';
 import { metadataLimits as limits, type Template, type TemplateList, type TemplateWrite } from '@prism/contracts';
 import { editText, projectText } from '@prism/markdown';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { listTemplates, readTemplate, saveTemplate, templateAgents, TemplateError, type TemplateAgent } from './templateApi';
 
@@ -86,12 +87,6 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
 }) {
   const { t } = useLanguage();
   const selected = new Set(draft.agentIds);
-  const names = new Set<string>();
-  const duplicate = new Set<string>();
-  for (const { name } of agents ?? []) {
-    if (names.has(name)) duplicate.add(name);
-    names.add(name);
-  }
   return <>
     <label className="block">{t('templates.name')}
       <input className={field} required maxLength={limits.name} value={draft.name}
@@ -119,7 +114,7 @@ function TemplateForm({ draft, change, agents, failed, reload }: {
             agents.map(agent => <label className="flex cursor-pointer items-start gap-2" key={agent.id}>
               <input className="mt-1 accent-accent" type="checkbox" checked={selected.has(agent.id)} onChange={event =>
                 change({ agentIds: event.target.checked ? [...draft.agentIds, agent.id] : draft.agentIds.filter(id => id !== agent.id) })} />
-              <bdi className="wrap-anywhere">{agent.name}{duplicate.has(agent.name) && ' · ' + agent.id.slice(0, 8)}</bdi>
+              <bdi className="wrap-anywhere" title={agent.id}>{agentLabel(agent.name, agent.id)}</bdi>
             </label>)}
     </fieldset>
   </>;

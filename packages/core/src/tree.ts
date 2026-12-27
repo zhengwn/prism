@@ -1,9 +1,9 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
-  pageSettings, filterDocumentTargets, type AgentAccess, type DocumentRef, type EffectiveAccess, type MovePreview, type PagePermissions,
+  pageSettings, filterDocumentTargets, type AgentAccess, type AgentScope, type DocumentRef, type EffectiveAccess, type MovePreview, type PagePermissions,
   type PageSetting, type TreeResult,
 } from '@prism/contracts';
-import { AgentError, type AgentSession } from './agents.js';
+import { AgentError, cappedAccess, type AgentSession } from './agents.js';
 import type { DocumentStore } from './documents.js';
 import { identifier, PageError } from './page-input.js';
 
@@ -14,7 +14,7 @@ type Assignment = { documentId: string; agentId: string; setting: Rule };
 type Snapshot = {
   treeVersion: number;
   nodes: NamedNode[];
-  agents: { id: string; name: string; access: AgentAccess }[];
+  agents: { id: string; name: string; access: AgentAccess; suggestOnly?: true }[];
   rules: Assignment[];
 };
 export interface TreeStore {
@@ -156,7 +156,7 @@ class OwnerTree extends Hierarchy<NamedNode> {
 
   permissions(retained?: (agent: string, following: Set<string>) => PagePermissions['items'][number]['retainedSources']): PagePermissions {
     const { id, parentId, version } = this.document;
-    const items = this.state.agents.map(({ id: agentId, name, access }) => {
+    const items = this.state.agents.map(({ id: agentId, name, access, suggestOnly }) => {
       const rules = this.assignments.get(agentId);
       const inherited = this.inherited(parentId, access, rules);
       const setting = rules?.get(id);
@@ -172,7 +172,7 @@ class OwnerTree extends Hierarchy<NamedNode> {
       const retainedSources = effective === 'none' ? undefined : retained?.(agentId, following);
       return {
         ...(retainedSources?.length && { retainedSources }),
-        agentId, name, access, setting: setting ?? 'inherit' as const, effective,
+        agentId, name, access, ...(suggestOnly && { suggestOnly }), setting: setting ?? 'inherit' as const, effective,
         inheritedAccess: inherited.access, inheritedFrom: inherited.source ? ref(this.get(inherited.source)) : null,
         following: following.size - 1, exceptions: this.branchIds.length - following.size, exceptionRoots,
       };
@@ -180,13 +180,13 @@ class OwnerTree extends Hierarchy<NamedNode> {
     return { treeVersion: this.state.treeVersion, baseVersion: version, items };
   }
 
-  preview(parentId: string | null): Omit<MovePreview, 'previewToken'> {
+  preview(parentId: string | null) {
     const { document } = this;
     const to = parentId === null ? null : ref(this.get(parentId));
     if (document.parentId === parentId || (parentId && this.branchIds.includes(parentId))) throw new PageError('invalid');
-    const changes: MovePreview['changes'] = [];
+    const changes: Omit<MovePreview['changes'][number], 'attachments' | 'sources'>[] = [];
     let expands = false;
-    for (const { id: agentId, name, access } of this.state.agents) {
+    for (const { id: agentId, name, access, suggestOnly } of this.state.agents) {
       const rules = this.assignments.get(agentId);
       const oldParent = this.inherited(document.parentId, access, rules);
       const newParent = this.inherited(parentId, access, rules);
@@ -202,7 +202,7 @@ class OwnerTree extends Hierarchy<NamedNode> {
         if (rank[after.access] > rank[before.access]) expands = true;
         changes.push({
           document: ref(node), agentId, agentName: name, before: before.access, after: after.access,
-          setting: rule ?? 'inherit',
+          setting: rule ?? 'inherit', ...(suggestOnly && { suggestOnly }),
         });
       }
     }
@@ -246,7 +246,7 @@ export class DocumentTree {
       }
       return Array.from(ids).flatMap(id => {
         const access = sources.access(library, id, agent);
-        return access === 'none' ? [] : [{ id, title: sources.get(library, id)!.title, access }];
+        return access === 'none' ? [] : [{ id, title: sources.head(library, id).title, access }];
       });
     });
     result.sourceVersion = sources.version(library);
@@ -259,11 +259,82 @@ export class DocumentTree {
     return includeSources ? this.withSources(library, tree) : tree.permissions();
   }
 
+  agentScope(actor: string | AgentSession, agentId: string): AgentScope {
+    const library = this.library(actor);
+    const state = this.store.tree.snapshot(library);
+    const agent = state.agents.find(item => item.id === agentId);
+    if (!agent) throw new AgentError('missing');
+
+    // Each explicit rule starts a group. Count inherited pages only up to the next
+    // exception, including branches reopened below a hidden parent.
+    const rules = new Map(state.rules.filter(rule => rule.agentId === agentId).map(rule => [rule.documentId, rule.setting]));
+    const tree = new Hierarchy(state.nodes);
+    const levels = new Map<string, Permission>();
+    const groups = new Map<string, AgentScope['documents'][number]>();
+    let visibleDocuments = 0;
+    for (const id of tree.branch(null)) {
+      const node = tree.nodes.get(id)!;
+      const parent = node.parentId === null ? privatePage : levels.get(node.parentId)!;
+      const level = resolve(parent, agent.access, id, rules.get(id));
+      levels.set(id, level);
+      if (level.access !== 'none') visibleDocuments++;
+      if (level.source === id) {
+        groups.set(id, { ...ref(node), access: level.access, following: 0,
+          entry: parent.access === 'none' && level.access !== 'none' });
+      } else if (level.source) groups.get(level.source)!.following++;
+    }
+    return {
+      agentId, visibleDocuments, documents: [...groups.values()],
+      sources: this.store.sources.grantsFor(library, agentId).map(item => ({
+        ...item, access: cappedAccess(item.access, agent.access),
+      })),
+      templates: this.store.templates.list(library, agentId, null, Number.MAX_SAFE_INTEGER)
+        .map(({ id, name, version }) => ({ id, name, version })),
+      skills: this.store.skills.list(library, agentId, null, Number.MAX_SAFE_INTEGER)
+        .map(({ id, name, release }) => ({ id, name, release })),
+    };
+  }
+
   private signedPreview(library: string, tree: OwnerTree, parentId: string | null): MovePreview {
-    const preview = tree.preview(parentId);
-    // A descendant's body may have changed without changing its title or the tree generation.
-    const revisions = tree.branchIds.map(id => [id, tree.nodes.get(id)!.version]);
-    const previewToken = createHmac('sha256', this.signingKey).update(JSON.stringify([library, preview, revisions])).digest('hex');
+    const plan = tree.preview(parentId);
+    const { sources, attachments } = this.store;
+    const heads = new Map<string, { title: string; version: number; grants: Map<string, AgentAccess> }>();
+    const revisions: [string, number, string[]][] = [];
+    let fileCount = 0;
+    // Count each document's current files once, even when several connections gain access.
+    const evidence = new Map(tree.branchIds.map(id => {
+      const { version } = tree.nodes.get(id)!;
+      const files = attachments.list(library, 'document', id, version).map(({ id, name }) => ({ id, name }));
+      fileCount += files.length;
+      const links = sources.sourceIds(library, id);
+      revisions.push([id, version, links]);
+      const linked = new Set(links);
+      const cited = new Set(sources.citations(library, id, version).map(item => item.sourceId));
+      const related = Array.from(new Set([...linked, ...cited]), sourceId => {
+        if (!heads.has(sourceId)) {
+          const grants = new Map(sources.grants(library, sourceId).map(item => [item.agentId, item.access]));
+          heads.set(sourceId, { ...sources.head(library, sourceId), grants });
+        }
+        return { id: sourceId, title: heads.get(sourceId)!.title, linked: linked.has(sourceId), cited: cited.has(sourceId) };
+      });
+      return [id, { files, related }];
+    }));
+    const caps = new Map(tree.state.agents.map(agent => [agent.id, agent.access]));
+    const changes = plan.changes.map(change => {
+      const { files, related } = evidence.get(change.document.id)!;
+      const cap = caps.get(change.agentId)!;
+      const independent = related.map(item => {
+        const level = heads.get(item.id)!.grants.get(change.agentId);
+        const access: EffectiveAccess = level ? cappedAccess(level, cap) : 'none';
+        return { ...item, access };
+      });
+      return { ...change, attachments: files, sources: independent };
+    });
+    const preview = { ...plan, attachments: fileCount, sources: heads.size, changes };
+    // Even a page or connection absent from the change list can have an independent link or grant.
+    const sourceState = Array.from(heads, ([id, head]) => [id, head.version, [...head.grants]]);
+    const previewToken = createHmac('sha256', this.signingKey)
+      .update(JSON.stringify([library, preview, revisions, sourceState])).digest('hex');
     return { ...preview, previewToken };
   }
 

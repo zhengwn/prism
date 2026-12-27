@@ -4,6 +4,10 @@ import { agentAccess, type AgentAccess, type AgentConnection, type IssuedKey } f
 export type AgentGrant = Pick<AgentConnection, 'id' | 'name' | 'access' | 'suggestOnly' | 'oauthClientId' | 'revokedAt'> & { owner: string };
 export type AgentSession = { authorize(): AgentGrant };
 
+export function cappedAccess(level: AgentAccess, cap: AgentAccess) {
+  return agentAccess.indexOf(level) > agentAccess.indexOf(cap) ? cap : level;
+}
+
 export interface AgentStore {
   transaction<T>(work: () => T): T;
   list(owner: string): AgentConnection[];

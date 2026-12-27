@@ -4,6 +4,7 @@ import {
   agentAccess, pageSettings, type DocumentRef, type EffectiveAccess, type LibraryPage, type MovePreview, type MoveRequest,
   type PagePermissions, type PageSetting, type PermissionChange,
 } from '@prism/contracts';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { changeTree, previewMove, readPermissions, RequestError } from './api';
 import { PageList } from './PageList';
@@ -19,14 +20,8 @@ type Props = {
 type Problem = 'load' | 'preview' | 'unknown' | 'invalid' | 'missing' | 'stale_preview' | 'request_reused';
 type Entry = PagePermissions['items'][number];
 
-function accessKey(access: EffectiveAccess) {
-  return access === 'none' ? 'tree.none' : 'agents.' + access;
-}
-
-function connectionNames(entries: [string, string][]) {
-  const ids = new Map<string, string | null>();
-  for (const [name, id] of entries) ids.set(name, ids.has(name) && ids.get(name) !== id ? null : id);
-  return (name: string, id: string) => ids.get(name) === null ? name + ' · ' + id.slice(0, 8) : name;
+function accessKey(access: EffectiveAccess, suggestOnly?: boolean) {
+  return access === 'none' ? 'tree.none' : 'agents.' + (suggestOnly ? 'suggest' : access);
 }
 
 function DocumentLink({ item }: { item: DocumentRef }) {
@@ -44,7 +39,7 @@ function AccessResult({ active, selection }: { active: Entry; selection: PageSet
   const expands = levels.indexOf(next) > levels.indexOf(active.effective);
   return (
     <p aria-live="polite" className={`font-medium ${expands ? 'text-warning' : 'text-ink'}`}>
-      <span>{t('tree.result', { access: t(accessKey(next)) })}</span>
+      <span>{t('tree.result', { access: t(accessKey(next, active.suggestOnly)) })}</span>
       {expands && <span className="ml-2 inline-block text-xs">{t('tree.expands')}</span>}
     </p>
   );
@@ -59,13 +54,15 @@ function SourceImpact({ active, setting, selected, change }: {
   if (!active.retainedSources?.length || levels.indexOf(next) >= levels.indexOf(active.effective)) return null;
   return <fieldset className="space-y-2 rounded-xl border border-line bg-sidebar p-4">
     <legend className="font-medium text-ink">{t('evidence.retained')}</legend>
-    <p className="text-xs leading-5 text-muted">{t('evidence.restrict', { name: active.name, access: t(accessKey(next)) })}</p>
+    <p className="wrap-anywhere text-xs leading-5 text-muted">
+      {t('evidence.restrict', { name: agentLabel(active.name, active.agentId), access: t('sources.' + next) })}
+    </p>
     {active.retainedSources.map(item => <label key={item.id} className="flex items-center gap-2">
       <input type="checkbox" className="accent-accent" checked={selected.includes(item.id)}
         disabled={levels.indexOf(item.access) <= levels.indexOf(next)}
         onChange={event => change(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))} />
-      <bdi className="min-w-0 flex-1 wrap-anywhere">{item.title}</bdi>
-      <span className="text-xs text-muted">{t(accessKey(item.access))}</span>
+      <bdi className="min-w-0 flex-1 wrap-anywhere" title={item.id}>{item.title} · {item.id.slice(0, 8)}</bdi>
+      <span className="text-xs text-muted">{t('sources.' + item.access)}</span>
     </label>)}
   </fieldset>;
 }
@@ -78,21 +75,20 @@ function PermissionEditor({ items, active, selection, selectAgent, selectSetting
   selectSetting: (setting: PageSetting) => void;
 }) {
   const { t } = useLanguage();
-  const name = connectionNames(items.map(item => [item.name, item.agentId]));
   return <>
     <label className="block font-medium text-ink">{t('tree.connection')}
       <select className="mt-2 block w-full rounded-lg border border-line bg-paper px-3 py-2"
         value={active.agentId} onChange={event => selectAgent(event.target.value)}>
         {items.map(item => <option key={item.agentId} value={item.agentId}>
-          {name(item.name, item.agentId)}
+          {agentLabel(item.name, item.agentId)}
         </option>)}
       </select>
     </label>
     <dl className="grid gap-3 rounded-xl bg-sidebar p-4 sm:grid-cols-2">
       <div><dt className="mb-1 text-xs text-muted">{t('tree.effective')}</dt>
-        <dd className="font-medium text-ink">{t(accessKey(active.effective))}</dd></div>
+        <dd className="font-medium text-ink">{t(accessKey(active.effective, active.suggestOnly))}</dd></div>
       <div><dt className="mb-1 text-xs text-muted">{t('tree.cap')}</dt>
-        <dd>{t(accessKey(active.access))}</dd></div>
+        <dd>{t(accessKey(active.access, active.suggestOnly))}</dd></div>
       <div className="sm:col-span-2">
         <dt className="mb-1 text-xs text-muted">{t(active.setting === 'inherit' ? 'tree.source' : 'tree.ifInherit')}</dt>
         <dd>{active.inheritedFrom ? <DocumentLink item={active.inheritedFrom} /> : t('tree.private')}</dd>
@@ -154,9 +150,46 @@ function MovePicker({ target, choose, expired }: {
   </fieldset>;
 }
 
+function MoveChange({ change }: { change: MovePreview['changes'][number] }) {
+  const { t } = useLanguage();
+  const { document, agentId, agentName, before, after, setting, suggestOnly, attachments, sources } = change;
+  const filesLabel = before === 'none'
+    ? after === 'none' ? 'tree.filesHidden' : 'tree.filesGained'
+    : after === 'none' ? 'tree.filesLost' : 'tree.filesRetained';
+  return <li className="space-y-2 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <div className="min-w-0">
+        <DocumentLink item={document} />
+        <p className="mt-1 wrap-anywhere text-xs text-muted">
+          <bdi title={agentId}>{agentLabel(agentName, agentId)}</bdi>{' · '}{t('tree.' + setting)}
+        </p>
+      </div>
+      <span className="text-xs font-medium text-ink">{before === after
+        ? t('tree.unchanged', { access: t(accessKey(after, suggestOnly)) })
+        : t('tree.changed', { before: t(accessKey(before, suggestOnly)), after: t(accessKey(after, suggestOnly)) })}</span>
+    </div>
+    {attachments.length > 0 && <div className="text-xs leading-5">
+      <p className={filesLabel === 'tree.filesGained' ? 'font-medium text-warning' : 'text-muted'}>{t(filesLabel)}</p>
+      <ul className="list-disc pl-5">{attachments.map(file =>
+        <li key={file.id} className="wrap-anywhere"><bdi>{file.name}</bdi></li>)}</ul>
+    </div>}
+    {sources.length > 0 && <div className="text-xs leading-5">
+      <p className="text-muted">{t('tree.independent')}</p>
+      <ul>{sources.map(item => <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-x-2 py-0.5">
+        <a className="min-w-0 wrap-anywhere text-accent hover:underline" href={'#source/' + item.id}
+          target="_blank" rel="noreferrer" aria-label={t('tree.open', { title: item.title + ' · ' + item.id.slice(0, 8) })}>
+          <bdi>{item.title}</bdi>{' · '}<bdi title={item.id}>{item.id.slice(0, 8)}</bdi>
+          <ArrowUpRight className="ml-0.5 inline-block" size={12} />
+        </a>
+        <span>{t(item.linked && item.cited ? 'tree.linkedAndCited' : item.linked ? 'tree.linked' : 'tree.cited')}
+          {' · '}{t('sources.' + item.access)}</span>
+      </li>)}</ul>
+    </div>}
+  </li>;
+}
+
 function MoveImpact({ preview }: { preview: MovePreview }) {
   const { t } = useLanguage();
-  const name = connectionNames(preview.changes.map(item => [item.agentName, item.agentId]));
   return <>
     <dl className="grid gap-3 rounded-xl bg-sidebar p-4 sm:grid-cols-2">
       <div><dt className="mb-1 text-xs text-muted">{t('tree.from')}</dt>
@@ -166,18 +199,12 @@ function MoveImpact({ preview }: { preview: MovePreview }) {
     </dl>
     <div>
       <h3 className="mb-2 font-semibold text-ink">{t('tree.subtree', { total: preview.subtreeSize })}</h3>
+      <p className="mb-2 text-xs leading-5 text-muted">
+        {t('tree.moveEvidence', { files: preview.attachments, sources: preview.sources })}
+      </p>
       {preview.changes.length === 0 ? <p className="text-muted">{t('tree.noChanges')}</p> :
         <ul className="divide-y divide-line">
-          {preview.changes.map(({ document, agentId, agentName, before, after, setting }) =>
-            <li key={agentId + ':' + document.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
-              <div className="min-w-0">
-                <DocumentLink item={document} />
-                <p className="mt-1 wrap-anywhere text-xs text-muted"><bdi>{name(agentName, agentId)}</bdi>{' · '}{t('tree.' + setting)}</p>
-              </div>
-              <span className="text-xs font-medium text-ink">{before === after
-                ? t('tree.unchanged', { access: t(accessKey(after)) })
-                : t('tree.changed', { before: t(accessKey(before)), after: t(accessKey(after)) })}</span>
-            </li>)}
+          {preview.changes.map(change => <MoveChange key={change.agentId + ':' + change.document.id} change={change} />)}
         </ul>}
     </div>
   </>;

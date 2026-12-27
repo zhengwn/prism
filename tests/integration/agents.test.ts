@@ -4,7 +4,7 @@ import { expect, onTestFinished, test } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
-import type { IssuedKey } from '../../packages/contracts/src/index.js';
+import type { AgentScope, IssuedKey } from '../../packages/contracts/src/index.js';
 
 const endpoint = '/api/v1/agents';
 const host = '127.0.0.1:8787';
@@ -84,6 +84,77 @@ test('architecture documents the actual MCP tools and registered HTTP routes', a
     }
     expect(app.hasRoute({ method, url }), method + ' ' + url).toBe(true);
   }
+});
+
+test('only the owner can audit live entry points, exceptions and independent grants for a specific connection', async () => {
+  const { app, headers, docs, owner, issue, agents, root, child, sibling } = await fixture();
+  const writer = issue('write', 'Atlas');
+  const other = issue('write', 'Atlas');
+  const id = writer.connection.id;
+  const scope = (agent = id, extra = {}) => app.inject({
+    url: endpoint + '/' + agent + '/scope', headers: { ...headers, ...extra },
+  });
+  const create = { baseVersion: 0, requestId: randomUUID() };
+  const add = (parentId: string, title: string) =>
+    docs.write(owner, null, { ...create, requestId: randomUUID(), parentId, title });
+  const reopened = add(child.id, 'Reopened');
+  add(reopened.id, 'Inherits read');
+  add(child.id, 'Hidden');
+  add(root.id, 'Inherits write');
+  const set = (doc: string, setting: 'read' | 'none' | 'inherit') => {
+    const { baseVersion, treeVersion } = docs.tree.permissions(owner, doc);
+    docs.tree.apply(owner, doc, 'permissions', { agentId: id, requestId: randomUUID(), baseVersion, treeVersion, setting });
+  };
+  set(child.id, 'none');
+  set(reopened.id, 'read');
+  set(sibling.id, 'read');
+  const material = docs.sources.write(owner, null, {
+    ...create, title: 'Evidence', text: 'Do not include in overview', documentId: sibling.id, documentVersion: 1,
+  });
+  const template = docs.templates.write(owner, null, {
+    ...create, requestId: randomUUID(), name: 'Steps', markdown: 'Do not include in overview', agentIds: [id],
+  });
+  const rule = { name: 'Verify', description: 'Verification', body: 'Do not include in overview' };
+  const released = docs.skills.write(owner, null, { ...rule, ...create, requestId: randomUUID(), action: 'publish', agentIds: [id] });
+  docs.skills.write(owner, released.id, { ...rule, name: 'Unpublished', baseVersion: 1, requestId: randomUUID(), action: 'draft' });
+  expect((await scope(id, { cookie: '', authorization: 'Bearer ' + writer.apiKey })).statusCode).toBe(401);
+  expect(() => docs.tree.agentScope(agents.authenticate(writer.apiKey), id)).toThrow('forbidden');
+  expect((await scope('missing')).statusCode).toBe(404);
+  const response = await scope();
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['cache-control']).toContain('no-store');
+  expect(response.body).not.toContain(writer.apiKey);
+  expect(response.body).not.toContain('Do not include');
+  const view = response.json<AgentScope>();
+  expect(view.visibleDocuments).toBe(5);
+  expect(view.documents).toHaveLength(4);
+  expect(view.documents).toEqual(expect.arrayContaining([
+    { id: root.id, title: root.title, entry: true, access: 'write', following: 1 },
+    { id: child.id, title: child.title, entry: false, access: 'none', following: 1 },
+    { id: reopened.id, title: reopened.title, entry: true, access: 'read', following: 1 },
+    { id: sibling.id, title: sibling.title, entry: true, access: 'read', following: 0 },
+  ]));
+  expect(view.sources).toEqual([{ id: material.id, title: 'Evidence', access: 'read' }]);
+  expect(view.templates).toEqual([{ id: template.id, name: 'Steps', version: 1 }]);
+  expect(view.skills).toEqual([{ id: released.id, name: 'Verify', release: 1 }]);
+  expect((await scope(other.connection.id)).json()).toMatchObject({
+    agentId: other.connection.id, visibleDocuments: 6, documents: [{ id: root.id, following: 5 }],
+    sources: [], templates: [], skills: [],
+  });
+  set(sibling.id, 'inherit');
+  const trash = docs.trash.preview(owner, root.id, 'trash');
+  const { operation, baseVersion, treeVersion, sourceVersion, previewToken } = trash;
+  docs.trash.apply(owner, root.id, { operation, baseVersion, treeVersion, sourceVersion, previewToken, requestId: randomUUID() });
+  docs.skills.write(owner, released.id, { baseVersion: 2, requestId: randomUUID(), action: 'disable' });
+  docs.templates.write(owner, template.id, {
+    name: 'Steps', markdown: '', baseVersion: 1, requestId: randomUUID(), agentIds: [],
+  });
+  expect((await scope()).json()).toEqual({
+    agentId: id, visibleDocuments: 0, documents: [], sources: view.sources, templates: [], skills: [],
+  });
+  agents.revoke(owner, id);
+  expect((await scope()).statusCode).toBe(404);
+  expect((await scope(other.connection.id)).statusCode).toBe(200);
 });
 
 test('only an authenticated owner can issue a scoped key and only that key opens MCP', async () => {
@@ -313,6 +384,20 @@ test('MCP rechecks source, document and file grants on reads, attachment retries
   expect((await call(reader.apiKey, read, { document_id: child.id })).citations).toEqual([citation]);
   const next = { source_id, base_version: 1, request_id: randomUUID(), text: '修订', title: '论文' };
   expect((await call(writer.apiKey, 'prism_append_source', next)).version).toBe(2);
+  const latest = await call(writer.apiKey, 'prism_list_sources', { document_id: child.id });
+  expect(latest.baseVersion).toBe(2);
+  expect(latest.sourceVersion).not.toBe(link.sourceVersion);
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual(link);
+  expect(await call(writer.apiKey, 'prism_link_source', { ...change, linked: false })).toEqual({ code: 'request_conflict' });
+  const unlink = { ...change, linked: false, request_id: randomUUID(), base_revision: 2, source_version: latest.sourceVersion };
+  const unlinked = await call(writer.apiKey, 'prism_link_source', unlink);
+  expect(unlinked).toEqual({ baseVersion: 2, sourceVersion: state.sourceVersion });
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual(link);
+  expect((await call(writer.apiKey, 'prism_list_sources', { document_id: child.id })).items).toEqual([]);
+  const relink = { ...change, request_id: randomUUID(), base_revision: 2, source_version: unlinked.sourceVersion };
+  expect(await call(writer.apiKey, 'prism_link_source', relink)).toEqual({ baseVersion: 2, sourceVersion: latest.sourceVersion });
+  expect(await call(writer.apiKey, 'prism_link_source', unlink)).toEqual(unlinked);
+  expect(await call(writer.apiKey, 'prism_list_sources', { document_id: child.id })).toEqual(latest);
   expect(await call(reader.apiKey, 'prism_read_source', { source_id, cursor: page.nextCursor })).toEqual({ code: 'cursor_changed' });
   expect((await call(reader.apiKey, 'prism_read_source', { source_id, snapshot: 1 })).text).toBe('🧪原文');
   for (const { connection, apiKey } of [writer, reader, maker]) {
@@ -323,6 +408,8 @@ test('MCP rechecks source, document and file grants on reads, attachment retries
     expect(await call(apiKey, read, { document_id: child.id })).not.toHaveProperty('citations');
   }
   expect(await call(writer.apiKey, update, request)).toEqual({ code: 'unavailable' });
+  expect(await call(writer.apiKey, 'prism_link_source', change)).toEqual({ code: 'unavailable' });
+  expect(await call(writer.apiKey, 'prism_link_source', unlink)).toEqual({ code: 'unavailable' });
   expect(await call(maker.apiKey, 'prism_collect_source', input)).toEqual({ code: 'unavailable' });
 });
 

@@ -150,7 +150,7 @@ export function skillStore(db: Database) {
     (library_id,id,version,action,release,published_version,rollback_from,updated_at,name,description,body,parent_id,template_id,grant_count)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const allow = db.prepare('INSERT INTO skill_grants(library_id,skill_id,version,agent_id) VALUES(?,?,?,?)');
-  const suggestions = db.prepare(`SELECT s.id,a.name,v.release,s.text,s.created_at FROM skill_suggestions s
+  const suggestions = db.prepare(`SELECT s.id,s.agent_id,a.name,v.release,s.text,s.created_at FROM skill_suggestions s
     JOIN agent_connections a ON a.library_id=s.library_id AND a.id=s.agent_id
     JOIN skill_versions v ON v.library_id=s.library_id AND v.id=s.skill_id AND v.version=s.version
     WHERE s.library_id=? AND s.skill_id=? ORDER BY s.created_at DESC,s.id`);
@@ -196,7 +196,7 @@ export function skillStore(db: Database) {
     },
     suggestions(library: string, id: string): SkillSuggestion[] {
       return suggestions.all(library, id).map(row => ({
-        id: String(row.id), agentName: String(row.name), release: Number(row.release),
+        id: String(row.id), agentId: String(row.agent_id), agentName: String(row.name), release: Number(row.release),
         text: String(row.text), createdAt: Number(row.created_at),
       }));
     },

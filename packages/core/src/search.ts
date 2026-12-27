@@ -217,7 +217,7 @@ export class Search {
       const check = () => {
         if (project().signature !== signature) throw new PageError('cursor_changed');
       };
-      suggestions = await similar(this.provider, this.store.searchIndex, library, scope, input.query, passages(cards), check, signal);
+      suggestions = await similar(this.provider, this.store.searchIndex, library, scope, input, passages(cards), check, signal);
       check();
       semantic = suggestions.status;
     }
@@ -231,7 +231,8 @@ export class Search {
       return [{ hit, score: suggestion.score }];
     }).sort((a, b) => b.score - a.score || ref(a.hit).localeCompare(ref(b.hit), 'en'));
     const { cursor, limit, ...criteria } = input;
-    const view = hash([criteria, library, scope, semantic, ranked.map(r => r.hit)]);
+    // Indexing progress and model availability can change without changing the ordered, visible hits.
+    const view = hash([criteria, library, scope, ranked.map(r => r.hit)]);
     let offset = 0;
     if (cursor) {
       const match = /^([1-9]\d{0,9})_([A-Za-z0-9_-]{43})$/.exec(cursor);

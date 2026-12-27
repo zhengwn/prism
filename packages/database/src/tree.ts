@@ -116,7 +116,7 @@ export function treeStore(db: Database) {
   const nodes = db.prepare(`SELECT d.id, d.parent_id, r.title, r.version FROM live_documents d
     JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=d.current_version
     WHERE d.library_id=? ORDER BY d.seq`);
-  const agents = db.prepare(`SELECT id, name, access FROM agent_connections
+  const agents = db.prepare(`SELECT id, name, access, suggest_only FROM agent_connections
     WHERE library_id=? AND revoked_at IS NULL ORDER BY created_at DESC, id`);
   const rules = db.prepare(`SELECT p.document_id, p.agent_id, p.setting FROM document_permissions p
     JOIN agent_connections a ON a.library_id=p.library_id AND a.id=p.agent_id
@@ -148,7 +148,10 @@ export function treeStore(db: Database) {
       return {
         treeVersion: version(library),
         nodes: nodes.all(library).map(row => ({ ...node(row), title: String(row.title), version: Number(row.version) })),
-        agents: agents.all(library).map(row => ({ id: String(row.id), name: String(row.name), access: access(row.access) })),
+        agents: agents.all(library).map(row => ({
+          id: String(row.id), name: String(row.name), access: access(row.access),
+          ...(row.suggest_only === 1 && { suggestOnly: true as const }),
+        })),
         rules: rules.all(library).map(row => ({
           documentId: String(row.document_id), agentId: String(row.agent_id), setting: setting(row.setting),
         })),

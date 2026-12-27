@@ -3,6 +3,7 @@ import { BadgeCheck, GitCompareArrows, RefreshCw } from 'lucide-react';
 import type { Confirmation, DocumentChange, HistoricalPage, LibraryPage, SearchHit } from '@prism/contracts';
 import { readRevision, RequestError } from '@/documents/api';
 import { RevisionDiff } from '@/documents/RevisionDiff';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { TargetPicker } from '@/search/SearchPage';
 import { reviewRequest, useReviewList } from './api';
@@ -90,7 +91,7 @@ function Row({ item, username, expired }: Session & { item: DocumentChange; user
     </div>
     {path.length > 0 && <p className="mt-1 text-xs text-muted">{path.map(doc => doc.title).join(' / ')}</p>}
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted">
-      <bdi>{agentName ? t('agents.author', { name: agentName }) : username}</bdi>
+      <bdi>{agentName ? t('agents.author', { name: agentLabel(agentName, item.authorId) }) : username}</bdi>
       <span>{changes.map(kind => t('changes.kind.' + kind)).join(' · ')}</span>
       <a className="text-accent hover:underline" href={href + '/revisions/' + version}>{t('history.version', { version })}</a>
       {item.confirmedAt !== undefined && <span className="text-accent">{t('changes.confirmed')}</span>}
@@ -131,7 +132,7 @@ export function Changes({ recent, username, refresh, expired }: Props) {
           onChange={e => setAuthorId(e.target.value)}>
           <option value="">{t('changes.everyone')}</option>
           <option value="owner">{t('changes.owner', { username })}</option>
-          {feed.authors.map(item => <option key={item.id} value={item.id}>{t('agents.author', { name: item.name })}</option>)}
+          {feed.authors.map(item => <option key={item.id} value={item.id}>{t('agents.author', { name: agentLabel(item.name, item.id) })}</option>)}
         </select>
       </label>
       <button className="text-left wrap-anywhere text-accent hover:underline" onClick={() => setChoosing(true)}>

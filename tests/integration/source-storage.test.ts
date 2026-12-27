@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import type { Citation, SourceSnapshot } from '../../packages/contracts/src/index.js';
-import { Agents } from '../../packages/core/src/index.js';
+import { Agents, Documents } from '../../packages/core/src/index.js';
 import { createAgentTables } from '../../packages/database/src/agents.js';
 import { createAuthTables } from '../../packages/database/src/auth.js';
 import { createDocumentTables, createRevisionRestores } from '../../packages/database/src/documents.js';
@@ -154,6 +154,85 @@ test('visibility precedes deduplication, search and paging, including historical
   expect(sources.get(library, second.id, 1)).toEqual(second);
   expect(sources.get(library, second.id)).toEqual(next);
   expect(store.tree.snapshot(library)).toEqual(tree);
+});
+
+test('file-only collection compares all bindings of visible snapshots, including legacy partial digests', () => {
+  const { store, db, library, sources, connection, other } = fixture();
+  const docs = new Documents(store);
+  const digest = (hashes: string[]) => createHash('sha256').update(JSON.stringify(['files', hashes.sort()])).digest('hex');
+  function upload(name: string, value: string) {
+    const id = randomUUID();
+    const bytes = Buffer.from(value);
+    docs.attachments.upload('owner', { id, name, size: bytes.length, offset: 0 }, bytes);
+    return id;
+  }
+  const a = upload('one.pdf', 'A');
+  const b = upload('two.pdf', 'B');
+  const copy = upload('copy.pdf', 'B');
+  const collect = (uploadIds: string[], id: string | null = null, baseVersion = 0) =>
+    docs.sources.write('owner', id, { requestId: randomUUID(), title: '资料', baseVersion, uploadIds });
+  const { id } = collect([a]);
+  const [hashA, hashB] = docs.attachments.prepared('owner', [a, b]).map(file => file.sha256);
+  const hashes = [hashA!, hashB!].sort();
+  const legacy = digest([hashB!]);
+  // Simulate an older writer that carried A into v2 but recorded only B in the identity.
+  store.transaction(() => {
+    sources.append(library, { ...snapshot(id, 2, ' \t\u3000'), url: '' }, legacy, 'owner', null);
+    docs.attachments.bind('owner', library, 'source', id, 2, 1, [b]);
+  });
+  expect(docs.sources.read('owner', id).attachments.map(item => item.name)).toEqual(['one.pdf', 'two.pdf']);
+  expect(collect([copy, a])).toEqual({ id, version: 2, duplicate: true });
+  expect(collect([b]).duplicate).toBe(false);
+  expect(sources.duplicate(library, connection.id, hashes)).toBeUndefined();
+  expect(sources.duplicate(other, null, hashes)).toBeUndefined();
+  sources.grant(library, id, connection.id, 'read');
+  expect(sources.duplicate(library, connection.id, hashes)).toBe(id);
+  const current = collect([copy], id, 2);
+  expect(current).toEqual({ id, version: 3, duplicate: false });
+  for (const files of [[a], [a, b], [b, copy, a]]) {
+    expect(collect(files)).toEqual({ ...current, duplicate: true });
+  }
+  expect(collect([b, copy]).duplicate).toBe(false);
+  const identities = db.prepare('SELECT identity FROM source_snapshots WHERE source_id=? ORDER BY version');
+  expect(identities.all(id).map(row => row.identity)).toEqual([digest([hashA!]), legacy, digest([...hashes, hashB!])]);
+});
+
+test('text and URL identities do not absorb independent file-only sources', () => {
+  const { store } = fixture();
+  const docs = new Documents(store);
+  const uploadIds = ['file'];
+  docs.attachments.upload('owner', { id: 'file', name: 'data', size: 1, offset: 0 }, Buffer.from('x'));
+  const collect = (text: string, url: string) => docs.sources.write('owner', null, {
+    requestId: randomUUID(), title: '资料', text, url, uploadIds, baseVersion: 0,
+  });
+  expect(collect('原文', '').duplicate).toBe(false);
+  expect(collect('', 'https://example.invalid/file').duplicate).toBe(false);
+  const file = collect('', '');
+  expect(file.duplicate).toBe(false);
+  expect(collect('', '')).toEqual({ ...file, duplicate: true });
+});
+
+test('legacy association receipts still recheck permissions and return current versions without reapplying', () => {
+  const { store, library, agents, sources, add } = fixture();
+  const docs = new Documents(store);
+  const { apiKey, connection } = agents.create('owner', { rootId: 'A', name: 'Writer', access: 'write' });
+  const actor = agents.authenticate(apiKey);
+  const source = snapshot('paper');
+  add(source);
+  sources.grant(library, source.id, connection.id, 'read');
+  const { baseVersion, sourceVersion } = docs.sources.linked(actor, 'A');
+  const body = { requestId: randomUUID(), sourceId: source.id, linked: true, baseVersion, sourceVersion };
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    'link-source', 'A', source.id, true, baseVersion, sourceVersion,
+  ])).digest('hex');
+  store.tree.record(library, 'agent:' + connection.id + ':' + body.requestId, fingerprint,
+    JSON.stringify({ id: source.id, version: 1, duplicate: false }));
+  docs.write('owner', 'A', { requestId: randomUUID(), baseVersion, title: '新版' });
+  const replay = () => docs.sources.associate(actor, 'A', body, 'receipt');
+  expect(replay()).toEqual({ baseVersion: baseVersion + 1, sourceVersion });
+  expect(docs.sources.linked(actor, 'A').items).toEqual([]);
+  sources.grant(library, source.id, connection.id, 'none');
+  expect(replay).toThrow('missing');
 });
 
 test('source search masks internal routes before matching and never projects an unreadable source', () => {

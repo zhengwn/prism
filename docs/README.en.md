@@ -6,7 +6,7 @@ Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, 
 
 | Self-hosted service | Current status |
 | --- | --- |
-| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. |
+| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. [Follow-up fixes](PLAN-1.0.0.md#本机评估后的修复) cover source deduplication, move previews, connection access, link retries and hybrid search pagination. |
 | Release | **No official release yet.** Local checks for [1.0.0](PLAN-1.0.0.md) passed. We still need to verify that cloud agents from different vendors can hand off work while the owner's computer is offline. |
 | Engineering version | The packages and `/health` report [`0.1.0`](../package.json). Completing a [roadmap milestone](ROADMAP.md#版本规则) does not automatically change this version. |
 
@@ -32,7 +32,7 @@ After installing dependencies, run `pnpm dev:admin` and open [the local test ins
 
 ## Local MCP preview
 
-MCP is disabled by default. On the same machine, start an isolated test instance with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin`. Sign in at [port 8789](http://127.0.0.1:8789), save a document, choose **Grant access** and create a connection. The default is read-only. Existing and future descendants inherit that grant unless you set an exception. Supply the endpoint and one-time key to a trusted Streamable HTTP client using Bearer authentication. Use **Agent connections** to rotate or revoke a key. The key is shown once and remains valid until rotated or revoked. Restoring a backup invalidates old keys in the restored copy only. Revoke keys separately on the original instance.
+MCP is disabled by default. On the same machine, start an isolated test instance with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin`. Sign in at [port 8789](http://127.0.0.1:8789), save a document, choose **Grant access** and create a connection. The default is read-only. Existing and future descendants inherit that grant unless you set an exception. Supply the endpoint and one-time key to a trusted Streamable HTTP client using Bearer authentication. In **Agent connections**, expand **Current access** to review document entries, exceptions, independent sources, templates and published rules. Use the short connection ID to distinguish namesakes in change history, proposals and key rotation or revocation prompts. The key is shown once and remains valid until rotated or revoked. Restoring a backup invalidates old keys in the restored copy only. Revoke keys separately on the original instance.
 
 For persistent storage use `PRISM_LOCAL_MCP=1 pnpm start` after explicit upgrade. The preview is loopback-only. The container does not enable MCP. For a separate in-memory OAuth rehearsal, pre-register an exact client callback with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 PRISM_OAUTH_REDIRECT_URI=http://127.0.0.1:8999/callback pnpm dev:admin`. The port and callback must match the trusted local client. Use client ID `prism-local`, authorization code with S256 PKCE and resource `http://127.0.0.1:8789/mcp`. The owner selects the document and may narrow the requested access. The in-memory instance clears its data on shutdown. With the same callback setting on `pnpm start`, a persistent instance retains granted access and refresh tokens across restarts under the original issuer and registration. Unfinished browser approvals and codes expire on restart. A restored copy revokes old credentials. Only an isolated loopback HTTPS proxy has been verified. Do not deploy publicly. See the [0.2.0 plan](PLAN-0.2.0.md).
 
@@ -53,7 +53,7 @@ Enter the private code in the Web form, choose a username and set a password of 
 
 Select **New document**, save an overview, then add child documents. Use the arrow to expand a branch and the title to open a page. Edit text directly in the visual editor, or switch to Markdown source or preview. Click a code fragment to select its exact source. Switching modes does not save the document. Save with Ctrl/Cmd + S. With local MCP enabled, returning to the tab checks for new revisions. If someone else saved first, review the author and both versions, merge the title and text by hand and choose the new base before saving. When both sides changed metadata, choose which conflicting fields to keep. If the save result is unknown, retry without editing to reuse the same request. Unsaved drafts live in the current tab only. Save before reload, closing, sign-out or session expiry.
 
-Use **Document permissions** to see where each connection inherits access, set exceptions or return a page to inheritance. A separately granted page below a hidden parent is a new entry. **Move document** previews changes for the whole branch. You must accept any expanded access, including new readers and upgrades from read-only. Recheck a stale preview before moving.
+Use **Document permissions** to see where each connection inherits access, set exceptions or return a page to inheritance. A separately granted page below a hidden parent is a new entry. **Move document** previews changes for the whole branch, including which document files become readable or unavailable and which linked or cited sources retain independent grants. You must accept any expanded access, including new readers and upgrades from read-only. Recheck a stale preview before moving.
 
 Use the template library to create and revise private templates. You can grant individual connections access to the latest version. Content applied to a document follows that document’s permissions. Tags and named properties belong to each revision. A field can hold text, be blank, be unverified or be explicitly marked as not applicable.
 
@@ -67,7 +67,7 @@ Only the owner can use **Move to trash** or restore a branch from **Trash**. Sav
 
 Open **Sources** and choose **Add source**. Enter a title and at least one URL, text or file. Prism never fetches the URL automatically. Standalone sources start private. A source first collected from a document copies that document’s effective permissions once. Linking it to another document or moving the document does not change source access.
 
-Use **Source permissions** to control access to all snapshots and attachments of a source. When restricting document access, review the sources the connection can still read and select any you also want to restrict. Choose **Add snapshot** when the original changes. Ordinary links follow the latest snapshot. Citations keep their original snapshot and location. Removing a link preserves the source and its history.
+Use **Source permissions** to control access to all snapshots and attachments of a source. When restricting document access, review the sources the connection can still read and select any you also want to restrict. Choose **Add snapshot** when the original changes. For file-only sources, duplicate detection checks all files in each snapshot, including retained files. Ordinary links follow the latest snapshot. Citations keep their original snapshot and location. Removing a link preserves the source and its history.
 
 Files are stored under `attachments/` in the service data directory. The default limit per uploaded file is 64 MiB. Set `PRISM_MAX_ATTACHMENT_BYTES` to adjust it in bytes. Each document revision or source snapshot can carry up to 16 files, including retained files.
 
@@ -83,7 +83,7 @@ Existing and new write connections with effective edit access can replace one pa
 
 Use **Global search** for current documents and sources, including short Chinese phrases and mixed scripts. Space-separated terms must all match. Narrow the results by visible subtree, tag, property or related item. A result links to the matching revision or snapshot and offers a separate link to the latest version.
 
-Text search runs offline. Hybrid search requires both `PRISM_EMBEDDING_URL` and `PRISM_EMBEDDING_MODEL` on the server and an explicit hybrid request. Only a loopback HTTP endpoint at `/v1/embeddings` with a literal IPv4 or IPv6 loopback address and an explicit port is accepted. Prism never downloads a model or falls back to an external provider. See [operations](OPERATIONS.md#检索和本机向量化) for cache and rebuild details.
+Text search runs offline. Hybrid search requires both `PRISM_EMBEDDING_URL` and `PRISM_EMBEDDING_MODEL` on the server and an explicit hybrid request. Only a loopback HTTP endpoint at `/v1/embeddings` with a literal IPv4 or IPv6 loopback address and an explicit port is accepted. Prism never downloads a model or falls back to an external provider. When semantic coverage is partial, paging uses the existing index. Run a fresh search to index more passages. See [operations](OPERATIONS.md#检索和本机向量化) for cache and rebuild details.
 
 ## Prism skills
 

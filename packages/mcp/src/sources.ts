@@ -92,11 +92,8 @@ export function registerSources(server: McpServer, docs: Documents, session: Age
     description: 'Link or unlink visible evidence on a writable document. Read its baseVersion and sourceVersion with prism_list_sources first.',
     inputSchema: z.strictObject({ request_id: id, document_id: id, source_id: id, linked: z.boolean(),
       base_revision: version, source_version: version }), annotations: { ...write, destructiveHint: true },
-  }, args => call(() => {
-    const { baseVersion, sourceVersion } = docs.sources.associate(session, args.document_id, {
-      requestId: args.request_id, sourceId: args.source_id, linked: args.linked,
-      baseVersion: args.base_revision, sourceVersion: args.source_version,
-    });
-    return { baseVersion, sourceVersion };
-  }));
+  }, args => call(() => docs.sources.associate(session, args.document_id, {
+    requestId: args.request_id, sourceId: args.source_id, linked: args.linked,
+    baseVersion: args.base_revision, sourceVersion: args.source_version,
+  }, 'receipt')));
 }

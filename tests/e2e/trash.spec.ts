@@ -177,9 +177,16 @@ test('separate batches require parent-first restore and a trashed entry can stil
   await button(page, 'Agent 接入').click();
   await expect(dialog(page).getByText('原入口在回收站', { exact: true })).toBeVisible();
   await expect(dialog(page).locator('a[href^="#doc/"]')).toHaveCount(0);
-  page.once('dialog', prompt => prompt.accept());
+  const id = agent.authorize().id;
+  let message = '';
+  page.once('dialog', async prompt => {
+    message = prompt.message();
+    await prompt.accept();
+  });
   await button(page, '撤销').click();
   await expect(dialog(page).getByText('已撤销')).toBeVisible();
+  expect(message).toContain('Atlas reader · ' + id.slice(0, 8));
+  expect(message).toContain('全部文档、资料、模板和规则');
   await page.keyboard.press('Escape');
   await button(page, '恢复「Atlas」').click();
   await expect(dialog(page)).toContainText('没有受影响的连接');

@@ -219,6 +219,28 @@ test.describe('local model', () => {
       return inputs.map(text => /猫|喵/.test(text) ? [1, 0] : [0, 1]);
     },
   } });
+  test('load more keeps all 56 distinct hits as the local index fills', async ({ page, library }) => {
+    const { add, url } = library;
+    const ids = Array.from({ length: 56 }, (_, i) => add('Atlas ' + i, 'Case ' + i).id);
+    await page.goto(url + '/#search');
+    await query(page).fill('Atlas');
+    await page.getByLabel('结合本机语义搜索').check();
+    await button(page, '搜索').click();
+    await expect(results(page)).toContainText('部分内容尚无可用的语义索引');
+    await expect(rows(page)).toHaveCount(20);
+    const more = results(page).getByRole('button', { name: '加载更多' });
+    await more.click();
+    await expect(rows(page)).toHaveCount(40);
+    await more.click();
+    await expect(rows(page)).toHaveCount(ids.length);
+    const links = await rows(page).getByRole('link', { name: '打开最新版' }).evaluateAll(
+      items => items.map(link => link.getAttribute('href')).sort());
+    expect(links).toEqual(ids.map(id => '#doc/' + id).sort());
+    await expect(more).toHaveCount(0);
+    await button(page, '搜索').click();
+    await expect(results(page)).toContainText('已结合全文和本机语义搜索');
+  });
+
   test('semantic matches are opt-in and model failure leaves text results', async ({ page, library }) => {
     const { add, url } = library;
     add('动物', '喵喵叫');

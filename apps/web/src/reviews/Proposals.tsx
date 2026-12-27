@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { ProposalView, ReviewDecision } from '@prism/contracts';
 import { RequestError } from '@/documents/api';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { reviewRequest, useReviewList } from './api';
 
@@ -16,7 +17,7 @@ function Preview({ item }: { item: ProposalView }) {
   const time = new Date(createdAt);
   return <>
     <div className="flex flex-wrap justify-between gap-2 text-xs text-muted">
-      <bdi>{t('agents.author', { name: agentName })}</bdi>
+      <bdi>{t('agents.author', { name: agentLabel(agentName, item.agentId) })}</bdi>
       <time dateTime={time.toISOString()}>{time.toLocaleString(language)}</time>
     </div>
     <h2 className="mt-2 font-semibold text-ink">{item.kind === 'child' ? t('proposals.child', { title: item.title }) :
@@ -85,7 +86,7 @@ export function Proposals({ refresh, expired, updated }: Props) {
 
   function decide(item: ProposalView, decision: ReviewDecision['decision']) {
     if (busy || retry || (decision === 'accept' && !item.canAccept)) return;
-    if (window.confirm(t('proposals.' + decision + 'Prompt', { name: item.agentName }))) {
+    if (window.confirm(t('proposals.' + decision + 'Prompt', { name: agentLabel(item.agentName, item.agentId) }))) {
       void send({ id: item.id, body: { requestId: crypto.randomUUID(), baseVersion: item.baseVersion, decision } });
     }
   }

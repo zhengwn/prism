@@ -9,6 +9,7 @@ import { openMemoryStorage } from '../../packages/database/dist/index.js';
 interface Library {
   url: string;
   docs: Documents;
+  agents: Agents;
   owner: string;
   agent: AgentSession;
   atlas: LibraryPage;
@@ -47,7 +48,7 @@ const test = base.extend<{ library: Library }>({
       docs.tree.apply(owner, quote.id, 'permissions', {
         baseVersion, treeVersion, agentId: reader.connection.id, setting: 'none', requestId: randomUUID(),
       });
-      await use({ url, docs, owner, agent, atlas, boreal, notes, quote, add });
+      await use({ url, docs, agents, owner, agent, atlas, boreal, notes, quote, add });
     } finally {
       await context.close();
       app.server.closeAllConnections();
@@ -102,6 +103,82 @@ test('owner previews a whole branch, cancels, then accepts expanded access witho
   expect(() => docs.read(agent, notes.id)).toThrow('missing');
 });
 
+test('move preview separates new file readers from unchanged source access and rechecks approval on narrow screens', async ({ page, library }) => {
+  const { url, docs, agents, owner, agent, atlas, boreal, notes } = library;
+  const { id: reader } = agent.authorize();
+  // A same-name connection outside the move is absent from the changes list.
+  agents.create(owner, { name: '读者 B', rootId: boreal.parentId! });
+  const name = 'report'.repeat(20) + '.txt';
+  const file = docs.attachments.upload(owner, { id: randomUUID(), name, size: 1, offset: 0 }, Buffer.from('x'));
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), title: '试验记录', text: '核对', baseVersion: 0, documentId: notes.id, documentVersion: 1,
+  });
+  docs.write(owner, notes.id, { requestId: randomUUID(), baseVersion: 1, uploadIds: [file.id],
+    citation: { sourceId: source.id, snapshot: 1, locator: '第 1 页' } });
+  await page.goto(url + '/#doc/' + boreal.id);
+  const dialog = await preview(page);
+  await expect(dialog.getByText(/共含 1 个文档附件，关联或引用 1 份独立资料/)).toBeVisible();
+  await expect(dialog.getByText('读者 B · ' + reader.slice(0, 8), { exact: true }).first()).toBeVisible();
+  await expect(dialog.getByText('该连接将能读取以下文档附件')).toBeVisible();
+  await expect(dialog.getByText(name)).toBeVisible();
+  await expect(dialog.getByRole('link', { name: /试验记录/ })).toHaveAttribute('href', '#source/' + source.id);
+  await expect(dialog.getByText('关联并引用 · 无权限')).toBeVisible();
+  await dialog.getByRole('checkbox').check();
+  docs.sources.grant(owner, source.id, {
+    requestId: randomUUID(), baseVersion: 1, sourceVersion: docs.sources.permissions(owner, source.id).sourceVersion,
+    agentId: reader, access: 'read',
+  });
+  await dialog.getByRole('button', { name: '确认移动' }).click();
+  await dialog.getByRole('button', { name: '重新预览' }).click();
+  await expect(dialog.getByText('关联并引用 · 只读')).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: '确认移动' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  expect(() => docs.read(agent, notes.id)).toThrow('missing');
+
+  agents.create(owner, { name: '审核', rootId: atlas.id, access: 'suggest' });
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.getByRole('button', { name: 'Move document' }).click();
+  await dialog.getByRole('button', { name: 'Expand 项目' }).click();
+  await dialog.getByRole('radio', { name: 'Atlas' }).check();
+  await dialog.getByRole('button', { name: 'Preview move' }).click();
+  await expect(dialog.getByText('No access → Suggest only').first()).toBeVisible();
+  await expect(dialog.getByText('Linked and cited · Read only')).toBeVisible();
+  await expect(dialog.getByText('Linked and cited · No access')).toBeVisible();
+  expect(await dialog.evaluate(node => [...node.querySelectorAll('fieldset'), node]
+    .every(item => item.scrollWidth <= item.clientWidth))).toBe(true);
+});
+
+test('create access is distinguished from adding snapshots in the overview and both permission dialogs', async ({ page, library }) => {
+  const { url, docs, agents, owner, boreal } = library;
+  const { connection } = agents.create(owner, { name: '收录员', rootId: boreal.id, access: 'create' });
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: '手册', text: '原文', documentId: boreal.id, documentVersion: 1,
+  });
+  const label = '只读（新增权限不含追加快照）';
+  await page.goto(url + '/#doc/' + boreal.id);
+  await page.getByRole('button', { name: 'Agent 接入' }).click();
+  const dialog = page.getByRole('dialog');
+  const row = dialog.getByRole('group', { name: '收录员 · ' + connection.id.slice(0, 8) });
+  await row.getByRole('button', { name: '当前授权' }).click();
+  await expect(row.getByRole('region')).toContainText('可见入口 · 读取和新增');
+  await expect(row.getByRole('region')).toContainText(label);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '文档权限' }).click();
+  await dialog.getByRole('combobox').selectOption(connection.id);
+  await dialog.getByRole('radio', { name: '无权限' }).check();
+  await expect(dialog.getByRole('checkbox', { name: /手册/ })).toHaveAccessibleName(new RegExp(label));
+  await page.keyboard.press('Escape');
+  await page.goto(url + '/#source/' + source.id);
+  await page.getByRole('button', { name: '资料权限' }).click();
+  await dialog.getByLabel('Agent 连接').selectOption(connection.id);
+  const level = dialog.getByLabel('资料访问权限');
+  await expect(level).toHaveValue('create');
+  await expect(level.locator('option:checked')).toHaveText(label);
+});
+
 test('a changed subtree requires a fresh preview and acceptance, then a lost reply retries only once', async ({ page, library }) => {
   const { url, docs, agent, boreal, add } = library;
   await page.goto(url + '/#doc/' + boreal.id);
@@ -111,7 +188,7 @@ test('a changed subtree requires a fresh preview and acceptance, then a lost rep
   await accept.check();
   const later = add('后加入的复盘', boreal.id);
   await confirm.click();
-  await expect(dialog.getByRole('alert')).toContainText('文档或权限已变化');
+  await expect(dialog.getByRole('alert')).toContainText('文档、资料关联、快照或权限已变化');
   expect(() => docs.read(agent, later.id)).toThrow('missing');
   await dialog.getByRole('button', { name: '重新预览' }).click();
   await expect(dialog.getByText(later.title)).toBeVisible();

@@ -193,6 +193,68 @@ test('the passage budget reports partial recall and a second pass finishes the r
   expect([...indexed, ...fake.calls.slice(1).flat()]).toEqual(['大文档', ...lines, cause]);
 });
 
+test('paging a partial search leaves new semantic hits for a fresh search', async () => {
+  const fake = model();
+  const { docs, page } = fixture(fake);
+  const literal = page(query, '');
+  const match = page('已索引的线索', evidence);
+  const lines = Array.from({ length: 100 }, (_, i) => '合成记录 ' + i);
+  const late = page('后续线索', [...lines, cause].join('\n\n'));
+  const first = await docs.discovery.run(owner, { ...hybrid, limit: 1 });
+  expect(first).toMatchObject({ semantic: 'partial', total: 2, items: [{ id: literal.id }], next: expect.any(String) });
+  const next = { ...hybrid, cursor: first.next };
+  fake.calls.length = 0;
+  const second = await docs.discovery.run(owner, next);
+  expect(second).toMatchObject({ semantic: 'partial', total: 2, items: [{ id: match.id }], next: null });
+  expect(fake.calls).toEqual([[query]]);
+  expect(await docs.discovery.run(owner, next)).toEqual(second);
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({
+    semantic: 'ready', total: 3, items: [{ id: literal.id }, { id: late.id }, { id: match.id }],
+  });
+  await expect(docs.discovery.run(owner, next)).rejects.toThrow('cursor_changed');
+});
+
+test('an unchanged result list survives indexing progress and model fallback between pages', async () => {
+  const fake = model();
+  let offline = false;
+  const { docs, page } = fixture({
+    ...fake,
+    async embed(texts) {
+      if (offline) throw new Error('offline');
+      return fake.embed(texts);
+    },
+  });
+  page(query, '');
+  const other = page(query + '？', '');
+  page('无关记录', Array.from({ length: 100 }, (_, i) => '合成记录 ' + i).join('\n\n'));
+  const request = { ...hybrid, limit: 1 };
+  const first = await docs.discovery.run(owner, request);
+  expect(first).toMatchObject({ semantic: 'partial', total: 2, next: expect.any(String) });
+  const next = { ...request, cursor: first.next };
+  expect(await docs.discovery.run(owner, request)).toEqual({ ...first, semantic: 'ready' });
+  const second = await docs.discovery.run(owner, next);
+  expect(second).toMatchObject({ semantic: 'ready', items: [{ id: other.id }], next: null });
+  offline = true;
+  expect(await docs.discovery.run(owner, next)).toEqual({ ...second, semantic: 'unavailable' });
+});
+
+test('a change in semantic ordering invalidates the cursor even if the same items still match', async () => {
+  let changed = false;
+  const { docs, page } = fixture({
+    key: 'changing-query',
+    async embed(texts) {
+      return texts.map(text => direction(changed && text === query ? evidence : text));
+    },
+  });
+  const first = page('复盘', cause);
+  const second = page('记录', evidence);
+  const result = await docs.discovery.run(owner, { ...hybrid, limit: 1 });
+  expect(result).toMatchObject({ total: 2, items: [{ id: first.id }], next: expect.any(String) });
+  changed = true;
+  await expect(docs.discovery.run(owner, { ...hybrid, cursor: result.next })).rejects.toThrow('cursor_changed');
+  expect(await docs.discovery.run(owner, hybrid)).toMatchObject({ total: 2, items: [{ id: second.id }, { id: first.id }] });
+});
+
 test('a malformed passage batch keeps lexical matches and never seeds the next search with invalid vectors', async () => {
   const fake = model();
   const { docs, page, storage } = fixture({

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { snapshotPath, type Citation } from '@prism/contracts';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { readSource, SourceError } from '@/sources/api';
 import { Attachments } from '@/sources/Attachments';
@@ -43,7 +44,7 @@ function Snapshot({ citation, expired, close }: Props & { close: () => void }) {
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-lg bg-sidebar p-3 text-xs leading-5">
             <dt>{t('sources.author')}</dt><dd><bdi>{data.author || t('sources.unspecified')}</bdi></dd>
             <dt>{t('sources.published')}</dt><dd><bdi>{data.published || t('sources.unspecified')}</bdi></dd>
-            <dt>{t('reading.collector')}</dt><dd>{data.agentName ? t('agents.author', { name: data.agentName }) : t('sources.owner')}</dd>
+            <dt>{t('reading.collector')}</dt><dd>{data.agentName ? t('agents.author', { name: agentLabel(data.agentName, data.collectorId) }) : t('sources.owner')}</dd>
             <dt>{t('reading.time')}</dt><dd>{new Date(data.collectedAt).toLocaleString(language)}</dd>
             {data.url && <><dt>{t('sources.url')}</dt><dd><bdi dir="ltr">{data.url}</bdi></dd></>}
           </dl>

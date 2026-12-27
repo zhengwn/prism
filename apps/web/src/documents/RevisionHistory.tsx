@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, Copy, GitCompareArrows, History, RotateC
 import {
   restoreReasonLimit, type HistoricalPage, type LibraryPage, type RestoreRevision, type RevisionList,
 } from '@prism/contracts';
+import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
 import { listRevisions, readRevision, RequestError, restoreRevision } from './api';
 import { Metadata } from './Metadata';
@@ -63,7 +64,7 @@ function Timeline({ current, version, expired, username }: Props) {
               </div>
               <p className="my-1 truncate font-medium text-ink">{entry.title}</p>
               <p className="wrap-anywhere text-xs leading-5 text-muted">
-                {entry.agentName ? t('agents.author', { name: entry.agentName }) : username}
+                {entry.agentName ? t('agents.author', { name: agentLabel(entry.agentName, entry.authorId) }) : username}
                 {' · '}{new Date(entry.updatedAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en', {
                   dateStyle: 'short', timeStyle: 'short',
                 })}

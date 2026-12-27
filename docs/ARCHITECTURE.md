@@ -64,7 +64,7 @@ Agent → /mcp → API Key 或 OAuth 访问令牌 → Agents → Documents
 | `POST /api/v1/documents/:id/restore` | 提交 requestId、baseVersion、较早的 sourceVersion 及可选单行 reason（最多 500 个 UTF-16 码元）。成功返回新增的修订 |
 | `GET /api/v1/documents/:id/permissions` | 返回基准版号、库内树版本以及每条有效连接的上限、本页设置、实际权限、继承来源、跟随后代与例外分支 |
 | `POST /api/v1/documents/:id/permissions` | 提交 agentId、setting、requestId、baseVersion 和 treeVersion。setting 为 inherit、none、read 或 write |
-| `POST /api/v1/documents/:id/move/preview` | 提交新 parentId，顶层用 null。返回新旧位置、子树规模、权限变化、保留的显式例外、是否扩大及 previewToken |
+| `POST /api/v1/documents/:id/move/preview` | 提交新 parentId，顶层用 null。返回新旧位置、子树规模、权限变化、保留的显式例外、附件和独立资料影响、是否扩大及 previewToken |
 | `POST /api/v1/documents/:id/move` | 提交 parentId、requestId、baseVersion、treeVersion、previewToken、acceptExpansion。事务内重算，发生扩大时必须明确同意 |
 
 - 首版标题去掉两端空白，最多 200 个 UTF-16 码元。正文最多 512 KiB，按 UTF-8 计算，直接保存源码。渲染过程不回写正文。Markdown 预览使用 react-markdown 和 remark-gfm，禁用原始 HTML 和图片自动请求，外部网页链接须主动点击。
@@ -128,8 +128,8 @@ Agent → /mcp → API Key 或 OAuth 访问令牌 → Agents → Documents
 | `POST /api/v1/search` | 所有者查询当前文档与资料。请求体使用 [SearchRequest](../packages/contracts/src/search.ts)，默认每页 20 条，最多 50 条，允许空条件浏览 |
 
 - Web 和 MCP 的 prism_search 共用 [Search](../packages/core/src/search.ts)。先计算该连接可见的在用文档与独立资料 ID，再做关系过滤和 FTS5 召回。rootId、tag、property 只用于文档。属性名与值按规范化后的精确值匹配，未填写、未验证、不适用与没有该属性分别处理。related 查文档的出入链接、当前关联和引用的资料，或由资料回查使用它的文档。关系的两端都要有权限。
-- [SQLite 投影](../packages/database/src/search.ts)先遮盖内部目标，再按 NFKC 和小写将每个 Unicode 码点编码为独立 token。空白分词后的短语全部命中才入选。标题、Markdown、标签、属性和资料标题、出处、作者、发布时间、正文参与检索。按授权后的局部字段和文字匹配度重排，无全库词频。结果保留版本、片段和可用的段落定位。路径遇到不可见的祖先即停止。游标校验条件、访问者和可见结果，过期返回 cursor_changed。
-- [语义检索](../packages/core/src/semantic.ts)默认关闭。非空查询选择 hybrid 且有本机配置时，按标题和分行正文片段计算余弦相似度，取每个对象最相关的片段，阈值 0.65。每次模型等待前后重新核对会话、权限和当前版本。缓存用内容摘要识别片段，不把迟到向量绑定到新修订。文本优先，混合检索的 semantic 状态区分 off、disabled、partial、ready 和 unavailable。模型故障回退离线结果。部署与重建见[运维说明](OPERATIONS.md#检索和本机向量化)。
+- [SQLite 投影](../packages/database/src/search.ts)先遮盖内部目标，再按 NFKC 和小写将每个 Unicode 码点编码为独立 token。空白分词后的短语全部命中才入选。标题、Markdown、标签、属性和资料标题、出处、作者、发布时间、正文参与检索。按授权后的局部字段和文字匹配度重排，无全库词频。结果保留版本、片段和可用的段落定位。路径遇到不可见的祖先即停止。游标绑定查询条件、库、访问者和排序后的完整可见命中。单纯语义状态变化不打断翻页，命中或顺序改变返回 cursor_changed。
+- [语义检索](../packages/core/src/semantic.ts)默认关闭。非空查询选择 hybrid 且有本机配置时，按标题和分行正文片段计算余弦相似度，取每个对象最相关的片段，阈值 0.65。每次模型等待前后重新核对会话、权限和当前版本。缓存用内容摘要识别片段，不把迟到向量绑定到新修订。翻页重新计算查询向量，仅使用已有内容向量。只有新查询才补齐未索引片段。文本优先，混合检索的 semantic 状态区分 off、disabled、partial、ready 和 unavailable。模型故障回退离线结果。部署与重建见[运维说明](OPERATIONS.md#检索和本机向量化)。
 
 ## 子树回收站
 
@@ -161,7 +161,7 @@ Schema 11 保存资料、只追加的快照、独立授权、文档关联、固�
 | `POST /api/v1/uploads/:id` | name、size、offset 和 application/octet-stream，顺序分块上传，重复块须内容相同 |
 | `GET /api/v1/attachments/:id` | 按逻辑 ID 核验可读性与完整性，以二进制附件下载，禁止内联执行 |
 
-- 收录需标题和至少一项依据（HTTP(S) 链接、正文或文件）。服务不抓取链接。查重先过滤权限，再比对去片段的规范链接，缺链接时按去首尾空白的原文和作者，再缺原文时按排序后的文件摘要列表。追加快照必须明确指定已有资料和基准版本。原样重试返回首次结果。
+- 收录需标题和至少一项依据（HTTP(S) 链接、正文或文件）。服务不抓取链接。查重先过滤权限，再比对去片段的规范链接，缺链接时按去首尾空白的原文和作者，再缺原文时按每版所有绑定文件排序后的摘要列表，保留相同摘要的出现次数。纯附件查重按可见快照的实际绑定核对，兼容旧版仅记录新增文件摘要的快照，无需改写历史。追加快照必须明确指定已有资料和基准版本。原样重试返回首次结果。
 - 独立收录初始私有。从文档首次收录复制当时有效授权一次。后续资料读取独立检查，文档移动、挂载和解除均不扩权。收紧文档权限时展示跟随该设置的分支上仍有独立权限的关联或引用资料，可选 syncSourceIds，按 sourceVersion 防止过期确认，只能降低同一连接的权限。
 - 文档创建或修订可用 uploadIds 绑定附件，用 citation 追加一条带 sourceId、snapshot、locator 的引文，可选 quote 必须逐字出现在可读快照。后续修订继承全套引文与文件，恢复从指定历史版复制。读取按资料权限隐藏整条引文，不能访问的资料不参与搜索、关联计数或反向列表。Agent 无权通过文件 ID 读取已经不在当前文档上的历史附件。
 - 默认每个附件 64 MiB，按 PRISM_MAX_ATTACHMENT_BYTES 调整。单块不超过 512 KiB，单版至多 16 个文件、100 条引文。上传标识限当前进程和提交者，一小时未活动失效。完整文件按 SHA-256 存储在 attachments 目录，逻辑绑定随快照或修订提交。保留历史，不自动删除已完成的对象。备份恢复校验全部历史绑定文件。
@@ -184,7 +184,8 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 - [core 文档树](../packages/core/src/tree.ts)从上到下计算实际权限。最近的显式规则优先，继承没有来源时无权。write 受连接和当前 OAuth 令牌范围限制。显式 none 阻断上级授权，后代仍可另行授权。权限和移动不产生正文修订，也不会改变固定版本的正文。
 - 每次 Agent 操作只先读同库的 ID、父子关系及该连接规则，筛出可见 ID，再取标题、正文和搜索片段。当前实现按库内文档总数线性计算可见范围。可见父页才能成为导航上级。目录、hasChildren、游标、写入和请求重放按当前授权判断。与[逐次鉴权原则](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request)一致。
-- 文档新增、移动、连接新增或撤销、显式规则变化会递增库内树版本。移动预览绑定库、目标、树版本、预览结果和子树每一页的版号。进程重启后未提交的预览失效。预览过期返回 409 stale_preview，缺少必要的扩大确认返回 400。位置变化、树版本、请求结果在同一事务提交。已提交请求可原样重试，跨操作复用标识返回 409 request_reused。
+- 文档新增、移动、连接新增或撤销、显式规则变化会递增库内树版本。移动预览统计当前文档附件和去重后的独立资料，按受影响连接展示文件名、关联或引用关系及独立资料权限。
+- 提交移动时复核库、目标、树版本和预览结果。另逐页核对版号与资料关联，逐份核对相关资料的快照版号和全部有效授权，即使文档或连接未列入变更清单也会核对。其他资料单独更新不影响本次预览。进程重启后未提交的预览失效。预览过期返回 409 stale_preview，缺少必要的扩大确认返回 400。位置变化、树版本、请求结果在同一事务提交。已提交请求可原样重试，跨操作复用标识返回 409 request_reused。
 
 ## 本机 Agent 接入
 
@@ -193,6 +194,7 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 | 入口 | 身份 | 行为 |
 | --- | --- | --- |
 | `GET /api/v1/agents` | 所有者 | 返回当前库连接列表与当前实例的 MCP 地址，不返回密钥或摘要 |
+| `GET /api/v1/agents/:id/scope` | 所有者 | 按有效连接查看当前文档入口、显式例外和继承数量、独立资料权限、获准模板及已发布规则。已撤销或不存在的连接返回 404。OAuth 令牌可进一步限制操作 |
 | `POST /api/v1/agents` | 所有者 | 指定 name、rootId 和 access。权限为 read、create、write 或独立的 suggest，缺省为 read。创建后返回一次完整的 apiKey |
 | `POST /api/v1/agents/:id/rotate` | 所有者 | 仅 API Key 连接可替换密钥，连接 ID 不变，原密钥失效 |
 | `POST /api/v1/agents/:id/revoke` | 所有者 | 删除有效凭据摘要，保留撤销时间、身份和历史署名 |
@@ -227,10 +229,12 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 | `prism_upload_attachment` | create 或 write 连接。按 upload_id、name、size、offset、base64 暂存一块，后续写入用 upload_ids 绑定 |
 | `prism_collect_source` | 在有新增权的 document_id、document_version 下以 request_id 首次收录 |
 | `prism_append_source` | 连接和资料均有修订权时，按 source_id、base_version、request_id 追加完整快照 |
-| `prism_link_source` | 可修订目标文档且可读资料时，按 base_revision、source_version 和 request_id 修改关联 |
+| `prism_link_source` | 可修订目标文档且可读资料时，按 base_revision、source_version 和 request_id 修改关联。重试重新鉴权后返回首次操作的 baseVersion 和 sourceVersion |
 | `prism_create_document` | create 或 write 连接。request_id、parent_id、body，可选 title、tags、properties、template、upload_ids、citation。指定模板的 id 和 version 时可省略 body，使用初始正文和模板名称。省略标题时取去除首尾空白后的首行，最多 80 个 Unicode 码点。未使用模板且正文全为空白时必须给出标题。父文档必须在范围内 |
 | `prism_suggest_document` | 仅建议连接。request_id、document_id、base_revision 和 proposal。child 提供 title、body，paragraph 提供 anchor_id、body。成功返回 pending 与 submissionId，不返回正式链接 |
 | `prism_update_document` | 仅 write 连接。request_id、document_id、base_revision、changes。支持追加 upload_ids、citation，改 title、tags、properties，用 body 的 op=append 追加 text 或 op=replace_paragraph 按 anchor_id 替换一个段落 |
+
+新提交的 MCP 关联与解除请求把生效后的两项版号同事务写入重试记录。旧记录未存这两项版号，重放时仍返回当前可见版号。两者都不重复执行。Web 关联接口始终返回当前列表。
 
 列表与搜索支持 limit、cursor，统一搜索返回 items 和 next，其他列表使用 nextCursor。越界与不存在返回相同的 unavailable。重复请求标识换内容返回 request_conflict，过期写入返回 revision_conflict。位置消失返回 anchor_missing。已知版号的读取先校验当前可见性，再核对版号，最后解析位置。源版号未变但可见正文或引用列表改变时，旧游标返回 cursor_changed，应从头重新读取。按连接和令牌的操作上限开放工具。core 另行校验目标页的实际权限，可读但禁止相应写入时返回 forbidden。更完整的协议、版本定位和建议模式见[目标草案](design/mcp.md)。本机实例不得作为公网服务。
 

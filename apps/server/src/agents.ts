@@ -39,6 +39,8 @@ export function registerAgents(app: FastifyInstance, agents: Agents, documents: 
       return reply.code(503).send({ error: 'unavailable' });
     });
     api.get('/', async request => ({ endpoint: origin() + '/mcp', items: agents.list(owner(request)) }));
+    api.get<{ Params: { id: string } }>('/:id/scope', async request =>
+      documents.tree.agentScope(owner(request), request.params.id));
     api.post('/', { bodyLimit: 4096 }, async (request, reply) =>
       reply.code(201).send(agents.create(owner(request), request.body)));
     api.post<{ Params: { id: string } }>('/:id/rotate', async request =>

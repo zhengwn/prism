@@ -43,6 +43,78 @@ function client({ agents, root, owner }: Library, access = 'suggest') {
 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+test('same-name connections have separate scope, attribution and revocation even on narrow screens', async ({ page, library }) => {
+  const { docs, owner, root, url, add } = library;
+  const a = client(library, 'write');
+  const b = client(library, 'write');
+  const label = (id: string) => '审阅助手 · ' + id.slice(0, 8);
+  const first = add('Report', root.id);
+  docs.write(a.actor, first.id, { baseVersion: 1, requestId: randomUUID(), append: 'Tested' });
+  const extra = add('Boreal');
+  const permissions = docs.tree.permissions(owner, extra.id);
+  docs.tree.apply(owner, extra.id, 'permissions', {
+    requestId: randomUUID(), agentId: a.id, setting: 'read', baseVersion: 1, treeVersion: permissions.treeVersion,
+  });
+  const source = docs.sources.write(owner, null, {
+    title: 'Report PDF', text: 'Synthetic', baseVersion: 0, requestId: randomUUID(), documentId: extra.id, documentVersion: 1,
+  });
+  const skill = { name: 'Review checklist', description: 'Review', body: 'Check the evidence.' };
+  const published = docs.skills.write(owner, null, {
+    ...skill, requestId: randomUUID(), action: 'publish', agentIds: [a.id], baseVersion: 0,
+  });
+  docs.skills.write(owner, published.id, {
+    ...skill, name: 'Private draft', requestId: randomUUID(), action: 'draft', baseVersion: 1,
+  });
+  await page.goto(url + '/#changes');
+  const author = page.getByRole('combobox', { name: '修改者' });
+  await expect(author.getByRole('option', { name: 'Agent · ' + label(a.id) })).toHaveCount(1);
+  await expect(author.getByRole('option', { name: 'Agent · ' + label(b.id) })).toHaveCount(1);
+  await author.selectOption(a.id);
+  await expect(page.locator('article li')).toHaveCount(1);
+  await expect(page.locator('article li')).toContainText(label(a.id));
+  await button(page, 'Agent 接入').click();
+  const panel = page.getByRole('dialog');
+  const row = (id: string) => panel.getByRole('group', { name: label(id), exact: true });
+  await row(a.id).getByRole('button', { name: '当前授权' }).click();
+  const scope = panel.getByRole('region', { name: '当前授权' });
+  await expect(scope).toContainText('可读文档 · 3 篇');
+  await expect(scope).toContainText('1 篇子页继承');
+  await expect(scope).toContainText('Review checklist · ' + published.id.slice(0, 8) + ' · 发布版 1');
+  await expect(scope).not.toContainText('Private draft');
+  await expect(scope.getByRole('link', { name: /Report PDF/ })).toHaveAttribute('href', '#source/' + source.id);
+  await expect(scope.getByRole('link', { name: /Boreal/ })).toHaveAttribute('href', '#doc/' + extra.id);
+  docs.tree.apply(owner, extra.id, 'permissions', {
+    requestId: randomUUID(), agentId: a.id, setting: 'inherit', baseVersion: 1,
+    treeVersion: docs.tree.permissions(owner, extra.id).treeVersion,
+  });
+  await button(page, '刷新授权').click();
+  await expect(scope).toContainText('可读文档 · 2 篇');
+  await expect(scope).not.toContainText('Boreal');
+  await expect(scope).toContainText('Report PDF');
+  await row(b.id).getByRole('button', { name: '当前授权' }).click();
+  await expect(scope).toContainText('独立资料 · 0 份');
+  await expect(scope).toContainText('已发布给此连接的规则 · 0 条');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await button(page, 'Agent connections').click();
+  await row(a.id).getByRole('button', { name: 'Current access' }).click();
+  await expect(row(a.id)).toContainText('Independent sources · 1');
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const prompt = page.waitForEvent('dialog');
+  const revoke = row(a.id).getByRole('button', { name: 'Revoke' }).click();
+  const confirmation = await prompt;
+  const message = confirmation.message();
+  await confirmation.accept();
+  await revoke;
+  expect(message).toContain(label(a.id));
+  await expect(row(a.id)).toContainText('Revoked');
+  await expect(row(a.id).getByRole('region')).toHaveCount(0);
+  expect(() => a.actor.authorize()).toThrow('unauthorized');
+  expect(docs.read(b.actor, root.id).title).toBe('Atlas');
+});
+
 test('the home list includes deep pages once and change filters compare exactly the selected previous and next revisions', async ({ page, library }) => {
   const { docs, root, add, owner, url } = library;
   const parent = add('发布验证', root.id);
@@ -148,9 +220,13 @@ test('suggest-only API keys show their distinct capability and a retry accepts a
   expect(response.request().postDataJSON()).toEqual({ rootId: root.id, access: 'suggest', name: '计划助手' });
   const key = await response.json() as IssuedKey;
   expect(key.connection).toMatchObject({ access: 'read', suggestOnly: true });
+  const agentLabel = '计划助手 · ' + key.connection.id.slice(0, 8);
+  await expect(dialog).toContainText(agentLabel);
   await expect(dialog.getByText(/权限上限为仅建议/)).toBeVisible();
   await button(page, '已保存密钥').click();
   await expect(dialog.getByText(/权限上限为仅建议/)).toBeVisible();
+  await button(page, '当前授权').click();
+  await expect(dialog.getByRole('region')).toContainText('可见入口 · 仅建议');
   await page.keyboard.press('Escape');
   await page.route('https://example.invalid/**', route => route.abort());
   const actor = agents.authenticate(key.apiKey);
@@ -164,6 +240,7 @@ test('suggest-only API keys show their distinct capability and a retry accepts a
     await route.abort();
   });
   await page.getByRole('link', { name: '建议审核', exact: true }).click();
+  await expect(page.locator('article li')).toContainText(agentLabel);
   await expect(page.locator('article pre')).toContainText('example.invalid');
   await expect(page.locator('article img')).toHaveCount(0);
   page.on('dialog', dialog => dialog.accept());

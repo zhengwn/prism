@@ -295,6 +295,109 @@ test('moving a subtree requires explicit expansion approval and preserves except
   expect((await get(boreal.id, '/revisions')).json().items).toHaveLength(3);
 });
 
+test('move previews distinguish current document files from independently authorized linked and cited sources', async () => {
+  const { storage, writer, boreal, atlas, add, change } = await fixture();
+  const owner = storage.auth.owner()!.id;
+  const docs = new Documents(storage.documents);
+  const agents = new Agents(storage.agents);
+  const actor = agents.authenticate(writer.apiKey);
+  const reviewer = agents.create(owner, { name: 'A', access: 'suggest', rootId: atlas.id });
+  const review = agents.authenticate(reviewer.apiKey);
+  const leaf = await add('记录', boreal.id);
+  const hidden = await add('例外', boreal.id);
+  await change(hidden.id, writer, 'none');
+  const upload = (name: string) => docs.attachments.upload(owner, {
+    id: randomUUID(), name, size: 1, offset: 0,
+  }, Buffer.from('a')).id;
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: '依据', text: '仅限核对', uploadIds: [upload('source.txt')],
+    documentId: leaf.id, documentVersion: 1,
+  });
+  const citation = { sourceId: source.id, snapshot: 1, locator: 'p.1', quote: '仅限核对' };
+  docs.write(owner, boreal.id, { requestId: 'cite', baseVersion: 1, citation });
+  const child = docs.write(owner, leaf.id, {
+    requestId: 'both', baseVersion: 1, citation, uploadIds: [upload('notes.txt')],
+  });
+  const exception = docs.write(owner, hidden.id, { requestId: 'hidden', baseVersion: 1, uploadIds: [upload('hidden.txt')] });
+  const preview = () => docs.tree.preview(owner, boreal.id, { parentId: atlas.id });
+  const move = (plan: MovePreview) => docs.tree.apply(owner, boreal.id, 'move', moveInput(plan, true));
+  expect(() => docs.tree.preview(actor, boreal.id, { parentId: atlas.id })).toThrow('forbidden');
+  const initial = preview();
+  expect(initial).toMatchObject({ attachments: 2, sources: 1, expands: true });
+  const row = (plan: MovePreview, id: string, agentId = writer.connection.id) =>
+    plan.changes.find(item => item.agentId === agentId && item.document.id === id);
+  expect(row(initial, boreal.id)).toMatchObject({
+    attachments: [], sources: [{ id: source.id, linked: false, cited: true, access: 'none' }],
+  });
+  expect(row(initial, leaf.id)).toMatchObject({
+    attachments: [{ name: 'notes.txt' }], sources: [{ id: source.id, title: '依据', linked: true, cited: true, access: 'none' }],
+  });
+  expect(row(initial, hidden.id)).toMatchObject({ before: 'none', after: 'none', attachments: [{ name: 'hidden.txt' }] });
+  expect(row(initial, hidden.id, reviewer.connection.id)).toMatchObject({ before: 'none', after: 'read', suggestOnly: true });
+  expect(JSON.stringify(initial)).not.toMatch(/仅限核对|source\.txt|sha256/);
+
+  const { baseVersion, sourceVersion } = docs.sources.linked(owner, leaf.id);
+  docs.sources.associate(owner, leaf.id, { requestId: 'detach', baseVersion, sourceVersion, sourceId: source.id, linked: false });
+  expect(() => move(initial)).toThrow('stale_preview');
+  const detached = preview();
+  expect(row(detached, leaf.id)?.sources).toMatchObject([{ linked: false, cited: true }]);
+  docs.sources.grant(owner, source.id, {
+    requestId: 'grant', baseVersion: 1, sourceVersion: docs.sources.permissions(owner, source.id).sourceVersion,
+    agentId: reviewer.connection.id, access: 'read',
+  });
+  expect(() => move(detached)).toThrow('stale_preview');
+  const granted = preview();
+  expect(row(granted, leaf.id, reviewer.connection.id)?.sources).toMatchObject([{ access: 'read' }]);
+  docs.sources.write(owner, source.id, { requestId: 'append', baseVersion: 1, title: '依据', text: '更新' });
+  expect(() => move(granted)).toThrow('stale_preview');
+  const updated = preview();
+  docs.write(owner, leaf.id, { requestId: 'new-file', baseVersion: 2, uploadIds: [upload('later.txt')] });
+  expect(() => move(updated)).toThrow('stale_preview');
+  expect(() => docs.attachments.file(actor, child.attachments![0]!.id)).toThrow('missing');
+  const final = preview();
+  expect(final.attachments).toBe(3);
+  docs.sources.write(owner, null, { requestId: 'unrelated', baseVersion: 0, title: '其他项目', text: '独立记录' });
+  const grants = docs.sources.permissions(owner, source.id);
+  move(final);
+  expect(docs.attachments.file(actor, child.attachments![0]!.id).name).toBe('notes.txt');
+  expect(() => docs.attachments.file(actor, exception.attachments![0]!.id)).toThrow('missing');
+  expect(docs.read(actor, leaf.id).citations).toBeUndefined();
+  expect(() => docs.sources.read(actor, source.id)).toThrow('missing');
+  expect(docs.read(review, leaf.id).citations).toEqual([citation]);
+  expect(docs.sources.permissions(owner, source.id)).toEqual(grants);
+});
+
+test.each(['link', 'grant'])('move confirmation checks every related source %s even if the visible totals stay the same', async kind => {
+  const { storage, writer, top, boreal, atlas, add, change } = await fixture();
+  const owner = storage.auth.owner()!.id;
+  const docs = new Documents(storage.documents);
+  const { connection } = new Agents(storage.agents).create(owner, { name: 'Same access', rootId: top.id });
+  const hidden = await add('Private branch', boreal.id);
+  const leaf = await add('Inherited exception', hidden.id);
+  await change(hidden.id, writer, 'none');
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: 'Report', text: 'Evidence', documentId: boreal.id, documentVersion: 1,
+  });
+  function link(linked: boolean) {
+    const { baseVersion, sourceVersion } = docs.sources.linked(owner, leaf.id);
+    docs.sources.associate(owner, leaf.id, { requestId: randomUUID(), sourceId: source.id, baseVersion, sourceVersion, linked });
+  }
+  link(true);
+  const preview = () => docs.tree.preview(owner, boreal.id, { parentId: atlas.id });
+  const before = preview();
+  expect(before.expands).toBe(true);
+  expect(before.sources).toBe(1);
+  expect(before.changes.some(item => item.document.id === leaf.id || item.agentId === connection.id)).toBe(false);
+  if (kind === 'link') link(false);
+  else docs.sources.grant(owner, source.id, {
+    requestId: randomUUID(), baseVersion: 1, sourceVersion: docs.sources.permissions(owner, source.id).sourceVersion,
+    agentId: connection.id, access: 'none',
+  });
+  expect(preview().sources).toBe(1);
+  expect(() => docs.tree.apply(owner, boreal.id, 'move', moveInput(before, true))).toThrow('stale_preview');
+  expect(docs.read(owner, boreal.id).parentId).toBe(top.id);
+});
+
 test('editing a descendant without renaming it invalidates an earlier permission expansion preview', async () => {
   const { add, post, edit, writer, atlas, boreal, preview, call } = await fixture();
   const leaf = await add('测试记录', boreal.id);
