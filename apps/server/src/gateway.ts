@@ -44,6 +44,18 @@ export function serverPort(env: NodeJS.ProcessEnv) {
   return port;
 }
 
+// The local Web container listens on its internal port. Docker can publish
+// it on a different loopback port, which is the one readers must see.
+export function containerWebPort(env: NodeJS.ProcessEnv) {
+  const value = env.PRISM_CONTAINER_WEB_PORT;
+  if (value === undefined) return undefined;
+  if (env.PRISM_SERVER_CONTAINER !== '1' || env.PRISM_CONTAINER_GATEWAY === '1'
+      || env.PRISM_HTTPS_ORIGIN !== undefined || !/^[1-9]\d{0,4}$/.test(value) || Number(value) > 65535) {
+    throw new Error('Invalid PRISM_CONTAINER_WEB_PORT.');
+  }
+  return Number(value);
+}
+
 // Export jobs use only the configured origin, never request headers or proxy credentials.
 export function readingOrigin(port: number, httpsOrigin?: string, vite = false) {
   if (httpsOrigin !== undefined) return checkedOrigin(httpsOrigin);

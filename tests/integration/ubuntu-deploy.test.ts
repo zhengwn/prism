@@ -46,11 +46,13 @@ test('default verification server exposes only loopback Web and no gateway or MC
   const { prism } = result.services;
   expect(prism).not.toHaveProperty('network_mode');
   expect(prism.ports).toEqual(['127.0.0.1:18788:8787']);
-  expect(prism.environment).toEqual({ PRISM_SERVER_DATA_DIR: '/data/instance' });
+  expect(prism.environment).toEqual({ PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_CONTAINER_WEB_PORT: '18788' });
   expect(prism.volumes).toEqual(['verification-data:/data']);
   expect(prism.pull_policy).toBe('never');
   expect(result['x-prism']).toMatchObject({ mode: 'local', mcp: 'false', oauth: 'false' });
-  expect(render('--port', '29700').services.prism.ports).toEqual(['127.0.0.1:29700:8787']);
+  const custom = render('--port', '29700').services.prism;
+  expect(custom.ports).toEqual(['127.0.0.1:29700:8787']);
+  expect(custom.environment.PRISM_CONTAINER_WEB_PORT).toBe('29700');
 });
 
 test('automatic HTTPS shares only the network namespace and enables MCP independently', () => {
@@ -68,6 +70,7 @@ test('automatic HTTPS shares only the network namespace and enables MCP independ
   expect(volumes.gateway.external).toBe(true);
   const enabled = render(...managed, '--mcp');
   expect(enabled.services.prism.environment.PRISM_GATEWAY_MCP).toBe('1');
+  expect(enabled.services.prism.environment).not.toHaveProperty('PRISM_CONTAINER_WEB_PORT');
   expect(enabled.services.prism.environment).not.toHaveProperty('PRISM_OAUTH_CLIENTS');
 });
 
@@ -95,6 +98,7 @@ test('host proxy keeps public and upstream ports distinct and registers exact OA
   expect(Object.keys(result.services)).toEqual(['prism']);
   const { prism } = result.services;
   expect(prism.network_mode).toBe('host');
+  expect(prism.environment).not.toHaveProperty('PRISM_CONTAINER_WEB_PORT');
   expect(prism).not.toHaveProperty('ports');
   expect(prism.environment).toMatchObject({
     PRISM_CONTAINER_GATEWAY: '1', PRISM_GATEWAY_MCP: '1', PRISM_HTTPS_ORIGIN: 'https://prism.test:8443',

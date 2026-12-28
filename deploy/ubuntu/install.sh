@@ -89,7 +89,7 @@ cert_directory() {
 snapshot_directory() {
     while :; do
         directory_input '快照目录的绝对路径（包含 snapshot.sqlite 和 sha256）'
-        case "$answer" in *','*|*':'*) ;; /*)
+        case "$answer" in */.|*/..) ;; /*)
             if [ -d "$answer" ] && [ ! -L "$answer" ] &&
                 regular_file "$answer/snapshot.sqlite" && regular_file "$answer/sha256" &&
                 [ ! -L "$answer/attachments" ] &&
@@ -98,7 +98,7 @@ snapshot_directory() {
                 return
             fi ;;
         esac
-        say '请检查快照目录和文件类型，不要使用符号链接。不会自动改为新建空库。'
+        say '请检查快照目录和文件类型，不要使用符号链接或以 /.、/.. 结尾的路径。不会自动改为新建空库。'
     done
 }
 oauth_client() {
@@ -555,9 +555,9 @@ main() {
     esac
     [ "${#checksum}" = 64 ] && [ "${#manifest}" = 64 ] || fail '请使用 GitHub Release 附件中的 install.sh。'
 
-    tag=v0.9.0
+    tag=v0.9.1
     # Compose project names cannot contain version dots.
-    project=prism-v0-9-0
+    project=prism-v0-9-1
     folder=prism-$tag
     case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
     cd -P "$HOME"

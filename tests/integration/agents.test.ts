@@ -993,6 +993,37 @@ test('MCP snapshot links use the service address and preserve the untrusted sour
   expect(await call(apiKey, 'prism_read_source', args)).toMatchObject({ url, snapshotUrl: path + '2', text: '修订证据' });
 });
 
+test('a continuation keeps a pinned historical source and rechecks its current view and grants', async () => {
+  const { issue, root, call, owner, docs } = await fixture();
+  const { apiKey, connection } = issue('read');
+  const stamp = (baseVersion: number) => ({ requestId: randomUUID(), baseVersion });
+  const upload = docs.attachments.upload(owner, {
+    id: randomUUID(), name: 'original.txt', size: 1, offset: 0,
+  }, Buffer.from('x'));
+  const { id } = docs.sources.write(owner, null, {
+    ...stamp(0), title: 'Original', text: '🧪原件', documentId: root.id, documentVersion: 1, uploadIds: [upload.id],
+  });
+  const attachment = docs.sources.read(owner, id).attachments[0]!;
+  docs.sources.write(owner, id, {
+    ...stamp(1), title: 'Revision', text: '新版', removeAttachmentIds: [attachment.id],
+  });
+  const tool = 'prism_read_source';
+  const first = await call(apiKey, tool, { source_id: id, snapshot: 1, max_chars: 1 });
+  expect(first).toMatchObject({ text: '🧪', version: 1, currentVersion: 2, attachments: [attachment] });
+  const next = { source_id: id, cursor: first.nextCursor };
+  expect(await call(apiKey, tool, next)).toMatchObject({
+    text: '原件', version: 1, currentVersion: 2, attachments: [attachment], snapshotUrl: first.snapshotUrl, nextCursor: null,
+  });
+  expect(await call(apiKey, tool, { ...next, snapshot: 2 })).toEqual({ code: 'cursor_changed' });
+  expect(await call(apiKey, tool, { source_id: id })).toMatchObject({ text: '新版', version: 2, attachments: [] });
+  docs.sources.write(owner, id, { ...stamp(2), title: 'Current', text: '再次修订' });
+  expect(await call(apiKey, tool, next)).toEqual({ code: 'cursor_changed' });
+  const { sourceVersion, baseVersion } = docs.sources.permissions(owner, id);
+  docs.sources.grant(owner, id, { ...stamp(baseVersion), sourceVersion, agentId: connection.id, access: 'none' });
+  expect(await call(apiKey, tool, next)).toEqual({ code: 'unavailable' });
+  expect(await call(apiKey, 'prism_read_attachment', { attachment_id: attachment.id, offset: 0 })).toEqual({ code: 'unavailable' });
+});
+
 test('MCP browser URLs round-trip as internal citations only for this instance and include offline pins', async () => {
   const { issue, call, root, storage, owner, app, headers, docs } = await fixture();
   const { apiKey } = issue('write');

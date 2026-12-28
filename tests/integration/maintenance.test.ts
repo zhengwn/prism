@@ -388,6 +388,7 @@ test('schema 3 requires a backed-up upgrade and replays the original owner reque
   db.close();
   expect(() => openStorage(dir)).toThrow(/db:upgrade/);
   const folder = upgradeStorage(dir)!;
+  expect(fs.statSync(join(folder, 'snapshot.sqlite')).mode & 0o777).toBe(0o600);
   const backup = new Database(join(folder, 'snapshot.sqlite'), { readOnly: true });
   expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
   backup.close();

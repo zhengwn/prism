@@ -4,11 +4,13 @@
 
 Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Markdown、核对引文、比较和恢复修订，也可以授权 Agent 通过 MCP 检索资料、提交建议或直接修订文档。
 
-**[Prism v0.9.0 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.0)可在 Ubuntu 上部署。** 工程版本为 [`0.9.0`](package.json)，与 `/health` 返回值一致。已通过 [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)。[1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)仍在进行，个人电脑关机后不同厂商的云端 Agent 能否接续工作，尚待真实客户端验收。
+**[Prism v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1)可在 Ubuntu 上部署。** 工程版本为 [`0.9.1`](package.json)，与 `/health` 返回值一致，沿用 Schema 16。[0.9.1 修正与验收](docs/PLAN-0.9.1.md)涵盖 Docker 本机阅读链接、MCP 历史快照续读和备份恢复权限。
+
+[0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已完成。[1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)仍在进行，个人电脑关机后不同厂商的云端 Agent 能否接续工作，尚待真实客户端验收。
 
 ## 在 Ubuntu 上验证远程 MCP
 
-**要保留旧验证包的资料，请先[备份旧库](docs/DEPLOY-VERIFY.md#从旧验证包迁移)，首次安装 v0.9.0 时选择恢复。** 新版本使用独立数据卷。
+**从 v0.9.0 或旧验证包迁移时，请先[备份并停止旧实例](docs/DEPLOY-VERIFY.md#从旧版本迁移)。** v0.9.1 使用独立数据卷，首次安装时在向导中选择从备份恢复。
 
 在装有 Docker 和 Compose v2 的 Ubuntu 服务器（AMD64 或 ARM64）上，登录私有 SSH 终端，运行最新版[安装向导](docs/DEPLOY-VERIFY.md#交互安装)。
 
@@ -22,7 +24,7 @@ curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh 
 
 无参数进入向导，带部署参数直接安装。无终端自动化部署请使用 `--non-interactive`。全新安装默认仅在本机提供 Web，MCP 关闭。服务版不会自动导入桌面数据。
 
-[固定使用 v0.9.0 的安装脚本](https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh) · [下载包与校验文件](https://github.com/zhengwn/prism/releases/tag/v0.9.0) · [自动化安装](docs/DEPLOY-VERIFY.md#参数式安装)
+[固定使用 v0.9.1 的安装脚本](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) · [下载包与校验文件](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · [自动化安装](docs/DEPLOY-VERIFY.md#参数式安装)
 
 初次使用可跟着[上手教程](docs/USER-GUIDE.md)写一篇项目复盘。接入 Agent 时可参考[资料收录、关联、固定引文与重试示例](docs/design/mcp.md#资料收录与引文示例)。
 
@@ -65,7 +67,7 @@ Agent 从搜索或写入结果取得版号后，可以在 `prism_read_document` 
 
 ## 首次登录与恢复访问
 
-使用 Ubuntu 安装向导时，优先用向导显示的设置码。需要重新生成或找回密码时，在私有终端进入 `$HOME/prism-v0.9.0`，分别运行 `sh prism.sh setup` 或 `sh prism.sh recover`。
+使用 Ubuntu 安装向导时，优先用向导显示的设置码。需要重新生成或找回密码时，在私有终端进入 `$HOME/prism-v0.9.1`，分别运行 `sh prism.sh setup` 或 `sh prism.sh recover`。
 
 下表用于源码及仓库自带的 Compose 部署。启动服务后，在另一终端的项目根目录运行对应命令。源码部署须使用与服务相同的 `PRISM_SERVER_DATA_DIR`。
 
@@ -163,7 +165,9 @@ pnpm licenses:check
 
 [第五阶段复审](docs/PLAN-1.0.0.md#core-拆分复审)补齐 Core 权限隔离、写入回执校验和模块边界检查。[第六阶段](docs/SEARCH-QUALITY.md)用 128 道合成题改进中文检索。[6.3 交接复审](docs/SEARCH-QUALITY.md#交接复审)核对原文定位、引文预算和资料撤权。[大库复审](docs/PERFORMANCE.md#复审后的测量)覆盖最多 5 万篇文档、10 万份资料和 50 万条修订，补测了并发读取、回滚、深层检索和变更记录筛选。
 
-[本机专项验收](docs/RELEASE-ACCEPTANCE.md)覆盖浏览器、数据恢复、容器和持续读写。双 Node 回归、Chromium、数据库升级与回退、隔离 HTTPS 和容器演练的结果按构建分别记录在[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。[容量基线](docs/PLAN-1.0.0.md#本机容量基线)给出合成数据、复验命令和测量范围。远端 CI 结果请单独查看 [GitHub Actions](https://github.com/zhengwn/prism/actions)。工程版本按[版本规则](docs/ROADMAP.md#版本规则)单独调整。
+[本机专项验收](docs/RELEASE-ACCEPTANCE.md)覆盖浏览器、数据恢复、容器和持续读写。双 Node 回归、Chromium、数据库升级与回退、隔离 HTTPS 和容器演练的结果按构建分别记录在[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。[容量基线](docs/PLAN-1.0.0.md#本机容量基线)给出合成数据、复验命令和测量范围。
+
+上一版的 [v0.9.0 CI](https://github.com/zhengwn/prism/actions/runs/52255522044) 已通过。[发布后复审](docs/PLAN-0.9.0.md#发布后复审)记录了当时发现的问题。本版请查阅 [v0.9.1 验收记录](docs/PLAN-0.9.1.md)，并按对应提交核对 [GitHub Actions](https://github.com/zhengwn/prism/actions)。工程版本按[版本规则](docs/ROADMAP.md#版本规则)单独调整。
 
 ## 许可证
 

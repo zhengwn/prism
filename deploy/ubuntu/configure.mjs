@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const caddy = 'caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0';
 const gatewayDir = '/run/prism-gateway';
-const project = 'prism-v0-9-0';
+const project = 'prism-v0-9-1';
 const dnsName = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function port(value) {
@@ -60,7 +60,7 @@ export function compose(options, arch) {
   if (arch !== 'amd64' && arch !== 'arm64') throw new Error('Unsupported platform');
   const volumes = { 'verification-data': { external: true, name: project + '_verification-data' } };
   const prism = {
-    image: 'prism-local:v0.9.0-' + arch, platform: 'linux/' + arch, pull_policy: 'never',
+    image: 'prism-local:v0.9.1-' + arch, platform: 'linux/' + arch, pull_policy: 'never',
     restart: 'unless-stopped', init: true, volumes: ['verification-data:/data'],
     environment: { PRISM_SERVER_DATA_DIR: '/data/instance' },
     healthcheck: { interval: '10s', timeout: '6s', retries: 8, start_period: '10s',
@@ -69,6 +69,7 @@ export function compose(options, arch) {
   const services = { prism };
   if (!origin) {
     prism.ports = ['127.0.0.1:' + publicPort + ':8787'];
+    prism.environment.PRISM_CONTAINER_WEB_PORT = String(publicPort);
   } else {
     volumes.gateway = { external: true, name: project + '-gateway' };
     prism.volumes.push('gateway:' + gatewayDir + ':ro');

@@ -5,7 +5,7 @@ import { backupStorage, inspectStorage, rehearseBackup, rebuildSearchIndex, rest
 import { migrateAttachments } from '@prism/core';
 import { dataDirectory, serverStorage } from './storage.js';
 import { s3FromEnv } from './s3.js';
-import { readingOrigin } from './gateway.js';
+import { containerWebPort, readingOrigin, serverPort } from './gateway.js';
 
 const [action, ...args] = process.argv.slice(2);
 if (action === 'check' && !args.length) {
@@ -18,6 +18,8 @@ if (action === 'check' && !args.length) {
   restoreStorage(resolve(args[0]), resolve(args[1]));
   console.log('Verified and restored to a new directory. Previous sessions and codes revoked.');
 } else if (action === 'export' && (!args.length || (args.length === 1 && args[0] === '--vite'))) {
+  const port = containerWebPort(process.env) ?? serverPort(process.env);
+  const origin = readingOrigin(port, process.env.PRISM_HTTPS_ORIGIN, args[0] === '--vite');
   const root = exportDirectory(process.env.PRISM_EXPORT_DIR ?? '', [
     dataDirectory(), fileURLToPath(new URL('../../web/dist/', import.meta.url)),
   ]);
@@ -25,7 +27,6 @@ if (action === 'check' && !args.length) {
   try {
     const owner = storage.auth.owner();
     if (!owner) throw new Error('Missing owner.');
-    const origin = readingOrigin(Number(process.env.PRISM_SERVER_PORT ?? 8787), process.env.PRISM_HTTPS_ORIGIN, args[0] === '--vite');
     console.log(publishMarkdown(storage.documents, owner.id, root, true, origin));
   } catch (error) {
     // eslint-disable-next-line preserve-caught-error -- Never print underlying filesystem paths from the maintenance command.

@@ -138,7 +138,7 @@ test('shows retry only while the service is unavailable', async ({ page }) => {
   await page.goto(url);
   await expect(page.getByRole('status')).toHaveText('无法连接服务');
   await page.route('**/health', route => route.fulfill({
-    status: 503, json: { service: 'prism', status: 'unavailable', version: '0.9.0' },
+    status: 503, json: { service: 'prism', status: 'unavailable', version: '0.9.1' },
   }), { times: 1 });
   await page.getByLabel('重新检查服务').click();
   await expect(page.getByRole('status')).toHaveText('数据库不可用');

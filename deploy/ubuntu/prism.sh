@@ -4,7 +4,7 @@ set -eu
 umask 077
 unset CDPATH ENV BASH_ENV
 cd -P "$(dirname "$0")"
-project=prism-v0-9-0
+project=prism-v0-9-1
 gateway="$project-gateway"
 volume="${project}_verification-data"
 fail() { printf 'Prism: %s\n' "$*" >&2; exit 1; }
@@ -46,7 +46,7 @@ verify_certs() {
 check_image() {
     sha256sum --check --strict --status CONTENTS.sha256 || fail '部署文件校验失败。'
     arch=$(cat architecture)
-    image="prism-local:v0.9.0-$arch"
+    image="prism-local:v0.9.1-$arch"
     platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
     [ "$platform" = "linux/$arch" ] || fail '请使用与 Docker 主机架构匹配的安装包。'
     existing=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
@@ -171,14 +171,23 @@ setup() { compose exec -T prism node apps/server/dist/owner.js setup; }
 prepare_snapshot() {
     # The operator's uid need not be the image's uid. Only change ownership
     # on a disposable copy, never on the supplied read-only snapshot.
-    [ -f "$restore/snapshot.sqlite" ] && [ -f "$restore/sha256" ] || fail '缺少完整快照。'
-    [ ! -L "$restore/snapshot.sqlite" ] && [ ! -L "$restore/sha256" ] && [ ! -L "$restore/attachments" ] ||
-        fail '请提供不含符号链接的快照。'
+    for f in snapshot.sqlite sha256; do
+        [ -f "$restore/$f" ] && [ ! -L "$restore/$f" ] && [ -s "$restore/$f" ] ||
+            fail 'snapshot.sqlite 和 sha256 必须是非空普通文件，不能是符号链接。'
+    done
+    [ ! -L "$restore/attachments" ] && { [ ! -e "$restore/attachments" ] || [ -d "$restore/attachments" ]; } ||
+        fail '快照中的 attachments 必须是目录，不能是符号链接。'
+    # Docker parses --mount as CSV. Quote the entire source= field and
+    # double embedded quotes, keeping spaces inside the same shell argument.
+    mount_source="source=$restore"
+    case "$restore" in
+        *','*|*'"'*) mount_source=$(printf '%s\n' "$mount_source" | sed 's/"/""/g; 1s/^/"/; $s/$/"/') ;;
+    esac
     stage=$(docker volume create)
     [ -n "$stage" ] || fail '无法创建恢复临时卷。'
     trap 'docker volume rm "$stage" >/dev/null' EXIT
     docker run --rm --network none --read-only --user 0:0 --pull never \
-        --mount "type=bind,source=$restore,target=/input,readonly" -v "$stage:/stage" "$image" sh -ec '
+        --mount "type=bind,$mount_source,target=/input,readonly" -v "$stage:/stage" "$image" sh -ec '
         cd /input
         cp -a snapshot.sqlite sha256 /stage/
         if [ -d attachments ]; then cp -a attachments /stage/; fi
@@ -234,7 +243,13 @@ start() {
         [ "$#" -ge 2 ] || fail '请提供快照的绝对路径。'
         restore=$2
         shift 2
-        case "$restore" in *','*|*':'*) fail '快照目录路径无效。' ;; /*) ;; *) fail '请提供快照的绝对路径。' ;; esac
+        # A trailing slash makes a symlink look like its target to test -L.
+        while [ "$restore" != / ] && [ "${restore%/}" != "$restore" ]; do restore=${restore%/}; done
+        case "$restore" in
+            */.|*/..) fail '快照目录路径无效。' ;;
+            /*) ;;
+            *) fail '请提供快照的绝对路径。' ;;
+        esac
         [ -d "$restore" ] && [ ! -L "$restore" ] || fail '快照目录无效。'
     elif [ -e .restore-pending ] || [ -L .restore-pending ]; then
         fail '上次恢复未完成。请再次指定 --restore 和完整参数。确认放弃且未创建卷时可用 cancel-restore。'
