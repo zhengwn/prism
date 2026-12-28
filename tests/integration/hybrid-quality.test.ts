@@ -19,8 +19,13 @@ function fixture(embedding: EmbeddingProvider) {
   return { ...app, page };
 }
 
-test('a long first body leaves cold-start coverage for later documents and independent sources within 96 texts', () => {
-  const stats = JSON.parse(execFileSync(process.execPath, ['scripts/measure-hybrid.mjs'], { encoding: 'utf8' }));
+// The child runs the entire fallback matrix in addition to the ranking
+// examples. Bound the synchronous child itself on slower shared runners.
+test('hybrid search covers later items within 96 texts and preserves paged offline results', { timeout: 30_000 }, () => {
+  const stats = JSON.parse(execFileSync(process.execPath, ['scripts/measure-hybrid.mjs'], {
+    encoding: 'utf8', timeout: 25_000,
+  }));
+  expect(stats.fallback).toEqual({ comparisons: 450, pages: 1242 });
   expect(stats.coverage.first).toEqual({
     semantic: 'partial', titles: ['维护手册', '值班手记'], embedded: 96, maxBatch: 16,
   });
