@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createConnection } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,6 +78,33 @@ test('the local launcher refuses production and container environments', () => {
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('unavailable in production and containers');
+  }
+});
+
+test('the local launcher closes a pending browser preconnection on shutdown', { timeout: 20_000 }, async () => {
+  const child = spawn(process.execPath, ['scripts/dev-admin.mjs'], {
+    env: { NODE_ENV: 'test', PRISM_DEV_PORT: '0' },
+  });
+  try {
+    const [output] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10_000) });
+    const address = String(output).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (!address) throw new Error('Missing loopback test address');
+    const idle = createConnection({ host: '127.0.0.1', port: Number(new URL(address).port) });
+    try {
+      await once(idle, 'connect', { signal: AbortSignal.timeout(2000) });
+      // Make sure the server has processed connections while the first
+      // socket is still open without a request, as with browser preconnect.
+      const response = await fetch(address + '/health', { signal: AbortSignal.timeout(2000) });
+      expect(response.status).toBe(200);
+      await response.text();
+      const exited = once(child, 'exit', { signal: AbortSignal.timeout(4000) });
+      child.kill('SIGTERM');
+      expect(await exited).toEqual([0, null]);
+    } finally {
+      idle.destroy();
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }
 });
 

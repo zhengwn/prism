@@ -31,7 +31,12 @@ try {
   const address = await app.listen({ host: '127.0.0.1', port });
   console.log('Prism local test instance (in memory):', address);
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => { void app.close(); });
+    process.once(signal, () => {
+      // A browser can leave a speculative socket open after closing its
+      // tab. This disposable in-memory server has no writes to drain.
+      void app.close();
+      app.server.closeAllConnections();
+    });
   }
 } catch (error) {
   await app.close();
