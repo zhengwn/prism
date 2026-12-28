@@ -1,6 +1,6 @@
 import rateLimit from '@fastify/rate-limit';
 import { referencePath, snapshotPath } from '@prism/contracts';
-import { AgentError, type Agents, type Documents } from '@prism/core';
+import { AgentError, type Agents, type LibraryServices } from '@prism/core';
 import { documentHandler } from '@prism/mcp';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { trustedOrigin } from './auth.js';
@@ -11,7 +11,11 @@ function owner(request: FastifyRequest) {
   return request.ownerId;
 }
 
-export function registerAgents(app: FastifyInstance, agents: Agents, documents: Documents, version: string,
+type AgentServices = Parameters<typeof documentHandler>[1] & {
+  tree: Pick<LibraryServices['tree'], 'agentScope'>;
+};
+
+export function registerAgents(app: FastifyInstance, agents: Agents, library: AgentServices, version: string,
     origins: { api(): string; web(): string }, oauth?: ReturnType<typeof registerOAuth>, httpsOrigin?: string) {
   function trusted(request: FastifyRequest) {
     return (httpsOrigin || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip))
@@ -33,7 +37,7 @@ export function registerAgents(app: FastifyInstance, agents: Agents, documents: 
     });
     api.get('/', async request => ({ endpoint: origins.api() + '/mcp', items: agents.list(owner(request)) }));
     api.get<{ Params: { id: string } }>('/:id/scope', async request =>
-      documents.tree.agentScope(owner(request), request.params.id));
+      library.tree.agentScope(owner(request), request.params.id));
     api.post('/', { bodyLimit: 4096 }, async (request, reply) =>
       reply.code(201).send(agents.create(owner(request), request.body)));
     api.post<{ Params: { id: string } }>('/:id/rotate', async request =>
@@ -80,7 +84,7 @@ export function registerAgents(app: FastifyInstance, agents: Agents, documents: 
         }
         if (request.method !== 'POST') return reply.header('Allow', 'POST').code(405).send();
         const base = origins.web() + '/';
-        const handle = documentHandler(version, documents, session, {
+        const handle = documentHandler(version, library, session, {
           document: (id, revision, anchor) => {
             const path = referencePath(id, revision, anchor);
             return { url: base + path, referencePath: path };

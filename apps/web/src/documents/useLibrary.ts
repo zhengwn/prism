@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { metadataFields, type LibraryPage, type Template, type TrashPreview } from '@prism/contracts';
+import { metadataFields, type LibraryPage, type PageWithAncestors, type Template, type TrashPreview } from '@prism/contracts';
 import type { useSession } from '@/auth/useSession';
 import { useLanguage } from '@/hooks/useLanguage';
-import { readPath, RequestError, savePage } from './api';
+import type { SourceFormState } from '@/sources/SourceEditor';
+import { readPath, readRevision, RequestError, savePage } from './api';
 import { useEvidenceDraft } from './useEvidenceDraft';
 import type { Draft } from './Editor';
 
 function route() {
   const key = window.location.hash.slice(1);
   return /^search(?:\/(?:document|source)\/[a-zA-Z0-9_-]{1,128})?$/.test(key)
-    || /^skills(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(key)
-    || key === 'changes' || key === 'proposals' || key === 'trash' || key === 'sources' || key.startsWith('sources/') || key.startsWith('source/')
+    || /^(?:skills|storage)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(key)
+    || key === 'changes' || key === 'proposals' || key === 'maintenance' || key === 'trash'
+    || key === 'sources' || key.startsWith('sources/') || key.startsWith('source/')
     || key === 'new' || key.startsWith('new/') || key.startsWith('doc/')
     || /^oauth\/[a-zA-Z0-9_-]{1,128}$/.test(key) ? key : 'home';
 }
@@ -37,20 +39,19 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   const [drafts, setDrafts] = useState(() => withNewDraft({}, key));
   const [saving, setSaving] = useState(false);
   const [trashAction, setTrashAction] = useState<Pick<TrashPreview, 'id' | 'operation'>>();
+  const trashGuard = useRef<(() => boolean) | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
-  const [loaded, setLoaded] = useState<{ key: string; path: LibraryPage[]; error?: string }>();
-  const showPath = useCallback((key: string, path: LibraryPage[]) => {
+  const retry = useCallback(() => setRefresh(n => n + 1), []);
+  const [loaded, setLoaded] = useState<{ key: string; target?: PageWithAncestors; error?: string }>();
+  const showPath = useCallback((key: string, target: PageWithAncestors) => {
     setLoaded(current => {
-      if (current?.key !== key) return { key, path };
       // A replay returns the original revision. A concurrent read may also finish out of order.
-      return { key, path: path.map((item, i) => {
-        const known = current.path[i];
-        return known?.id === item.id && known.version > item.version ? known : item;
-      }) };
+      const known = current?.key === key ? current.target : undefined;
+      return { key, target: known?.page.id === target.page.id && known.page.version > target.page.version ? known : target };
     });
   }, []);
   const expired = useCallback(() => { void run('session'); }, [run]);
-  const evidence = useEvidenceDraft(expired, () => setRefresh(n => n + 1));
+  const evidence = useEvidenceDraft(expired, retry);
   const leaveEvidence = evidence.leave;
   const hasEvidenceDraft = Boolean(evidence.draft);
   const [mode, id, section, number, ...extra] = key.split('/');
@@ -66,16 +67,23 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   const sources = mode === 'sources' || mode === 'source';
   const searching = mode === 'search';
   const skills = mode === 'skills';
-  const formDirty = useRef(false);
+  const storage = mode === 'storage';
+  const formDirty = useRef<SourceFormState>(false);
+  const [sendingSource, setSendingSource] = useState(false);
   // Keep the template editor separate from the page editor, which may unmount
   // during a refresh (for example if another tab temporarily trashes the page).
   const [templates, setTemplates] = useState<{ apply?: (item: Template) => void }>();
   const templateGuard = useRef<(() => boolean) | undefined>(undefined);
-  const setFormDirty = useCallback((dirty: boolean) => { formDirty.current = dirty; }, []);
+  const setFormDirty = useCallback((state: SourceFormState) => {
+    formDirty.current = state;
+    setSendingSource(state === 'sending');
+  }, []);
   const creating = mode === 'new';
   const target = (mode === 'doc' || creating) && id ? id : null;
-  const path = loaded?.key === key ? loaded.path : [];
-  const page = creating ? undefined : path.at(-1);
+  const detail = loaded?.key === key ? loaded.target : undefined;
+  const ancestors = detail?.ancestors ?? [];
+  const path = detail ? [...ancestors, { id: detail.page.id, title: detail.page.title }] : [];
+  const page = creating ? undefined : detail?.page;
   const draft = Object.hasOwn(drafts, key) ? drafts[key] : undefined;
   // A lost response may be our own successful write. Keep the original request retryable.
   const latest = draft && page && !saving && draft.problem !== 'saveFailed'
@@ -104,8 +112,10 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   useEffect(() => {
     const navigate = () => {
       const next = route();
-      if (next !== key && (templateGuard.current?.() === false || !leaveEvidence()
-          || (formDirty.current && !window.confirm(t(skills ? 'skills.discard' : 'sources.discard'))))) {
+      const form = formDirty.current;
+      const warning = skills ? 'skills.discard' : form === 'unknown' ? 'sources.abandon' : 'sources.discard';
+      if (next !== key && (form === 'sending' || templateGuard.current?.() === false || trashGuard.current?.() === false
+          || !leaveEvidence() || (form && !window.confirm(t(warning))))) {
         history.replaceState(null, '', '#' + key);
         return;
       }
@@ -121,7 +131,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
       setLoaded(current => {
         if (current?.key === next) return current;
         const [mode, id] = next.split('/');
-        return mode === 'doc' && current?.key.startsWith('doc/') && current.path.at(-1)?.id === id
+        return mode === 'doc' && current?.key.startsWith('doc/') && current.target?.page.id === id
           ? { ...current, key: next } : undefined;
       });
       window.scrollTo(0, 0);
@@ -144,35 +154,37 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   useEffect(() => {
     if (!target) return;
     const controller = new AbortController();
-    void readPath(target, controller.signal).then(items => {
+    void readPath(target, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      showPath(key, items);
+      showPath(key, result);
       // Reveal ancestors on navigation, without reopening a manually collapsed branch on refresh.
       if (revealed.current === key) return;
       revealed.current = key;
       setExpanded(current => {
         const next = new Set(current);
-        for (const item of creating ? items : items.slice(0, -1)) next.add(item.id);
+        for (const item of result.ancestors) next.add(item.id);
+        if (creating) next.add(result.page.id);
         return next;
       });
     }, error => {
       if (controller.signal.aborted) return;
       const reason = error instanceof RequestError ? error.reason : 'unavailable';
       if (reason === 'expired') expired();
-      setLoaded(current => reason === 'unavailable' && current?.key === key && current.path.length
+      setLoaded(current => reason === 'unavailable' && current?.key === key && current.target
         ? { ...current, error: 'refreshFailed' }
-        : { key, path: [], error: reason === 'missing' ? 'missing' : 'loadFailed' });
+        : { key, error: reason === 'missing' ? 'missing' : 'loadFailed' });
     });
     return () => controller.abort();
   }, [key, target, creating, refresh, expired, showPath]);
 
   useEffect(() => {
     if (revision !== undefined) return;
-    const title = draft?.title || page?.title || t(key === 'changes' || key === 'proposals' ? key + '.title' :
+    const title = draft?.title || page?.title || t(key === 'changes' || key === 'proposals' || key === 'maintenance' ? key + '.title' :
+      storage ? (key === 'storage' ? 'storage.title' : 'storage.uses') :
       skills ? 'skills.title' : searching ? 'search.title' : key === 'trash' ? 'trash.title' :
       sources ? 'sources.library' : oauth ? 'oauth.title' : creating ? 'pages.new' : 'pages.library');
     document.title = title + ' · Prism';
-  }, [draft?.title, page?.title, creating, key, oauth, revision, skills, sources, searching, t]);
+  }, [draft?.title, page?.title, creating, key, oauth, revision, skills, storage, sources, searching, t]);
 
   function toggle(item: string) {
     setExpanded(previous => {
@@ -214,7 +226,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
       forget();
       if (route() === key) {
         const destination = 'doc/' + result.id;
-        showPath(destination, [...(creating ? path : path.slice(0, -1)), result]);
+        showPath(destination, { ancestors: creating ? path : ancestors, page: result });
         if (creating) location.replace('#' + destination);
       }
       setRefresh(n => n + 1);
@@ -225,8 +237,21 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
           change({ ...input, problem: 'duplicate' });
           return;
         }
+        // The creation may already have been revised by another client. The
+        // committed first version is the common ancestor, even after several lost replies.
+        let base = error.latest;
+        if (base.version !== 1) {
+          try {
+            base = await readRevision(base.id, 1, new AbortController().signal);
+          } catch (failure) {
+            if (failure instanceof RequestError && failure.reason === 'expired') expired();
+            else change({ ...draft, problem: 'saveFailed' });
+            return;
+          }
+        }
         setDrafts(all => {
-          const updated = { ...all, [destination]: input };
+          if (all[destination]) return { ...all, [key]: { ...input, problem: 'duplicate' } };
+          const updated = { ...all, [destination]: { ...input, base } };
           delete updated[key];
           return updated;
         });
@@ -234,7 +259,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
         setRefresh(n => n + 1);
       } else if (error instanceof RequestError && error.latest) {
         change({ ...input, ...(draft.base && { base: draft.base }) });
-        if (route() === key) showPath(key, [...path.slice(0, -1), error.latest]);
+        if (route() === key) showPath(key, { ancestors, page: error.latest });
       } else if (error instanceof RequestError && error.reason === 'expired') expired();
       else change({ ...draft, problem: error instanceof RequestError && error.reason === 'invalid' ? 'invalid' : 'saveFailed' });
     } finally {
@@ -243,7 +268,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
   }
 
   return {
-    evidence, trashAction, setTrashAction, templates, setTemplates, templateGuard,
+    evidence, trashAction, setTrashAction, trashGuard, templates, setTemplates, templateGuard,
     trashSaved: () => {
       setTrashAction(undefined);
       setRefresh(n => n + 1);
@@ -251,7 +276,7 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
         location.hash = trashAction.operation === 'trash' ? 'trash' : 'doc/' + trashAction.id;
       }
     },
-    skills, sources, searching, setFormDirty, formDirty, key, page, path, drafts, draft, latest, dirty, saving, creating, refresh, expired, oauth, mcp, revision, anchorId,
+    skills, sources, storage, searching, setFormDirty, formDirty, sendingSource, key, page, path, drafts, draft, latest, dirty, saving, creating, refresh, expired, oauth, mcp, revision, anchorId,
     moved: () => {
       revealed.current = null;
       setRefresh(n => n + 1);
@@ -259,12 +284,12 @@ export function useLibrary({ run, session }: ReturnType<typeof useSession>) {
     restored: (result: LibraryPage) => {
       setRefresh(n => n + 1);
       if (route() === key && page) {
-        showPath(key, [...path.slice(0, -1), result]);
+        showPath(key, { ancestors, page: result });
         location.hash = 'doc/' + page.id;
       }
     },
     error: loaded?.key === key ? loaded.error : undefined, loading: Boolean(target && loaded?.key !== key),
-    retry: () => setRefresh(n => n + 1),
+    retry,
     start: () => {
       if (!page || !evidence.leave()) return;
       const canonical = 'doc/' + page.id;

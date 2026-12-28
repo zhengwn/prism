@@ -10,10 +10,10 @@ import { RelatedLink } from '@/search/RelatedLink';
 import { listSources, readSource, SourceError } from './api';
 import { Attachments } from './Attachments';
 import { SourceAccess } from './SourceAccess';
-import { SourceEditor } from './SourceEditor';
+import { SourceEditor, type SourceFormState } from './SourceEditor';
 import { useSourceData } from './useSourceData';
 
-type Props = { route: string; expired: () => void; onDirty: (dirty: boolean) => void };
+type Props = { route: string; expired: () => void; onDirty: (dirty: SourceFormState) => void };
 type Session = Pick<Props, 'expired'>;
 
 function Collected({ source }: { source: SourceSummary }) {

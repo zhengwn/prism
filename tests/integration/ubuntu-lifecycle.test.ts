@@ -1,0 +1,471 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync,
+  readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { expect, onTestFinished, test } from 'vitest';
+
+// Two installations share one simulated daemon. Run the real shell and
+// renderer, but never pass PRISM_PROVISION to the host Node process.
+const docker = String.raw`
+echo "$*" >> "$STATE/calls"
+for last; do
+  case "$last" in
+    PRISM_ROUTE_ID=*) export "$last" ;;
+    type=bind,source=*,target=/input,readonly) echo "$last" | cut -d, -f2 | cut -d= -f2- > "$STATE/source" ;;
+  esac
+done
+case "$1 $2" in
+  'context inspect') if [ "$FAIL" = remote ]; then echo ssh://synthetic; else echo unix:///synthetic; fi ;;
+  'version --format') echo "linux/$ARCH" ;;
+  'image inspect') echo image ;;
+  'inspect --format') echo 'healthy image' ;;
+  'volume inspect') cat "$STATE/$last" ;;
+  'volume ls') cd "$STATE"; for name in *_verification-data; do if [ -f "$name" ]; then echo "$name"; fi; done ;;
+  'volume create')
+    if [ "$#" = 2 ]; then echo stage
+    elif [ ! -f "$STATE/$last" ]; then
+      echo "$4" | cut -d= -f2 > "$STATE/$last"
+      case "$last" in *_verification-data) test "$FAIL" != lost-reply ;; esac
+    fi ;;
+  'volume rm') test "$last" = stage ;;
+  'compose version') : ;;
+  'compose up') test "$3" = --help; echo '--wait-timeout' ;;
+  'run '*)
+    case "$*" in
+      *--input-type=module*) while [ "$1" != '-' ]; do shift; done; shift
+        cd "$IMAGE"
+        exec "$NODE" --input-type=module - "$@" ;;
+      *'cat /run/prism-gateway/prism.'*) sed -n 's/^    "routeId": "\([^"]*\)".*/X-Prism-Gateway \1/p' compose.yaml ;;
+      *target=/input,readonly*) : ;;
+      *'rehearse /snapshot') test -s "$(cat "$STATE/source")/attachments/example"; echo '{"schema":16,"files":3}' ;;
+      *) exit 91 ;;
+    esac ;;
+  'compose '*)
+    case "$*" in
+      *'config --quiet') : ;;
+      *' up -d'*) test "$FAIL" != startup; touch "$STATE/running" ;;
+      *' ps --status running '*) if [ -f "$STATE/running" ]; then echo "$last-container"; fi ;;
+      *' restore /snapshot '*) test "$FAIL" != restore; echo restored >> "$STATE/restores" ;;
+      *'/owner.js setup') echo synthetic-code ;;
+      *' backup') echo /data/instance/backups/synthetic ;;
+      *' cat /data/instance/backups/synthetic/sha256') echo synthetic ;;
+      *' rehearse '*) echo '{"schema":16,"files":3}' ;;
+      *' cp '*)
+        echo synthetic > "$last/snapshot.sqlite"
+        if [ "$FAIL" = mismatch ]; then echo other; else echo synthetic; fi > "$last/sha256"
+        if [ "$FAIL" != incomplete ]; then mkdir "$last/attachments"; echo synthetic > "$last/attachments/example"; fi ;;
+      *) exit 92 ;;
+    esac ;;
+  *) exit 93 ;;
+esac`;
+
+const curl = String.raw`
+origin() { sed -n 's/^    "origin": "\([^"]*\)".*/\1/p' compose.yaml; }
+case "$*" in
+  *'-o /dev/null '*/health) : ;;
+  */health)
+    route=$(sed -n 's/^    "routeId": "\([^"]*\)".*/\1/p' compose.yaml)
+    if [ "$FAIL" = stale ]; then route=old; fi
+    printf 'X-Prism-Gateway: %s\r\n\r\n{"service":"prism","status":"ok"}' "$route" ;;
+  */.well-known/oauth-protected-resource/mcp) printf '{"resource":"%s/mcp"}' "$(origin)" ;;
+  */.well-known/oauth-authorization-server) printf '{"issuer":"%s"}' "$(origin)" ;;
+  */mcp) if grep -q '"mcp": "true"' compose.yaml; then echo 401; else echo 404; fi ;;
+  *'-w |%{http_code} '*/session)
+    case "$FAIL" in
+      redirect) echo '{"state":"setup"}|302' ;;
+      nested) echo '{"nested":{"state":"setup"}}|200' ;;
+      temporary) echo '{"state":"setup","temporary":true}|200' ;;
+      *) printf '{"state":"%s"}|200' "$SESSION" ;;
+    esac ;;
+  */session) printf '{"state":"%s"}' "$SESSION" ;;
+  *) exit 94 ;;
+esac`;
+
+function fixture(session = 'anonymous') {
+  const state = mkdtempSync(join(realpathSync(tmpdir()), 'prism-cli-'));
+  onTestFinished(() => rmSync(state, { recursive: true, force: true }));
+  const tool = (name: string, body: string) =>
+    writeFileSync(join(state, name), '#!/bin/sh\nset -eu\n' + body + '\n', { mode: 0o700 });
+  tool('docker', docker);
+  tool('curl', curl);
+  tool('flock', 'exit 0');
+  tool('ss', `if [ -f "$STATE/busy" ] && [ "$*" = "-H -ltn4 sport = :18788" ]; then
+    echo "LISTEN 0 128 127.0.0.1:18788 0.0.0.0:*"
+  fi`);
+  if (process.platform === 'darwin') {
+    tool('mv', 'if [ "$1" = -fT ]; then shift; fi; exec /bin/mv "$@"');
+    tool('stat', 'if [ "$2" = %h ]; then exec /usr/bin/stat -f %l "$3"; fi; exec /usr/bin/stat -f %Lp "$3"');
+    tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
+    if (!existsSync('/sbin/sha256sum')) tool('sha256sum', 'exec /usr/bin/shasum -a 256 "$@"');
+  }
+  function kit() {
+    const home = mkdtempSync(join(state, 'home-'));
+    const project = readFileSync('deploy/ubuntu/prism.sh', 'utf8').match(/^project=(.+)$/m)![1]!;
+    const tag = readFileSync('deploy/ubuntu/install.sh', 'utf8').match(/^ +tag=(.+)$/m)![1]!;
+    const cwd = join(home, 'prism-' + tag);
+    mkdirSync(cwd);
+    const arch = process.arch === 'x64' ? 'amd64' : 'arm64';
+    for (const name of ['prism.sh', 'configure.mjs']) copyFileSync(join('deploy/ubuntu', name), join(cwd, name));
+    for (const name of ['README.md', 'REVISION', 'image.tar.gz']) writeFileSync(join(cwd, name), 'synthetic');
+    writeFileSync(join(cwd, 'architecture'), arch);
+    writeFileSync(join(cwd, 'image.id'), 'image\n');
+    const digest = (name: string) => createHash('sha256').update(readFileSync(join(cwd, name))).digest('hex');
+    const sums = readdirSync(cwd).map(name => digest(name) + '  ' + name);
+    writeFileSync(join(cwd, 'CONTENTS.sha256'), sums.join('\n') + '\n');
+    const installer = readFileSync('deploy/ubuntu/install.sh', 'utf8')
+      .replaceAll(/__\w+_MANIFEST__/g, digest('CONTENTS.sha256'))
+      .replaceAll(/__\w+_SHA256__/g, '0'.repeat(64));
+    function run(args: string[], fail = '', answers?: string[] | 'detached') {
+      writeFileSync(join(state, 'calls'), '');
+      const install = args[0] === 'install';
+      const argv = install
+        ? ['-I', '-B', resolve('tests/helpers/installer-tty.py'), JSON.stringify(answers ?? null), ...args.slice(1)]
+        : ['prism.sh', ...args];
+      // Also exercise Ubuntu's default shell on macOS where dash is available.
+      const shell = existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh';
+      const result = spawnSync(install ? 'python3' : shell, argv, {
+        cwd: install ? home : cwd, input: install ? installer : '', encoding: 'utf8', timeout: 10000,
+        env: {
+          PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: home, STATE: state,
+          ARCH: arch, FAIL: fail, SESSION: session, IMAGE: process.cwd(), KIT: cwd,
+        },
+      });
+      const calls = readFileSync(join(state, 'calls'), 'utf8');
+      expect(result.status, result.stderr + result.stdout + calls).toBe(fail ? 1 : 0);
+      return { ...result, calls };
+    }
+    const wizard = (answers: string[], args: string[] = [], fail = '') => run(['install', ...args], fail, answers);
+    const compose = () => JSON.parse(readFileSync(join(cwd, 'compose.yaml'), 'utf8'));
+    return { cwd, run, wizard, compose, volume: join(state, project + '_verification-data') };
+  }
+  return { state, kit };
+}
+
+test('piped installer reads terminal replies and only reissues a setup code with consent', { timeout: 25_000 }, () => {
+  const { wizard, compose } = fixture('setup').kit();
+  const first = wizard(['', '', '', 'y']);
+  expect(first.stdout).toContain('部署方式');
+  expect(first.stdout).toContain('首次设置码');
+  expect(first.stdout.match(/synthetic-code/g)).toHaveLength(1);
+  expect(first.calls.match(/owner\.js setup/g)).toHaveLength(1);
+  const saved = compose();
+  expect(saved['x-prism']).toMatchObject({ mode: 'local', publicPort: '18788', mcp: 'false' });
+  const reuse = wizard(['y', '']);
+  expect(reuse.stdout).toContain('重新生成');
+  expect(reuse.calls).not.toContain('owner.js setup');
+  expect(wizard(['y', 'y']).stdout.match(/synthetic-code/g)).toHaveLength(1);
+  expect(compose()).toEqual(saved);
+});
+
+test('the wizard rejects changes while waiting for deployment or setup consent', { timeout: 25_000 }, () => {
+  const { cwd, run, wizard } = fixture('setup').kit();
+  run(['up']);
+  const original = readFileSync(join(cwd, 'compose.yaml'), 'utf8');
+  for (const scenario of ['changed-restore', 'changed-config', 'changed-setup']) {
+    const setup = scenario === 'changed-setup';
+    writeFileSync(join(cwd, 'replacement'), original.replaceAll('18788', setup ? '18790' : '18789'));
+    const result = wizard(setup ? ['y', 'y'] : ['y'], [], scenario);
+    expect(result.stdout).toContain('配置或恢复状态已变化');
+    expect(result.calls.includes(' up -d')).toBe(setup);
+    expect(result.calls).not.toContain('owner.js setup');
+    if (scenario === 'changed-restore') rmSync(join(cwd, '.restore-pending'), { recursive: true });
+  }
+});
+
+test('only a successful live owner response can trigger setup', { timeout: 20_000 }, () => {
+  const { wizard, run } = fixture('setup').kit();
+  run(['up']);
+  for (const fault of ['redirect', 'nested', 'temporary']) {
+    const refused = wizard(['y', 'y'], [], fault);
+    expect(refused.calls).toContain(' up -d');
+    expect(refused.calls).not.toContain('owner.js setup');
+    expect(refused.stdout).not.toContain('synthetic-code');
+  }
+});
+
+test('bare sh and --interactive both require a private terminal before deployment', { timeout: 15_000 }, () => {
+  const { run } = fixture().kit();
+  for (const args of [['install'], ['install', '--interactive']]) {
+    const missing = run(args, 'no-tty');
+    expect(missing.stderr).toContain('私有终端');
+    expect(missing.stderr).toContain('--non-interactive');
+    expect(missing.calls).toBe('');
+    expect(run(args, 'no-tty', 'detached').calls).toBe('');
+    for (const stream of ['stdout', 'stderr']) {
+      const redirected = run(args, stream, []);
+      expect(redirected.stderr + redirected.stdout).toContain('私有终端');
+      expect(redirected.calls).toBe('');
+    }
+  }
+  expect(run(['install', '--interactive', '--port', '19800'], 'mixed').calls).toBe('');
+  expect(run(['install', '--non-interactive', '--interactive'], 'mixed').calls).toBe('');
+  expect(run(['install', ''], 'empty').calls).toBe('');
+  expect(run(['install', '--help']).calls).toBe('');
+});
+
+test('installer respects non-interactive mode and explicit options in a terminal', { timeout: 20_000 }, () => {
+  const { wizard, compose } = fixture('setup').kit();
+  const quiet = wizard([], ['--non-interactive', '--port', '19346']);
+  expect(quiet.stdout).not.toContain('部署方式');
+  expect(quiet.calls).toContain(' up -d');
+  expect(quiet.calls).not.toContain('owner.js setup');
+  expect(compose()['x-prism'].publicPort).toBe('19346');
+  const detached = fixture('setup').kit().run(['install', '--port', '19345'], '', 'detached');
+  expect(detached.calls).toContain(' up -d');
+  expect(detached.calls).not.toContain('owner.js setup');
+  const explicit = fixture().kit();
+  const proxy = explicit.wizard([], ['--proxy', 'prism.test', '--port', '19344', '--upstream', '19789', '--mcp']);
+  expect(proxy.stdout).not.toContain('部署方式');
+  expect(explicit.compose()['x-prism']).toMatchObject({ mode: 'proxy', publicPort: '19344', mcp: 'true' });
+  expect(explicit.compose().services.prism.environment.PRISM_SERVER_PORT).toBe('19789');
+});
+
+test('saved HTTPS settings require confirmation or explicit automation on rerun', { timeout: 20_000 }, () => {
+  const { state, kit } = fixture();
+  const { run, wizard, compose } = kit();
+  // Both mode switches are also legal OAuth client IDs in the packaged CLI.
+  const clients = [
+    { clientId: '--interactive', redirectUri: 'https://writer.test/callback' },
+    { clientId: '--non-interactive', redirectUri: 'https://reader.test/callback' },
+  ];
+  const restore = run(['install', '--restore', savedSnapshot(state), '--https', 'prism.test', '--mcp',
+    ...clients.flatMap(({ clientId, redirectUri }) => ['--oauth-client', clientId, redirectUri])]);
+  expect(restore.calls).toContain(' restore /snapshot ');
+  expect(restore.stdout).not.toContain('部署方式');
+  const saved = compose();
+  expect(saved['x-prism']).toMatchObject({ mode: 'https', origin: 'https://prism.test', mcp: 'true', oauth: 'true' });
+  expect(JSON.parse(saved.services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual(clients);
+  expect(run(['install'], 'no-tty').calls).toBe('');
+  const declined = wizard(['']);
+  expect(declined.stdout).toContain('https://prism.test/mcp');
+  expect(declined.calls).not.toContain(' up -d');
+  const resumed = run(['install', '--non-interactive']);
+  expect(resumed.calls).toContain(' up -d');
+  expect(resumed.calls).not.toMatch(/ restore \/snapshot |volume create|owner\.js setup/);
+  expect(compose()).toEqual(saved);
+});
+
+test('cancelling is inert and refilling the wizard discards previous remote options', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { wizard, compose, volume } = kit();
+  const cancel = wizard(['1', '', '', '']);
+  expect(cancel.stdout).toContain('开始安装');
+  expect(cancel.calls).not.toMatch(/volume create| up -d/);
+  expect(existsSync(volume)).toBe(false);
+  writeFileSync(join(state, 'busy'), '18788');
+  const retry = wizard(['2', 'old.test', '2', '', 'r', '1', '', '', 'y', '1', '19443', '', 'y']);
+  expect(retry.stdout).toContain('18788 已被占用');
+  expect(compose()['x-prism']).toMatchObject({ mode: 'local', publicPort: '19443', mcp: 'false' });
+  expect(JSON.stringify(compose())).not.toContain('old.test');
+});
+
+test('interactive automatic HTTPS passes separate OAuth client registrations', { timeout: 15_000 }, () => {
+  const { wizard, compose } = fixture().kit();
+  const clients = [
+    { clientId: 'writer', redirectUri: 'https://writer.test/cb' },
+    { clientId: 'reader', redirectUri: 'https://reader.test/path:443/cb' },
+  ];
+  const input = clients.flatMap(({ clientId, redirectUri }, i) => [clientId, redirectUri, i ? '' : 'y']);
+  const result = wizard(['2', 'prism.test', '3', ...input, '', 'y'], ['--interactive']);
+  expect(result.stdout).toContain('请输入域名');
+  expect(compose()['x-prism']).toMatchObject({ mode: 'https', origin: 'https://prism.test', mcp: 'true', oauth: 'true' });
+  expect(JSON.parse(compose().services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual(clients);
+});
+
+test('OAuth registration retries reserved IDs and conflicting or invalid callbacks in place', { timeout: 15_000 }, () => {
+  const { wizard, compose } = fixture().kit();
+  const result = wizard(['2', 'prism.test', '3', 'constructor', 'reader',
+    'https://prism.test/api/callback', 'http://127.0.0.1:8211/auth/callback',
+    'https://reader.test:443/callback', 'https://reader.test:65536/callback',
+    'https://reader.test/回调', 'https://reader.test/a/../cb', 'https://reader.test/a\\cb',
+    'http://127.0.0.1:8211/callback', '', '', 'y']);
+  expect(result.stdout).toContain('保留名称');
+  expect(result.stdout.match(/路由冲突/g)).toHaveLength(2);
+  expect(result.stdout).toContain('默认端口 443');
+  expect(result.stdout).toContain('65535');
+  expect(result.stdout.match(/规范回调地址/g)).toHaveLength(3);
+  expect(JSON.parse(compose().services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual([
+    { clientId: 'reader', redirectUri: 'http://127.0.0.1:8211/callback' },
+  ]);
+});
+
+function savedSnapshot(state: string) {
+  const snapshot = join(state, 'saved snapshot');
+  mkdirSync(join(snapshot, 'attachments'), { recursive: true });
+  for (const name of ['snapshot.sqlite', 'sha256', 'attachments/example']) writeFileSync(join(snapshot, name), 'synthetic');
+  return snapshot;
+}
+
+test('interactive certificate and restore paths reach the packaged script before startup', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { wizard, compose } = kit();
+  const snapshot = savedSnapshot(state);
+  for (const name of ['privkey.pem', 'fullchain.pem']) writeFileSync(join(state, name), 'synthetic', { mode: 0o600 });
+  const linked = join(state, 'linked');
+  mkdirSync(linked);
+  symlinkSync(join(snapshot, 'snapshot.sqlite'), join(linked, 'snapshot.sqlite'));
+  copyFileSync(join(snapshot, 'sha256'), join(linked, 'sha256'));
+  const linkedDir = join(state, 'alias');
+  symlinkSync(snapshot, linkedDir);
+  const result = wizard(['3', 'prism.test', state + '/', '18443', 'y', '2', 'y', linked, linkedDir + '/', snapshot, 'y']);
+  expect(result.calls).not.toContain('source=' + linked);
+  expect(result.calls).toContain('source=' + snapshot + ',target=/input,readonly');
+  expect(result.calls).toContain(' restore /snapshot ');
+  expect(compose().services.prism.ports).toEqual(['127.0.0.1:18443:443']);
+  expect(compose()['x-prism']).toMatchObject({ certs: state, mcp: 'true', oauth: 'false' });
+  expect(result.calls).not.toContain('owner.js setup');
+});
+
+test('the wizard resumes an unpublished configuration and a pending restore together', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { cwd, wizard, run } = kit();
+  const source = savedSnapshot(state);
+  run(['up', '--restore', source, '--port', '19888'], 'lost-reply');
+  const pending = readFileSync(join(cwd, '.compose.pending'), 'utf8');
+  const result = wizard([source, 'y']);
+  expect(result.stdout).toContain('http://127.0.0.1:19888');
+  expect(result.calls).toContain(' restore /snapshot ');
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(pending);
+  expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
+  expect(existsSync(join(cwd, '.compose.pending'))).toBe(false);
+});
+
+test.each([
+  ['nginx', '1', 'n', ''], ['caddy', '2', 'y', ''], ['nginx', '1', 'y', 'stale'],
+])('existing %s proxy must serve the expected route before setup (%#)', { timeout: 15_000 }, (proxy, choice, reload, fault) => {
+  const { cwd, wizard, compose } = fixture('setup').kit();
+  const result = wizard(['4', 'prism.test', '8443', '19889', choice, '2', '', 'y', reload], [], fault);
+  expect(existsSync(join(cwd, 'private', 'prism.' + proxy))).toBe(true);
+  expect(compose()['x-prism']).toMatchObject({ mode: 'proxy', origin: 'https://prism.test:8443', mcp: 'true' });
+  expect(compose().services.prism.environment.PRISM_SERVER_PORT).toBe('19889');
+  expect(result.calls.includes('owner.js setup')).toBe(reload === 'y' && !fault);
+});
+
+test('two homes sharing one daemon cannot silently reuse volumes', { timeout: 15_000 }, () => {
+  const { kit } = fixture();
+  const first = kit();
+  first.run(['install', '--non-interactive']);
+  expect(first.compose()['x-prism']).toMatchObject({ mode: 'local', publicPort: '18788', mcp: 'false' });
+  const other = kit();
+  const blocked = other.run(['install', '--proxy', 'prism.test'], 'foreign');
+  expect(blocked.stderr).toContain('其他安装目录');
+  expect(blocked.calls).not.toContain(' up -d');
+  first.run(['install', '--non-interactive']);
+});
+
+test('both entry points reject a remote Docker context before changing any volumes', () => {
+  const { run } = fixture().kit();
+  for (const args of [['install', '--non-interactive'], ['up'], ['down']]) {
+    const blocked = run(args, 'remote');
+    expect(blocked.stderr).toContain('Docker Unix socket');
+    expect(blocked.calls).not.toMatch(/volume | up -d| down/);
+  }
+});
+
+test('a saved configuration cannot start a new empty volume when its data volume is missing', () => {
+  const { run, volume } = fixture().kit();
+  run(['up']);
+  rmSync(volume);
+  const blocked = run(['up'], 'missing');
+  expect(blocked.stderr).toContain('部署卷不可用');
+  expect(blocked.calls).not.toMatch(/volume create| up -d/);
+});
+
+test('a lost volume creation reply preserves the original settings on retry', { timeout: 15_000 }, () => {
+  const { run, cwd } = fixture().kit();
+  const interrupted = run(['up', '--proxy', 'prism.test'], 'lost-reply');
+  expect(interrupted.calls).not.toContain(' up -d');
+  const pending = readFileSync(join(cwd, '.compose.pending'), 'utf8');
+  expect(run(['up', '--port', '19000'], 'conflict').calls).not.toContain(' up -d');
+  expect(run(['up']).calls).toContain(' up -d');
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(pending);
+});
+
+test('an existing volume cannot be reconfigured from scratch after compose.yaml is lost', () => {
+  const { run, cwd } = fixture().kit();
+  run(['up']);
+  rmSync(join(cwd, 'compose.yaml'));
+  const blocked = run(['up', '--proxy', 'prism.test'], 'missing');
+  expect(blocked.stderr).toContain('缺少 compose.yaml');
+  expect(blocked.calls).not.toMatch(/volume create| up -d/);
+});
+
+test('a mistaken restore can be cancelled only before any data volume or configuration exists', () => {
+  const { run, cwd, volume } = fixture().kit();
+  run(['up', '--restore'], 'typo');
+  const marker = join(cwd, '.restore-pending');
+  for (const file of [volume, join(cwd, 'compose.yaml')]) {
+    writeFileSync(file, 'synthetic');
+    expect(run(['cancel-restore'], 'blocked').stderr).toContain('不能取消恢复');
+    expect(existsSync(marker)).toBe(true);
+    rmSync(file);
+  }
+  run(['cancel-restore']);
+  expect(existsSync(marker)).toBe(false);
+  run(['up']);
+});
+
+test('rehearsal and restore failures block startup, and startup retries preserve restored data', { timeout: 20_000 }, () => {
+  const { state, kit } = fixture();
+  const { run, cwd } = kit();
+  const source = join(state, 'snapshot');
+  mkdirSync(source);
+  for (const name of ['snapshot.sqlite', 'sha256']) writeFileSync(join(source, name), 'synthetic');
+  const restore = ['up', '--restore', source, '--proxy', 'prism.test'];
+  const failed = run(restore, 'rehearsal');
+  expect(failed.calls).toContain('rehearse /snapshot');
+  expect(failed.calls).not.toContain('volume create --label');
+  expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
+  expect(run(['up'], 'pending').calls).not.toContain(' up -d');
+  mkdirSync(join(source, 'attachments'));
+  writeFileSync(join(source, 'attachments/example'), 'synthetic');
+  const interrupted = run(restore, 'restore');
+  expect(interrupted.calls).toContain(' restore /snapshot ');
+  expect(interrupted.calls).not.toContain(' up -d');
+  expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
+  expect(run(['up'], 'pending').stderr).toContain('上次恢复未完成');
+  expect(run(restore, 'startup').calls).toContain(' up -d');
+  expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
+  expect(run(restore, 'duplicate').stderr).toContain('去掉 --restore');
+  run(['up']);
+  expect(readFileSync(join(state, 'restores'), 'utf8')).toBe('restored\n');
+});
+
+test('backup publishes a verified directory only after the copied snapshot passes rehearsal', { timeout: 15_000 }, () => {
+  const { cwd, run } = fixture().kit();
+  run(['up']);
+  const verified = () => readdirSync(join(cwd, 'backups')).filter(name => name.startsWith('verified.'));
+  const incomplete = run(['backup'], 'incomplete');
+  expect(incomplete.calls).toContain('rehearse /snapshot');
+  expect(run(['backup'], 'mismatch').stderr).toContain('卷外备份与原快照不符');
+  expect(verified()).toEqual([]);
+  const complete = run(['backup']);
+  expect(verified()).toHaveLength(1);
+  expect(complete.stdout).toContain(join(cwd, 'backups', verified()[0]!));
+});
+
+test('doctor checks the local service and identifies stale host proxy routes', { timeout: 15_000 }, () => {
+  const { run } = fixture().kit();
+  run(['up', '--proxy', 'prism.test'], 'startup');
+  expect(run(['doctor'], 'stopped').stderr).toContain('容器未运行');
+  run(['up']);
+  expect(run(['doctor'], 'stale').stderr).toContain('未指向当前网关');
+  run(['doctor']);
+});
+
+test('reusing saved HTTPS settings rechecks the replacement key before starting', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { run } = kit();
+  const key = join(state, 'privkey.pem');
+  writeFileSync(key, 'synthetic', { mode: 0o600 });
+  writeFileSync(join(state, 'fullchain.pem'), 'synthetic');
+  run(['up', '--https', 'prism.test', '--cert-dir', state]);
+  chmodSync(key, 0o644);
+  const blocked = run(['up'], 'key');
+  expect(blocked.stderr).toContain('私钥权限');
+  expect(blocked.calls).not.toContain(' up -d');
+});

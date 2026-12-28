@@ -15,6 +15,7 @@ import { Database } from '../../packages/database/src/sqlite.js';
 const sources = '/api/v1/sources';
 const uploads = '/api/v1/uploads';
 const attachments = '/api/v1/attachments/';
+const inventory = '/api/v1/attachment-storage';
 const host = '127.0.0.1:8787';
 const source = () => ({
   requestId: randomUUID(), baseVersion: 0, title: '验收报告', text: '测试机 A 首次启动',
@@ -47,7 +48,7 @@ async function fixture(maxAttachmentBytes: number = sourceLimits.fileBytes) {
     uploads + '/' + id + '?' + new URLSearchParams({ name, size: String(size), offset: String(offset) }),
     bytes, { 'content-type': 'application/octet-stream' },
   );
-  return { app, dir: temp.path, root, docs, owner, connection, agent, apiKey, read, write, upload };
+  return { app, storage, dir: temp.path, root, docs, owner, connection, agent, apiKey, read, write, upload };
 }
 
 test('source and file APIs require the owner session, reject foreign objects and enforce the Web origin', async () => {
@@ -64,15 +65,16 @@ test('source and file APIs require the owner session, reject foreign objects and
   const secret = docs.sources.read('other', other.id).attachments[0]!;
   const path = sources + '/' + other.id;
   for (const url of [sources, path, path + '/permissions', '/api/v1/documents/' + root.id + '/sources',
-    uploads, attachments + secret.id]) {
+    uploads, attachments + secret.id, inventory, attachments + secret.id + '/uses']) {
     expect((await read(url, { cookie: '', authorization: 'Bearer ' + apiKey })).statusCode).toBe(401);
   }
-  for (const url of [path, path + '/permissions', attachments + secret.id, attachments + randomUUID()]) {
+  for (const url of [path, path + '/permissions', attachments + secret.id, attachments + randomUUID(), attachments + secret.id + '/uses']) {
     const response = await read(url);
     expect(response.statusCode).toBe(404);
     expect(response.json()).toEqual({ error: 'missing' });
   }
   expect((await read(sources)).json()).toEqual({ items: [], next: null });
+  for (const group of Object.values((await read(inventory)).json())) expect(group).toEqual({ files: 0, bytes: 0 });
   expect((await write(sources, source(), { origin: 'https://other.invalid' })).statusCode).toBe(403);
   expect((await write(sources, source(), { 'x-prism-request': '' })).statusCode).toBe(403);
   expect((await write(sources, { ...source(), ownerId: 'other' })).statusCode).toBe(400);
@@ -81,6 +83,61 @@ test('source and file APIs require the owner session, reject foreign objects and
   const binary = { 'content-type': 'application/octet-stream' };
   expect((await write(target, Buffer.from('x'), { ...binary, cookie: '' })).statusCode).toBe(401);
   expect((await write(target, Buffer.from('x'), { ...binary, origin: 'null' })).statusCode).toBe(403);
+});
+
+test('only the owner can inventory local files and page through matching content by attachment ID', async () => {
+  const { read, write, upload, dir } = await fixture();
+  const bytes = Buffer.from('sample');
+  await upload('source-file', bytes, '原文.txt');
+  await upload('doc-file', bytes, '副本.txt');
+  const { id } = (await write(sources, { ...source(), uploadIds: ['source-file'] })).json<SourceReceipt>();
+  const file = (await read(sources + '/' + id)).json<SourceView>().attachments[0]!;
+  const document = (await write('/api/v1/documents', {
+    title: '引用', requestId: randomUUID(), baseVersion: 0, uploadIds: ['doc-file'],
+  })).json<LibraryPage>();
+  const uses = attachments + file.id + '/uses';
+  for (const path of [inventory, uses]) {
+    expect((await read(path, { cookie: '' })).statusCode).toBe(401);
+    expect((await read(path, { origin: 'https://other.invalid' })).statusCode).toBe(403);
+    expect((await read(path + '?ownerId=other')).statusCode).toBe(400);
+  }
+  for (const query of ['after=0', 'after=-1', 'after=01', 'after=1&after=2', 'after=9007199254740992',
+    'limit=0', 'limit=1.5', 'limit=101', 'limit=1&limit=2']) {
+    expect((await read(uses + '?' + query)).statusCode).toBe(400);
+  }
+  expect((await read(attachments + file.sha256 + '/uses')).statusCode).toBe(404);
+  const empty = { files: 0, bytes: 0 };
+  const active = { files: 1, bytes: bytes.length };
+  const result = await read(inventory);
+  expect(result.headers['cache-control']).toContain('no-store');
+  expect(result.json()).toEqual({ active, trash: empty, history: empty, staging: empty, unbound: empty, missing: empty });
+  const first = await read(uses + '?limit=1');
+  expect(first.headers['cache-control']).toContain('no-store');
+  expect(first.json()).toEqual({
+    generation: expect.any(Number),
+    items: [{ seq: 1, kind: 'source', targetId: id, version: 1, state: 'active', title: source().title,
+      name: '原文.txt', attachmentId: file.id }], next: 1,
+  });
+  expect((await read(uses + '?after=1&limit=1')).json()).toEqual({
+    generation: first.json().generation,
+    items: [{ seq: 2, kind: 'document', targetId: document.id, version: 1, state: 'active', title: document.title,
+      name: '副本.txt', attachmentId: document.attachments![0]!.id }], next: null,
+  });
+  writeFileSync(join(dir, 'attachments', file.sha256), 'short');
+  expect((await read(inventory)).json()).toEqual({ ...result.json(), missing: active });
+});
+
+test('an inventory result is withheld when the owner signs out during a scan', async () => {
+  const { storage, read, write } = await fixture();
+  const original = storage.documents.inventory.scan;
+  storage.documents.inventory.scan = async library => {
+    const pending = original(library);
+    await write('/api/v1/auth/logout', {});
+    return pending;
+  };
+  const response = await read(inventory);
+  expect(response.statusCode).toBe(401);
+  expect(response.json()).toEqual({ error: 'unauthorized' });
 });
 
 test('collection deduplicates visible sources, pages results and preserves independently readable snapshots', async () => {
@@ -155,6 +212,35 @@ test('association and permission updates require separate decisions and check fr
   expect(docs.sources.read(agent, id).documents).toEqual([]);
   await write(access, { ...grant, requestId: randomUUID(), sourceVersion: (await permissions()).sourceVersion, access: 'none' });
   expect(() => docs.sources.read(agent, id)).toThrow('missing');
+});
+
+test('an oversized deployment limit is capped before the first chunk and advertised consistently', async () => {
+  const ceiling = 4 * 1024 ** 3;
+  const { read, upload } = await fixture(ceiling + 1);
+  expect((await read(uploads)).json()).toEqual({ maxBytes: ceiling, chunkBytes: sourceLimits.chunkBytes });
+  const bytes = Buffer.alloc(sourceLimits.chunkBytes);
+  expect((await upload('boundary', bytes, 'report.bin', ceiling + 1)).statusCode).toBe(413);
+  expect((await upload('boundary', bytes, 'report.bin', ceiling)).json()).toEqual({
+    id: 'boundary', offset: bytes.length, complete: false,
+  });
+});
+
+test('a short chunk must leave enough capacity to finish, without consuming the ID or advancing the offset', async () => {
+  const ceiling = sourceLimits.chunks * sourceLimits.chunkBytes;
+  const { upload } = await fixture(ceiling);
+  const full = Buffer.alloc(sourceLimits.chunkBytes);
+  const short = full.subarray(1);
+  const first = await upload('sized', short, 'test.bin', ceiling);
+  expect(first.statusCode).toBe(413);
+  expect(first.json()).toEqual({ error: 'too_large' });
+  // A different declaration still gets the unused ID, and this time fits exactly.
+  const size = ceiling - 1;
+  expect((await upload('sized', short, 'test.bin', size)).json()).toMatchObject({ offset: short.length });
+  expect((await upload('sized', short, 'test.bin', size, short.length)).statusCode).toBe(413);
+  expect((await upload('sized', full, 'test.bin', size, short.length)).json()).toMatchObject({
+    offset: short.length + full.length, complete: false,
+  });
+  expect((await upload('sized', short, 'test.bin', size)).json()).toMatchObject({ offset: short.length + full.length });
 });
 
 test('upload limits, binary content type, canonical offsets and empty files are enforced', async () => {

@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { ChangeList } from '@prism/contracts';
 import { RequestError } from '@/documents/api';
+import { apiFetch } from '@/lib/request';
 
 export async function reviewRequest<T>(route: string, signal: AbortSignal, body?: object): Promise<T> {
-  const response = await fetch('/api/v1/' + route, {
-    cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
-      body: JSON.stringify(body) }),
-  });
+  const response = await apiFetch('/' + route, { signal, body });
   if (response.status === 401) throw new RequestError('expired');
   if (!body && response.status === 409 && (await response.json()).error === 'cursor_changed') throw new RequestError('cursor_changed');
   if (!response.ok) throw new RequestError(response.status >= 500 ? 'unavailable' : 'changed');

@@ -23,7 +23,7 @@ function forwarded(headers: http.IncomingHttpHeaders) {
 
 // This fixture binds both ends to IPv4 loopback. The upstream is fixed by the test,
 // never by a client URL. Each instance has a fresh certificate and proxy secret.
-export async function startHttpsGateway() {
+export async function startHttpsGateway(hostname: '127.0.0.1' | 'prism.test' = loopback) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'prism-tls-'));
   const key = join(dir, 'key.pem');
   const cert = join(dir, 'test.pem');
@@ -39,8 +39,8 @@ export async function startHttpsGateway() {
   }
   try {
     execFileSync('openssl', [
-      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=' + loopback,
-      '-addext', 'subjectAltName=IP:' + loopback, '-keyout', key, '-out', cert,
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=' + hostname,
+      '-addext', 'subjectAltName=' + (hostname === loopback ? 'IP:' : 'DNS:') + hostname, '-keyout', key, '-out', cert,
     ], { stdio: 'ignore' });
     const ca = readFileSync(cert);
     writeFileSync(file, token, { mode: 0o600 });
@@ -74,7 +74,7 @@ export async function startHttpsGateway() {
     await once(proxy, 'listening');
     const address = proxy.address();
     if (!address || typeof address === 'string') throw new Error('Missing test gateway address');
-    const authority = loopback + ':' + address.port;
+    const authority = hostname + ':' + address.port;
     const origin = 'https://' + authority;
     const gateway = gatewayFromEnv({ PRISM_HTTPS_ORIGIN: origin, PRISM_PROXY_SECRET_FILE: file })!;
     return {
@@ -87,10 +87,11 @@ export async function startHttpsGateway() {
       },
       request(path: string, options: Options = {}): Promise<http.IncomingMessage> {
         return new Promise((resolve, reject) => {
-          const client = https.request(origin, {
+          const client = https.request({
+            hostname: loopback, port: address.port, ...(hostname !== loopback && { servername: hostname }),
             ca, path, agent: false, signal: AbortSignal.timeout(5000),
             method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
-            headers: options.headers ?? {},
+            headers: { host: authority, ...options.headers },
           }, resolve);
           client.on('error', reject);
           client.end(options.body);

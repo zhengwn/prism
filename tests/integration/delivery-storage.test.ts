@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import type { Attachment, Citation } from '../../packages/contracts/src/index.js';
 import { backupStorage, openStorage, restoreStorage, upgradeStorage } from '../../packages/database/src/index.js';
+import { deliveryStore } from '../../packages/database/src/delivery.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { schemaThirteen } from './storage-schema.js';
 
@@ -45,9 +46,9 @@ function fixture() {
         authorId: 'owner', createdAt: 1, updatedAt: version,
       }, randomUUID(), 'synthetic', 'owner', null);
       store.references.index(library, id, version, restore);
+      if (restore !== undefined) store.recordRestore(library, id, version, restore, '重新核对');
       store.attachments.bind(library, 'document', id, version, restore ?? (version === 1 ? null : version - 1), attachments);
       store.sources.cite(library, id, version, citations);
-      if (restore !== undefined) store.recordRestore(library, id, version, restore, '重新核对');
     });
   }
   function snapshot(version: number, attachments: Attachment[] = []) {
@@ -166,6 +167,37 @@ test('publication runs under the generation check and only complete manifests re
   } finally {
     copy.close();
   }
+});
+
+test('incremental ledgers leave unchanged ordinals in place and reject a stale base before publishing', () => {
+  const { db, delivery } = fixture();
+  const generation = delivery.generation();
+  delivery.commit(destination, generation, files);
+  db.exec(`CREATE TRIGGER untouched BEFORE DELETE ON export_files WHEN OLD.ordinal=0
+    BEGIN SELECT RAISE(ABORT, 'stable file touched'); END`);
+  const updated = [files[0]!, { ...files[1]!, sha256: digest('new') }];
+  delivery.commit(destination, generation, updated, undefined, files);
+  expect(delivery.ledger(destination)?.files).toEqual(updated);
+  const publish = vi.fn();
+  expect(() => delivery.commit(destination, generation, files, publish, files)).toThrow(/manifest changed/);
+  expect(publish).not.toHaveBeenCalled();
+  db.exec('DROP TRIGGER untouched');
+  delivery.commit(destination, generation, files.toReversed(), publish, updated);
+  expect(delivery.ledger(destination)?.files).toEqual(files.toReversed());
+  delivery.commit(destination, generation, [], publish, files.toReversed());
+  expect(delivery.ledger(destination)?.files).toEqual([]);
+});
+
+test.each(['same', 'other'])('incremental publication rechecks rows changed on the %s connection after preflight', connection => {
+  const { db, delivery } = fixture();
+  const service = connection === 'same' ? deliveryStore(db, delivery.read) : delivery;
+  const generation = delivery.generation();
+  delivery.commit(destination, generation, files);
+  const previous = service.ledger(destination)!;
+  db.exec('DELETE FROM export_files WHERE ordinal=1');
+  const publish = vi.fn();
+  expect(() => service.commit(destination, generation, files, publish, previous.files)).toThrow(/manifest/);
+  expect(publish).not.toHaveBeenCalled();
 });
 
 test('unsafe paths, malformed digests and duplicate paths are rejected before publishing', () => {

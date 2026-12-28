@@ -1,4 +1,4 @@
-import { AgentError, SkillChanged, PageError, type Documents } from '@prism/core';
+import { AgentError, SkillChanged, PageError, type LibraryServices } from '@prism/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 export function owner(request: FastifyRequest) {
@@ -23,53 +23,62 @@ export function documentErrors(routes: FastifyInstance) {
   });
 }
 
-export function registerDocuments(app: FastifyInstance, documents: Documents) {
+type DocumentRoutes = {
+  queries: Pick<LibraryServices['queries'], 'list' | 'lookup' | 'read' | 'readPath' | 'references' | 'history' | 'revision'>;
+  commands: LibraryServices['commands'];
+  reviews: Pick<LibraryServices['reviews'], 'changes' | 'list' | 'decide' | 'confirm'>;
+  tree: Pick<LibraryServices['tree'], 'permissions' | 'preview' | 'apply'>;
+  trash: Pick<LibraryServices['trash'], 'list' | 'preview' | 'apply'>;
+};
+
+export function registerDocuments(app: FastifyInstance, { queries, commands, tree, reviews, trash }: DocumentRoutes) {
   app.register(async routes => {
     documentErrors(routes);
     routes.get<{ Querystring: Record<string, unknown> }>('/api/v1/changes', async request =>
-      documents.reviews.changes(owner(request), request.query));
+      reviews.changes(owner(request), request.query));
     routes.get<{ Querystring: Record<string, unknown> }>('/api/v1/proposals', async request =>
-      documents.reviews.list(owner(request), request.query));
+      reviews.list(owner(request), request.query));
     routes.post<{ Params: { id: string } }>('/api/v1/proposals/:id', { bodyLimit: 4096 }, async request =>
-      documents.reviews.decide(owner(request), request.params.id, request.body));
+      reviews.decide(owner(request), request.params.id, request.body));
     routes.post<{ Params: { id: string } }>('/api/v1/documents/:id/confirm', { bodyLimit: 4096 }, async request =>
-      documents.reviews.confirm(owner(request), request.params.id, request.body));
-    routes.get('/api/v1/trash', async request => documents.trash.list(owner(request)));
+      reviews.confirm(owner(request), request.params.id, request.body));
+    routes.get('/api/v1/trash', async request => trash.list(owner(request)));
     routes.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>(
       '/api/v1/documents/:id/trash/preview', async request => {
         if (Object.keys(request.query).length !== 1) throw new PageError('invalid');
-        return documents.trash.preview(owner(request), request.params.id, request.query.operation);
+        return trash.preview(owner(request), request.params.id, request.query.operation);
       });
     routes.post<{ Params: { id: string } }>('/api/v1/documents/:id/trash', { bodyLimit: 4096 }, async request =>
-      documents.trash.apply(owner(request), request.params.id, request.body));
+      trash.apply(owner(request), request.params.id, request.body));
   });
   app.register(async routes => {
     documentErrors(routes);
     routes.get<{ Querystring: Record<string, unknown> }>('/', async request =>
-      documents.list(owner(request), request.query));
+      queries.list(owner(request), request.query));
     routes.get<{ Querystring: Record<string, unknown> }>('/lookup', async request =>
-      documents.lookup(owner(request), request.query));
+      queries.lookup(owner(request), request.query));
     routes.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>('/:id/references', async request =>
-      documents.references(owner(request), request.params.id, request.query));
-    routes.get<{ Params: { id: string } }>('/:id', async request =>
-      documents.read(owner(request), request.params.id));
+      queries.references(owner(request), request.params.id, request.query));
+    routes.get<{ Params: { id: string }; Querystring: { ancestors?: string } }>('/:id', async request =>
+      request.query.ancestors === '1' ? queries.readPath(owner(request), request.params.id)
+        : queries.read(owner(request), request.params.id));
     routes.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>('/:id/revisions', async request =>
-      documents.history(owner(request), request.params.id, request.query));
+      queries.history(owner(request), request.params.id, request.query));
     routes.get<{ Params: { id: string; version: string } }>('/:id/revisions/:version', async request =>
-      documents.revision(owner(request), request.params.id, request.params.version));
+      queries.revision(owner(request), request.params.id, request.params.version));
     routes.post<{ Params: { id: string } }>('/:id/restore', { bodyLimit: 4096 }, async request =>
-      documents.restore(owner(request), request.params.id, request.body));
+      commands.restore(owner(request), request.params.id, request.body));
     routes.get<{ Params: { id: string } }>('/:id/permissions', async request =>
-      documents.tree.permissions(owner(request), request.params.id));
+      tree.permissions(owner(request), request.params.id));
     routes.post<{ Params: { id: string } }>('/:id/move/preview', { bodyLimit: 4096 }, async request =>
-      documents.tree.preview(owner(request), request.params.id, request.body));
+      tree.preview(owner(request), request.params.id, request.body));
     for (const action of ['permissions', 'move'] as const) {
       routes.post<{ Params: { id: string } }>('/:id/' + action, { bodyLimit: action === 'move' ? 4096 : 128 * 1024 }, async request =>
-        documents.tree.apply(owner(request), request.params.id, action, request.body));
+        tree.apply(owner(request), request.params.id, action, request.body));
     }
     routes.post('/', async (request, reply) =>
-      reply.code(201).send(documents.write(owner(request), null, request.body)));
+      reply.code(201).send(commands.write(owner(request), null, request.body)));
     routes.patch<{ Params: { id: string } }>('/:id', async request =>
-      documents.write(owner(request), request.params.id, request.body));
+      commands.write(owner(request), request.params.id, request.body));
   }, { prefix: '/api/v1/documents' });
 }

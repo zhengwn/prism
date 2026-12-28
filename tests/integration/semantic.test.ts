@@ -343,6 +343,21 @@ test('a malformed passage batch keeps lexical matches and never seeds the next s
   expect(fake.calls).toEqual([[query], ['复盘', cause]]);
 });
 
+test('hybrid filtering loads and embeds only the matching metadata heads even without a literal hit', async () => {
+  const fake = model();
+  const { docs, page, storage } = fixture(fake);
+  page('Excluded', evidence);
+  const included = docs.write(owner, null, { requestId: randomUUID(), baseVersion: 0,
+    title: 'Included', markdown: cause, tags: ['Atlas'], properties: [{ name: 'OS', state: 'unverified' }] });
+  const read = vi.spyOn(storage.documents, 'read');
+  const request = { ...hybrid, tag: 'ＡＴＬＡＳ', property: { name: 'os', state: 'unverified' } };
+  expect(await docs.discovery.run(owner, request)).toMatchObject({
+    total: 1, items: [{ id: included.id, field: 'semantic' }],
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(fake.calls).toEqual([[query], ['Included', cause]]);
+});
+
 test('six content batches and a query check live credentials without re-reading all 200 documents', async () => {
   const fake = model();
   const { docs, page, reader, storage } = fixture(fake);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import type { Proposal } from '../../packages/contracts/src/index.js';
 import { agentStore } from '../../packages/database/src/agents.js';
+import { reviewStore } from '../../packages/database/src/reviews.js';
 import { backupStorage, openStorage, restoreStorage, upgradeStorage } from '../../packages/database/src/index.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { schemaFourteen } from './storage-schema.js';
@@ -201,6 +202,47 @@ test('change cursors survive VACUUM, order equal timestamps, filter current subt
   expect(changes(null, null, false, cursor)).toEqual([]);
   expect(changes(null, null, true)).toEqual([['root', 2], ['peer', 1]]);
   expect(changes('branch', null, true)).toEqual([]);
+});
+
+test('branch pagination probes children by parent without scanning unrelated document heads', () => {
+  const { transaction, append, docs, library, db } = fixture();
+  transaction(() => {
+    append('middle', 1, 'm', null, 'root', 2);
+    append('leaf', 1, 'l', null, 'middle', 2);
+    for (let i = 0; i < 64; i++) append('other-' + i, 1, 'x', null, null, i + 3);
+  });
+  const visited = new Set<string>();
+  db.function('visit_head', id => { visited.add(String(id)); return 1; });
+  db.exec('CREATE TEMP VIEW live_documents AS SELECT * FROM main.live_documents WHERE visit_head(id)');
+  const store = reviewStore(db);
+  const first = store.changes(library, 'root', null, false, null, 2);
+  expect(first.map(row => row.documentId)).toEqual(['middle', 'leaf']);
+  const cursor = first[1]!.cursor;
+  expect(store.changes(library, 'root', null, false, cursor, 2).map(row => row.documentId)).toEqual(['root']);
+  expect(visited).toEqual(new Set(['root', 'middle', 'leaf']));
+  docs.tree.move(library, 'leaf', 'other-0');
+  expect(store.changes(library, 'root', null, false, cursor, 2)).toEqual([]);
+});
+
+test('leaf changes keep time order and cursors when the history grows past one hundred versions', () => {
+  const { transaction, append, docs, reviews, library } = fixture();
+  transaction(() => {
+    for (let version = 1; version <= 100; version++) {
+      append('leaf', version, 'sample', version % 2 ? 'writer' : null, 'root', 20);
+    }
+  });
+  const list = (after: string | null = null) => reviews.changes(library, 'leaf', null, false, after, 3);
+  const first = list();
+  expect(first.map(item => item.version)).toEqual([100, 99, 98]);
+  const after = first[2]!.cursor;
+  expect(list(after).map(item => item.version)).toEqual([97, 96, 95]);
+  expect(reviews.changes(library, 'leaf', 'writer', true, null, 3)).toEqual([]);
+  expect(reviews.changes(library, 'leaf', 'writer', false, null, 3).map(item => item.version)).toEqual([99, 97, 95]);
+  transaction(() => append('leaf', 101, 'more', null, 'root', 21));
+  expect(list()[0]?.version).toBe(101);
+  expect(list(after).map(item => item.version)).toEqual([97, 96, 95]);
+  docs.trash.move(library, 'leaf', 22);
+  expect(list(after)).toEqual([]);
 });
 
 test('restored proposals retain their exact history and decisions while all old suggestion keys are inactive', () => {

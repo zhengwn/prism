@@ -1,0 +1,257 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { Agents, Documents } from '../../packages/core/src/index.js';
+import {
+  backupStorage, createCheckedBackup, inspectStorage, InspectionError, openStorage, rehearseBackup, storageFootprint,
+} from '../../packages/database/src/index.js';
+import { Database } from '../../packages/database/src/sqlite.js';
+import { schemaFifteen } from './storage-schema.js';
+
+const owner = 'owner';
+const stamp = (baseVersion = 0) => ({ requestId: randomUUID(), baseVersion });
+
+function fixture() {
+  const root = fs.mkdtempDisposableSync(join(tmpdir(), 'prism-inspect-'));
+  const data = join(root.path, 'live');
+  const archive = join(root.path, 'archive');
+  const scratch = join(root.path, 'scratch');
+  fs.mkdirSync(archive);
+  fs.mkdirSync(scratch);
+  const storage = openStorage(data);
+  const docs = new Documents(storage.documents);
+  const db = new Database(join(data, 'prism.db'));
+  onTestFinished(() => {
+    docs.attachments.close();
+    db.close();
+    storage.close();
+    root.remove();
+  });
+  storage.auth.createOwner(owner, 'Tester', 'disabled');
+  function upload(bytes: Buffer) {
+    return docs.attachments.upload(owner, {
+      id: randomUUID(), name: 'Private.txt', size: bytes.length, offset: 0,
+    }, bytes).id;
+  }
+  return { root: root.path, data, archive, scratch, storage, docs, db, upload };
+}
+
+function failure(reason: InspectionError['reason'], work: () => unknown) {
+  expect(work).toThrow(expect.objectContaining({
+    reason, message: 'Inspection failed: ' + reason, constructor: InspectionError,
+  }));
+}
+
+test('inspection reads committed WAL and all distinct historical objects without copying attachments or repairing data', () => {
+  const { docs, storage, db, data, scratch, upload } = fixture();
+  const bytes = Buffer.alloc(200_000, 65);
+  const first = docs.write(owner, null, { ...stamp(), title: 'Historical', uploadIds: [upload(bytes), upload(bytes)] });
+  const file = first.attachments![0]!;
+  docs.write(owner, first.id, { ...stamp(1), removeAttachmentIds: first.attachments!.map(item => item.id) });
+  docs.sources.write(owner, null, { ...stamp(), title: 'Source', uploadIds: [upload(Buffer.alloc(0))] });
+  upload(Buffer.from('unbound'));
+  storage.documents.attachments.writeChunk(randomUUID(), 0, Buffer.from('pending'));
+  const stats = { schema: 16, files: 2, bytes: bytes.length };
+  const databaseBytes = Number(db.prepare('PRAGMA page_count').get()?.page_count)
+    * Number(db.prepare('PRAGMA page_size').get()?.page_size);
+  const generation = storage.documents.delivery.generation();
+  db.exec('BEGIN IMMEDIATE; DELETE FROM search_rows');
+  const read = vi.spyOn(fs, 'readSync');
+  try {
+    expect(storageFootprint(data)).toEqual({ ...stats, databaseBytes });
+    expect(inspectStorage(data, scratch)).toEqual(stats);
+    expect(read.mock.calls.filter(([, block]) => block.byteLength <= 65536).length).toBeGreaterThanOrEqual(4);
+  } finally {
+    read.mockRestore();
+    db.exec('ROLLBACK');
+  }
+  expect(storage.documents.delivery.generation()).toBe(generation);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+  const path = join(data, 'attachments', file.sha256);
+  fs.writeFileSync(path, Buffer.alloc(bytes.length, 66));
+  failure('attachments', () => inspectStorage(data, scratch));
+  expect(fs.readFileSync(path)[0]).toBe(66);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('automatic backups keep the manual format and rehearse a real independent restore with read-back', () => {
+  const { docs, data, storage, db, archive, scratch, upload } = fixture();
+  const file = Buffer.from('original');
+  const page = docs.write(owner, null, { ...stamp(), title: 'Shared', uploadIds: [upload(file)] });
+  const agents = new Agents(storage.agents);
+  const { apiKey } = agents.create(owner, { name: 'A', rootId: page.id });
+  const inactive = agents.create(owner, { name: 'B', rootId: page.id });
+  agents.revoke(owner, inactive.connection.id);
+  storage.auth.issue('recover', 'digest', 1);
+  db.exec("INSERT INTO web_sessions VALUES('ongoing','owner',1)");
+  const folder = createCheckedBackup(data, archive);
+  expect(basename(folder)).toMatch(/^prism-\d+-[a-zA-Z0-9]{6}$/);
+  expect(fs.readdirSync(archive)).toEqual([basename(folder)]);
+  const snapshot = fs.readFileSync(join(folder, 'snapshot.sqlite'));
+  const digest = fs.readFileSync(join(folder, 'sha256'));
+  docs.write(owner, page.id, { ...stamp(1), title: 'Later' });
+  const publish = vi.spyOn(fs, 'linkSync');
+  try {
+    expect(rehearseBackup(folder, scratch)).toEqual({ schema: 16, files: 1, bytes: file.length });
+    expect(publish).toHaveBeenCalledOnce();
+    expect(basename(String(publish.mock.calls[0]![1]))).toBe('prism.db');
+  } finally {
+    publish.mockRestore();
+  }
+  expect(fs.readdirSync(scratch)).toEqual([]);
+  expect(agents.authenticate(apiKey).authorize().name).toBe('A');
+  expect(db.prepare('SELECT digest FROM web_sessions').get()?.digest).toBe('ongoing');
+  expect(db.prepare('SELECT digest FROM owner_code').get()?.digest).toBe('digest');
+  expect(docs.read(owner, page.id).title).toBe('Later');
+  expect(fs.readdirSync(folder).sort()).toEqual(['attachments', 'sha256', 'snapshot.sqlite']);
+  expect(fs.readFileSync(join(folder, 'snapshot.sqlite'))).toEqual(snapshot);
+  expect(fs.readFileSync(join(folder, 'sha256'))).toEqual(digest);
+});
+
+test.each([true, false])('a substituted manual snapshot cannot be published or recursively removed (interrupted=%s)', interrupted => {
+  const { data, root, archive, scratch } = fixture();
+  const manual = backupStorage(data);
+  const moved = join(root, 'moved');
+  let staged = '';
+  failure('backup', () => createCheckedBackup(data, archive, folder => {
+    staged = folder;
+    fs.renameSync(folder, moved);
+    fs.renameSync(manual, folder);
+    if (interrupted) throw new Error('interrupted');
+  }));
+  expect(fs.readdirSync(archive)).toEqual([basename(dirname(staged))]);
+  expect(rehearseBackup(staged, scratch)).toMatchObject({ schema: 16 });
+  expect(rehearseBackup(moved, scratch)).toMatchObject({ schema: 16 });
+});
+
+test('rehearsal catches damage after SQLite publication and leaves the input intact on failure', () => {
+  const { docs, data, archive, scratch, upload } = fixture();
+  const page = docs.write(owner, null, { ...stamp(), title: 'Shared', uploadIds: [upload(Buffer.from('x'))] });
+  const hash = page.attachments![0]!.sha256;
+  const folder = backupStorage(data, archive);
+  const link = fs.linkSync;
+  const damage = vi.spyOn(fs, 'linkSync').mockImplementationOnce((from, to) => {
+    link(from, to);
+    fs.writeFileSync(join(dirname(String(to)), 'attachments', hash), 'y');
+  });
+  try {
+    failure('attachments', () => rehearseBackup(folder, scratch));
+  } finally {
+    damage.mockRestore();
+  }
+  expect(fs.readdirSync(scratch)).toEqual([]);
+  expect(fs.readFileSync(join(folder, 'attachments', hash), 'utf8')).toBe('x');
+  expect(rehearseBackup(folder, scratch)).toEqual({ schema: 16, files: 1, bytes: 1 });
+  fs.appendFileSync(join(folder, 'snapshot.sqlite'), 'damage');
+  failure('backup', () => rehearseBackup(folder, scratch));
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('interrupted recovery never cleans up a directory substituted for the temporary restored copy', () => {
+  const { data, archive, root, scratch } = fixture();
+  const source = backupStorage(data, archive);
+  const manual = backupStorage(data, archive);
+  const link = fs.linkSync;
+  let target = '';
+  const changed = vi.spyOn(fs, 'linkSync').mockImplementationOnce((from, to) => {
+    link(from, to);
+    target = dirname(String(to));
+    fs.renameSync(target, join(root, 'original'));
+    fs.renameSync(manual, target);
+  });
+  try {
+    failure('backup', () => rehearseBackup(source, scratch));
+  } finally {
+    changed.mockRestore();
+  }
+  expect(fs.existsSync(join(target, 'snapshot.sqlite'))).toBe(true);
+  expect(rehearseBackup(target, scratch)).toMatchObject({ schema: 16 });
+});
+
+test('rehearsal and inspection of an old service schema do not upgrade, reconnect or modify it', () => {
+  const { data, archive, db, docs, scratch, upload } = fixture();
+  docs.write(owner, null, { ...stamp(), title: 'Old', uploadIds: [upload(Buffer.from('a'))] });
+  schemaFifteen(db);
+  const folder = backupStorage(data, archive);
+  const expected = { schema: 15, files: 1, bytes: 1 };
+  expect(rehearseBackup(folder, scratch)).toEqual(expected);
+  expect(inspectStorage(data, scratch)).toEqual(expected);
+  expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test.each([
+  'DROP TABLE tree_requests',
+  'DROP VIEW live_documents',
+  'DROP TRIGGER agent_root_permission',
+  'ALTER TABLE tree_requests RENAME COLUMN result TO unusable',
+])('a copy with valid SQLite pages but incomplete service schema cannot become a recovery point: %s', damage => {
+  const { data, archive, db, scratch } = fixture();
+  db.exec(damage);
+  expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+  // The ordinary backup preserves the source. Its checksum alone cannot guarantee readiness.
+  const saved = backupStorage(data, archive);
+  failure('database', () => inspectStorage(data, scratch));
+  failure('database', () => createCheckedBackup(data, archive));
+  failure('database', () => rehearseBackup(saved, scratch));
+  expect(fs.readdirSync(archive)).toEqual([basename(saved)]);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('failed checks report index and attachment failures without publishing snapshots', () => {
+  const { data, archive, db, docs, scratch, upload } = fixture();
+  const file = docs.write(owner, null, { ...stamp(), title: 'Original', uploadIds: [upload(Buffer.from('a'))] }).attachments![0]!;
+  const manual = backupStorage(data, archive);
+  const path = join(data, 'attachments', file.sha256);
+  fs.unlinkSync(path);
+  failure('attachments', () => createCheckedBackup(data, archive));
+  expect(fs.readdirSync(archive)).toEqual([basename(manual)]);
+  fs.writeFileSync(path, 'a');
+  db.exec("UPDATE search_rows SET body='damaged'");
+  failure('index', () => createCheckedBackup(data, archive));
+  failure('index', () => inspectStorage(data, scratch));
+  expect(db.prepare('SELECT body FROM search_rows').get()?.body).toBe('damaged');
+  expect(fs.readdirSync(archive)).toEqual([basename(manual)]);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('inspections refuse missing instances, linked paths and backups as scratch space', () => {
+  const { root, data, archive, scratch } = fixture();
+  const missing = join(root, 'missing');
+  failure('database', () => inspectStorage(missing, scratch));
+  failure('database', () => storageFootprint(missing));
+  expect(fs.existsSync(missing)).toBe(false);
+  const folder = createCheckedBackup(data, archive);
+  const alias = join(root, 'alias');
+  fs.symlinkSync(root, alias);
+  failure('database', () => inspectStorage(join(alias, 'live'), scratch));
+  failure('backup', () => createCheckedBackup(data, join(alias, 'archive')));
+  failure('backup', () => rehearseBackup(join(alias, 'archive', basename(folder)), scratch));
+  failure('backup', () => rehearseBackup(folder, join(alias, 'scratch')));
+  failure('backup', () => rehearseBackup(folder, folder));
+  expect(fs.readdirSync(folder).sort()).toEqual(['sha256', 'snapshot.sqlite']);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('space failures from restore and attachment writes are redacted and incomplete work is cleaned up', () => {
+  const { docs, data, archive, scratch, upload } = fixture();
+  docs.write(owner, null, { ...stamp(), title: 'Private', uploadIds: [upload(Buffer.from('test'))] });
+  const folder = backupStorage(data, archive);
+  const full = () => { throw Object.assign(new Error('private path'), { code: 'ENOSPC' }); };
+  const copy = vi.spyOn(fs, 'copyFileSync').mockImplementationOnce(full);
+  try {
+    failure('space', () => rehearseBackup(folder, scratch));
+  } finally {
+    copy.mockRestore();
+  }
+  const write = vi.spyOn(fs, 'writeSync').mockImplementationOnce(full);
+  try {
+    failure('space', () => createCheckedBackup(data, archive));
+  } finally {
+    write.mockRestore();
+  }
+  expect(fs.readdirSync(archive)).toEqual([basename(folder)]);
+  expect(fs.readdirSync(scratch)).toEqual([]);
+});

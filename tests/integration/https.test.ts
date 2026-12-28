@@ -1,5 +1,7 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { get } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -17,15 +19,17 @@ const spoofed = {
   'x-forwarded-host': 'example.invalid', 'x-forwarded-proto': 'http', 'x-prism-proxy-token': 'forged',
 };
 
-async function fixture() {
-  const proxy = await startHttpsGateway();
+async function fixture(handoff?: 'bearer' | 'oauth') {
+  const proxy = await startHttpsGateway(handoff ? 'prism.test' : '127.0.0.1');
   onTestFinished(() => proxy.close());
   const dir = mkdtempSync(join(tmpdir(), 'prism-https-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const storage = openStorage(dir);
   onTestFinished(() => storage.close());
   const app = buildApp({
-    storage, gateway: proxy.gateway, gatewayMcp: true, oauthRedirectUri: 'http://127.0.0.1:8999/callback',
+    storage, gateway: proxy.gateway, gatewayMcp: true,
+    ...(!handoff && { oauthRedirectUri: 'http://127.0.0.1:8999/callback' }),
+    ...(handoff === 'oauth' && { oauthClients: [{ clientId: 'handoff', redirectUri: 'https://client.test/callback' }] }),
   });
   onTestFinished(async () => {
     app.server.closeAllConnections();
@@ -36,8 +40,30 @@ async function fixture() {
     proxy.connect(address);
     return address;
   }
-  return { app, proxy, storage, listen };
+  return { app, proxy, storage, listen, dir };
 }
+
+test.each(['bearer', 'oauth'] as const)('the synthetic handoff CLI completes over loopback TLS (%s)',
+  { timeout: 15_000 }, async mode => {
+    const { proxy, storage, listen, dir } = await fixture(mode);
+    await listen();
+    const cert = join(dir, 'test.pem');
+    writeFileSync(cert, proxy.ca);
+    const setup = new OwnerAuth(storage.auth).issueCode('setup');
+    if (!setup) throw new Error('Missing synthetic setup code');
+    const child = spawn(process.execPath, [
+      'scripts/verify-handoff.mjs', '--synthetic', proxy.origin, cert, ...(mode === 'oauth' ? ['--oauth'] : []),
+    ], { env: {}, timeout: 12_000 });
+    child.stdin.end(setup);
+    const [[code], stdout, stderr] = await Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]);
+    expect((stdout + stderr).includes(setup)).toBe(false);
+    expect(stderr).toBe('');
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({
+      synthetic: true, https: true, apiKeyClients: 2, confirmed: true, revision: 2,
+      fixedSnapshot: 1, currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: mode === 'oauth',
+    });
+  });
 
 function sessionCookie(response: IncomingMessage, cleared = false) {
   const header = response.headers['set-cookie']?.find(value => value.startsWith('__Secure-prism_session='));

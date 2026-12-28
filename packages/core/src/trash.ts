@@ -1,9 +1,11 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import type { TrashEntry, TrashPreview } from '@prism/contracts';
-import { AgentError, type AgentSession } from './agents.js';
-import type { DocumentStore } from './documents.js';
-import { identifier, PageError } from './page-input.js';
-import { Visibility } from './tree.js';
+import { ownerLibrary, type Actor } from './access.js';
+import type { AttachmentStore } from './attachments.js';
+import type { SourceStore } from './sources.js';
+import { fields, identifier, PageError, positive } from './page-input.js';
+import { once, type WriteStore } from './requests.js';
+import { Visibility, type TreeStore } from './visibility.js';
 
 export interface TrashStore {
   list(library: string): TrashEntry[];
@@ -22,19 +24,19 @@ function action(value: unknown): Operation {
   return value;
 }
 
+type TrashDependencies = WriteStore & {
+  tree: Pick<TreeStore, 'version' | 'snapshot' | 'topology'>;
+  trash: TrashStore;
+  sources: Pick<SourceStore, 'version' | 'sourceIds' | 'citations'>;
+  attachments: Pick<AttachmentStore, 'list'>;
+};
+
 export class Trash {
   private readonly key = randomBytes(32);
-  constructor(private readonly store: DocumentStore) {}
+  constructor(private readonly store: TrashDependencies) {}
 
-  private library(actor: string | AgentSession) {
-    if (typeof actor !== 'string') throw new AgentError('forbidden');
-    const library = this.store.library(actor);
-    if (!library) throw new PageError('missing');
-    return library;
-  }
-
-  list(actor: string | AgentSession) {
-    return { items: this.store.trash.list(this.library(actor)) };
+  list(actor: Actor) {
+    return { items: this.store.trash.list(ownerLibrary(this.store, actor)) };
   }
 
   // Always under the writer lock. Project a restoration using exactly the same tree as the real write.
@@ -80,8 +82,8 @@ export class Trash {
     return { ...preview, previewToken };
   }
 
-  preview(actor: string | AgentSession, id: string, operation: unknown) {
-    const library = this.library(actor);
+  preview(actor: Actor, id: string, operation: unknown) {
+    const library = ownerLibrary(this.store, actor);
     try {
       return this.store.transaction((): never => {
         throw new PreviewRollback(this.stage(library, identifier(id), action(operation)));
@@ -92,39 +94,27 @@ export class Trash {
     }
   }
 
-  apply(actor: string | AgentSession, id: string, body: unknown) {
-    const library = this.library(actor);
+  apply(actor: Actor, id: string, body: unknown) {
+    const library = ownerLibrary(this.store, actor);
     identifier(id);
-    if (!body || typeof body !== 'object' || Array.isArray(body)
-        || Object.keys(body).some(k => !['operation', 'requestId', 'treeVersion', 'baseVersion', 'sourceVersion', 'previewToken'].includes(k))) {
-      throw new PageError('invalid');
-    }
-    const data = body as Record<string, unknown>;
+    const data = fields(body, ['operation', 'requestId', 'treeVersion', 'baseVersion', 'sourceVersion', 'previewToken']);
     const request = identifier(data.requestId);
     const operation = action(data.operation);
-    const { treeVersion, sourceVersion, baseVersion, previewToken } = data;
-    if (![baseVersion, sourceVersion, treeVersion].every(value => Number.isSafeInteger(value) && Number(value) > 0)
-        || typeof previewToken !== 'string' || !previewToken) throw new PageError('invalid');
-    const fingerprint = createHash('sha256').update(JSON.stringify([
-      'trash', id, operation, treeVersion, sourceVersion, baseVersion, previewToken,
-    ])).digest('hex');
-    return this.store.transaction(() => {
+    const baseVersion = positive(data.baseVersion);
+    const sourceVersion = positive(data.sourceVersion);
+    const treeVersion = positive(data.treeVersion);
+    const { previewToken } = data;
+    if (typeof previewToken !== 'string' || !previewToken) throw new PageError('invalid');
+    const payload = ['trash', id, operation, treeVersion, sourceVersion, baseVersion, previewToken];
+    return this.store.transaction(() => once(this.store, library, request, payload, () => {
       const { tree } = this.store;
-      const previous = tree.replay(library, request);
-      const result = { id, operation };
-      if (previous) {
-        if (previous.fingerprint !== fingerprint) throw new PageError('request_reused');
-        return result;
-      }
-      if (this.store.replay(library, request)) throw new PageError('request_reused');
       if (tree.version(library) !== treeVersion || this.store.sources.version(library) !== sourceVersion) {
         throw new PageError('stale_preview');
       }
       const fresh = this.stage(library, id, operation);
       if (fresh.previewToken !== previewToken || fresh.baseVersion !== baseVersion) throw new PageError('stale_preview');
       if (operation === 'trash') this.store.trash.move(library, id, Date.now());
-      tree.record(library, request, fingerprint, JSON.stringify(result));
-      return result;
-    });
+      return { id, operation };
+    }));
   }
 }

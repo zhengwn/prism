@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bot, Library, ChevronRight, FilePenLine, FilePlus2, Files, FileStack, FolderInput, History, ListChecks, ListTree,
-  LockKeyhole, LogOut, Menu, Pencil, Plus, ScrollText, Search, Share2, Trash2, X,
+  ArrowLeft, Bot, DatabaseBackup, Library, ChevronRight, FilePenLine, FilePlus2, Files, FileStack, FolderInput, History, ListChecks, ListTree,
+  HardDrive, LockKeyhole, LogOut, Menu, Pencil, Plus, ScrollText, Search, Share2, Trash2, X,
 } from 'lucide-react';
 import type { LibraryPage, Template } from '@prism/contracts';
 import { AgentDialog } from '@/agents/AgentDialog';
@@ -11,9 +11,12 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { Preferences } from '@/components/Preferences';
 import { ExportStatus } from '@/components/ExportStatus';
 import { ServiceStatus } from '@/components/ServiceStatus';
+import { Maintenance } from '@/maintenance/Maintenance';
+import { useMaintenance } from '@/maintenance/useMaintenance';
 import { Changes, ConfirmRevision } from '@/reviews/Changes';
 import { Proposals } from '@/reviews/Proposals';
 import { SourceLibrary } from '@/sources/SourceLibrary';
+import { AttachmentStorage } from '@/sources/AttachmentStorage';
 import { Skills } from '@/skills/Skills';
 import { SearchPage, type SearchInput } from '@/search/SearchPage';
 import { RelatedLink } from '@/search/RelatedLink';
@@ -61,11 +64,14 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
     return () => window.removeEventListener('hashchange', close);
   }, []);
   const { key, tree, drafts, draft, page, path, refresh, expired, mcp } = library;
+  const maintenance = useMaintenance(key === 'maintenance', Boolean(library.oauth) || auth.busy, expired);
   const up = path.at(library.creating ? -1 : -2);
   const list = { refresh, expired };
   const sendingEvidence = library.evidence.draft?.status === 'sending';
   function logout() {
-    if ((library.dirty || library.formDirty.current) && !window.confirm(t('pages.logoutWarning'))) return;
+    const form = library.formDirty.current;
+    if (form === 'sending' || (form === 'unknown' && !window.confirm(t('sources.abandon')))) return;
+    if ((library.dirty || form === true) && !window.confirm(t('pages.logoutWarning'))) return;
     if (library.evidence.leave()) void auth.run('logout');
   }
 
@@ -83,9 +89,16 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
           }
         }}>
         <div className="flex items-center justify-between gap-3 bg-sidebar px-4 py-2 md:mb-6 md:px-2 md:py-0">
-          <button className="rounded-lg p-2 text-accent hover:bg-selected md:hidden" ref={menu}
-            aria-expanded={navigation} aria-controls="library-navigation" aria-label={t(navigation ? 'reading.closeNav' : 'reading.openNav')}
-            onClick={() => setNavigation(!navigation)}>{navigation ? <X size={20} /> : <Menu size={20} />}</button>
+          <div className="flex items-center gap-1 md:hidden">
+            <button className="rounded-lg p-2 text-accent hover:bg-selected" ref={menu}
+              aria-expanded={navigation} aria-controls="library-navigation" aria-label={t(navigation ? 'reading.closeNav' : 'reading.openNav')}
+              onClick={() => setNavigation(!navigation)}>{navigation ? <X size={20} /> : <Menu size={20} />}</button>
+            {!navigation && maintenance.warning && key !== 'maintenance' &&
+              <a className="flex items-center gap-1 py-2 text-xs font-medium text-warning" href="#maintenance"
+                aria-label={t('maintenance.title') + ' · ' + t('maintenance.warning')}>
+                <DatabaseBackup size={16} />{t('maintenance.warning')}
+              </a>}
+          </div>
           <a href="#home" className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-ink">
             <img src="/favicon.svg" alt="" width={28} height={28} />Prism
           </a>
@@ -125,6 +138,15 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             className="mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-selected aria-[current=page]:bg-selected aria-[current=page]:text-accent">
             <ListChecks size={16} />{t('proposals.title')}
           </a>
+          <a href="#storage" aria-current={library.storage ? 'page' : undefined}
+            className="mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-selected aria-[current=page]:bg-selected aria-[current=page]:text-accent">
+            <HardDrive size={16} />{t('storage.title')}
+          </a>
+          <a href="#maintenance" aria-current={key === 'maintenance' ? 'page' : undefined}
+            className="mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-selected aria-[current=page]:bg-selected aria-[current=page]:text-accent">
+            <DatabaseBackup size={16} />{t('maintenance.title')}
+            {maintenance.warning && <span className="ml-auto text-xs font-medium text-warning">{t('maintenance.warning')}</span>}
+          </a>
           <a href="#trash" aria-current={key === 'trash' ? 'page' : undefined}
             className="mb-5 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium hover:bg-selected aria-[current=page]:bg-selected aria-[current=page]:text-accent">
             <Trash2 size={16} />{t('trash.title')}
@@ -160,7 +182,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             </span>
             <span className="truncate font-medium text-ink">{username}</span>
             <button className="ml-auto flex shrink-0 items-center gap-1 py-2 text-xs text-muted hover:text-accent"
-              disabled={auth.busy || library.saving || sendingEvidence} onClick={logout}><LogOut size={14} />{t('auth.logout')}</button>
+              disabled={auth.busy || library.saving || sendingEvidence || library.sendingSource}
+              onClick={logout}><LogOut size={14} />{t('auth.logout')}</button>
           </div>
           {auth.error && <p role="alert" className="text-xs text-warning">{t('auth.' + auth.error)}</p>}
           <ExportStatus />
@@ -178,7 +201,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             <a href="#home" className="hover:text-accent">{t('pages.library')}</a>
             {library.searching && <><ChevronRight size={14} />{t('search.title')}</>}
             {library.skills && <><ChevronRight size={14} />{t('skills.title')}</>}
-            {(key === 'changes' || key === 'proposals') && <><ChevronRight size={14} />{t(key + '.title')}</>}
+            {library.storage && <><ChevronRight size={14} />{t('storage.title')}</>}
+            {(key === 'changes' || key === 'proposals' || key === 'maintenance') && <><ChevronRight size={14} />{t(key + '.title')}</>}
             {path.map(item => (
               <a href={'#doc/' + item.id} key={item.id} className="flex items-center gap-2 hover:text-accent">
                 <ChevronRight size={14} /><span className="max-w-40 truncate">{item.title}</span>
@@ -203,6 +227,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             key === 'proposals' ? <Proposals refresh={refresh} expired={expired} updated={library.retry} /> :
             library.skills ? <Skills key={key} route={key} onDirty={library.setFormDirty} expired={expired} /> :
             library.sources ? <SourceLibrary key={key} route={key} onDirty={library.setFormDirty} expired={expired} /> :
+            library.storage ? <AttachmentStorage key={key} route={key} expired={expired} /> :
+            key === 'maintenance' ? <Maintenance {...maintenance} /> :
             key === 'trash' ? <Trash expired={expired} refresh={refresh}
               restore={id => library.setTrashAction({ id, operation: 'restore' })} /> :
             library.loading ? <p className="text-muted">{t('pages.loading')}</p> :
@@ -238,7 +264,7 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
                 <ConfirmRevision key={page.id + ':' + page.version} page={page} expired={expired} updated={library.retry} />
                 <Metadata value={page} />
                 <References page={page} anchorId={library.anchorId} expired={expired} />
-                <Evidence key={page.id} page={page} expired={expired} generation={refresh}
+                <Evidence key={page.id} page={page} expired={expired}
                   refresh={library.retry} editor={library.evidence} />
                 <section className="mt-14 border-t border-line pt-6">
                   <h2 className="mb-2 text-sm font-semibold text-ink">{t('pages.children')}</h2>
@@ -259,7 +285,7 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             )}
         </article>
       </main>
-      {library.trashAction && <TrashDialog action={library.trashAction} drafts={drafts} expired={expired}
+      {library.trashAction && <TrashDialog action={library.trashAction} drafts={drafts} expired={expired} navigationGuardRef={library.trashGuard}
         close={() => library.setTrashAction(undefined)} saved={library.trashSaved} refresh={library.retry} />}
       {library.templates && <Templates expired={expired} navigationGuardRef={library.templateGuard}
         onClose={() => library.setTemplates(undefined)}

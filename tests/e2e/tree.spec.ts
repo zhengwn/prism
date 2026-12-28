@@ -57,6 +57,41 @@ const test = base.extend<{ library: Library }>({
   },
 });
 
+test('a ten-level page opens with one detail request and keeps navigable breadcrumbs', async ({ page, library }) => {
+  let leaf = library.atlas;
+  for (let depth = 3; depth <= 10; depth++) leaf = library.add('第 ' + depth + ' 层', leaf.id);
+  const reads: string[] = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === 'GET' && /^\/api\/v1\/documents\/[^/]+$/.test(pathname)) reads.push(pathname);
+  });
+  await page.goto(library.url + '/#doc/' + leaf.id);
+  await expect(page.getByRole('article').getByText(leaf.markdown, { exact: true })).toBeVisible();
+  expect(reads).toEqual(['/api/v1/documents/' + leaf.id]);
+  const header = page.getByRole('main').locator('header');
+  await expect(header.getByRole('link', { name: '第 9 层' })).toBeVisible();
+  await header.getByRole('link', { name: 'Atlas' }).click();
+  await expect(page.getByRole('article').getByText(library.atlas.markdown, { exact: true })).toBeVisible();
+});
+
+test('an open tab can still navigate after a server rollback to plain page responses', async ({ page, library }) => {
+  const { notes, boreal, url } = library;
+  const errors: Error[] = [];
+  page.on('pageerror', error => errors.push(error));
+  await page.route(target => target.searchParams.get('ancestors') === '1', async route => {
+    const legacy = new URL(route.request().url());
+    legacy.search = '';
+    await route.fulfill({ response: await route.fetch({ url: legacy.href }) });
+  });
+  await page.goto(url + '/#doc/' + notes.id);
+  await expect(page.getByRole('article')).toContainText(notes.markdown);
+  const header = page.getByRole('main').locator('header');
+  await expect(header.getByRole('link', { name: '项目' })).toBeVisible();
+  await header.getByRole('link', { name: boreal.title }).click();
+  await expect(page.getByRole('article')).toContainText(boreal.markdown);
+  expect(errors).toEqual([]);
+});
+
 async function preview(page: Page) {
   await page.getByRole('button', { name: '移动文档', exact: true }).click();
   const dialog = page.getByRole('dialog');

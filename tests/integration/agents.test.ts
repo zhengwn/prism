@@ -570,6 +570,78 @@ test('MCP rechecks source, document and file grants on reads, attachment retries
   expect(await call(maker.apiKey, 'prism_collect_source', input)).toEqual({ code: 'unavailable' });
 });
 
+test('MCP edits only reviewed, visible citations and live file bindings, rechecking grants on replay', async () => {
+  const { docs, owner, root, hidden, issue, call, agents, tools } = await fixture();
+  const writer = issue('write');
+  const { apiKey, connection } = writer;
+  const actor = agents.authenticate(apiKey);
+  await expect(docs.attachments.inventory(actor)).rejects.toThrow('forbidden');
+  expect(() => docs.attachments.uses(actor, randomUUID())).toThrow('forbidden');
+  for (const access of ['read', 'create', 'suggest']) {
+    const names = await tools(issue(access, access).apiKey);
+    expect(names).not.toContain(update);
+    expect(names).not.toContain('prism_append_source');
+  }
+  const stamp = (baseVersion: number) => ({ requestId: randomUUID(), baseVersion });
+  const makeFile = (name: string) => docs.attachments.upload(owner,
+    { id: randomUUID(), name, size: 1, offset: 0 }, Buffer.from('x')).id;
+  const secret = docs.sources.write(owner, null, { ...stamp(0), title: 'Private', text: 'Other' });
+  const id = docs.sources.write(owner, null, { ...stamp(0), title: 'P', text: 'Evidence', documentId: root.id,
+    documentVersion: 1, uploadIds: [makeFile('source.txt')] }).id;
+  const privatePin = { sourceId: secret.id, snapshot: 1, locator: 'Private' };
+  const expected = { sourceId: id, snapshot: 1, locator: 'Page 2', quote: 'Evidence' };
+  docs.write(owner, root.id, { ...stamp(1), citation: privatePin, uploadIds: [makeFile('doc.txt')] });
+  const initial = docs.write(owner, root.id, { ...stamp(2), citation: expected });
+  const attachment_id = initial.attachments![0]!.id;
+  const file = (attachment_id: string) => call(apiKey, 'prism_read_attachment', { attachment_id, offset: 0 });
+  const sourceFile = docs.sources.read(owner, id).attachments[0]!.id;
+  const document_id = root.id;
+  const projection = await call(apiKey, read, { document_id });
+  expect(projection.citations).toEqual([expected]);
+  const input = { document_id, base_revision: 3, request_id: randomUUID() };
+  const remove_citation = { index: 0, expected, view: projection.citationView };
+  expect(await call(apiKey, update, { ...input, changes: { remove_citation: { ...remove_citation, expected: privatePin } } }))
+    .toEqual({ code: 'unavailable' });
+  expect(await call(apiKey, update, { ...input, changes: { remove_citation: { ...remove_citation,
+    expected: { ...expected, locator: 'changed' } } } })).toEqual({ code: 'stale_preview' });
+  const chunk = { upload_id: randomUUID(), name: 'new.txt', size: 1, offset: 0, base64: 'eQ==' };
+  expect(await call(apiKey, 'prism_upload_attachment', chunk)).toMatchObject({ complete: true });
+  const changes = { remove_citation, remove_attachment_ids: [attachment_id], upload_ids: [chunk.upload_id] };
+  expect(await call(apiKey, update, { ...input, changes: { ...changes, remove_attachment_ids: [sourceFile] } }))
+    .toEqual({ code: 'invalid_input' });
+  expect((await file(attachment_id)).base64).toBe('eA==');
+  const send = () => call(apiKey, update, { ...input, changes });
+  expect(await send()).toMatchObject({ revision: 4 });
+  expect(await send()).toMatchObject({ revision: 4 });
+  expect(docs.read(owner, document_id)).toMatchObject({ citations: [privatePin], attachments: [{ name: 'new.txt' }] });
+  expect(await file(attachment_id)).toEqual({ code: 'unavailable' });
+  expect(docs.attachments.file(owner, attachment_id).name).toBe('doc.txt');
+  const snapshot = { source_id: id, base_version: 1, request_id: randomUUID(), title: 'P', text: 'Evidence',
+    remove_attachment_ids: [sourceFile] };
+  const append = () => call(apiKey, 'prism_append_source', snapshot);
+  expect(await append()).toMatchObject({ version: 2 });
+  expect(await append()).toMatchObject({ version: 2 });
+  expect(docs.sources.read(owner, id).attachments).toEqual([]);
+  expect((await file(sourceFile)).base64).toBe('eA==');
+  function grant(access: string) {
+    const { sourceVersion, baseVersion } = docs.sources.permissions(owner, id);
+    docs.sources.grant(owner, id, { ...stamp(baseVersion), sourceVersion, agentId: connection.id, access });
+  }
+  grant('read');
+  expect(await append()).toEqual({ code: 'forbidden' });
+  grant('none');
+  expect(await file(sourceFile)).toEqual({ code: 'unavailable' });
+  expect(await send()).toEqual({ code: 'unavailable' });
+  grant('read');
+  const masked = { ...expected, locator: '#doc/' + hidden.id };
+  docs.write(owner, document_id, { ...stamp(4), citation: masked });
+  const projected = await call(apiKey, read, { document_id });
+  const visible = projected.citations[0];
+  expect(visible.locator).not.toBe(masked.locator);
+  expect(await call(apiKey, update, { ...input, base_revision: 5, request_id: randomUUID(),
+    changes: { remove_citation: { index: 0, expected: visible, view: projected.citationView } } })).toEqual({ code: 'stale_preview' });
+});
+
 test('trash preview is owner-only, rolls back, rejects stale descendants and preserves separate source permissions', async () => {
   const { app, docs, owner, agents, issue, headers, root, child, hidden, call } = await fixture();
   const { apiKey, connection } = issue('write');
@@ -612,6 +684,117 @@ test('trash preview is owner-only, rolls back, rejects stale descendants and pre
   expect(docs.read(actor, child.id).markdown).toBe('更新');
   expect(docs.sources.read(actor, source.id).documents).toMatchObject([{ id: root.id }]);
   expect(docs.trash.list(owner).items).toEqual([]);
+});
+
+test('Web and unified MCP expose Chinese fallback and strict mode, the legacy document tool stays literal', async () => {
+  const { docs, owner, issue, root, call, app, headers } = await fixture();
+  const { apiKey } = issue('read');
+  const { id } = docs.write(owner, null, { requestId: randomUUID(), parentId: root.id, baseVersion: 0,
+    title: '启动记录', markdown: '安装后无法启动' });
+  const query = '安装完打开不了怎么办';
+  const web = (options: object) => app.inject({ method: 'POST', url: '/api/v1/search', headers, payload: { query, ...options } });
+  const expected = { total: 1, expanded: true, items: [{ id, matchedTerms: expect.arrayContaining(['安装', '无法启动']) }] };
+  expect(await call(apiKey, 'prism_search', { query })).toMatchObject(expected);
+  expect((await web({})).json()).toMatchObject(expected);
+  expect(await call(apiKey, 'prism_search', { query, strict: true })).toMatchObject({ total: 0, items: [] });
+  expect((await web({ strict: true })).json()).toMatchObject({ total: 0, items: [] });
+  expect((await call(apiKey, search, { query })).items).toEqual([]);
+  for (const options of [{ strict: 'false' }, { strict: true, mode: 'hybrid' }]) {
+    expect((await web(options)).statusCode).toBe(400);
+  }
+});
+
+test('the MCP handoff search example returns a corrected version and exact authorized evidence in one call', async () => {
+  const { docs, owner, root, issue, call, hidden, headers, app } = await fixture();
+  const a = issue('write', 'A'), b = issue('read', 'B');
+  const pin = await call(a.apiKey, 'prism_collect_source', {
+    request_id: randomUUID(), document_id: root.id, document_version: 1, title: '测试原件', text: '仅在测试机 A 离线首启。',
+  });
+  const citation = { sourceId: pin.id, snapshot: 1, locator: '测试记录 1', quote: '仅在测试机 A 离线首启。' };
+  const doc = await call(a.apiKey, create, { request_id: randomUUID(), parent_id: root.id,
+    title: '桌面应用交付复盘', body: '安装后无法启动。Windows 可以发布。', citation });
+  const correction = '安装后无法启动，只重建前端无效。补齐运行时解决。\n\n只验证了 Mac 首次启动，Windows 未验证。';
+  docs.write(owner, doc.documentId, { requestId: randomUUID(), baseVersion: 1, markdown: correction });
+  docs.sources.write(owner, pin.id, { requestId: randomUUID(), baseVersion: 1, title: '新原件', text: '之后的验证' });
+  const guide = readFileSync('docs/design/mcp.md', 'utf8').split('## 搜索时取回交接依据')[1]!;
+  const tool = JSON.parse(guide.match(/\x60{3}json\n([\s\S]*?)\n\x60{3}/)![1]!) as {
+    name: string; arguments: { query: string; context_chars: number; limit: number; kind: string };
+  };
+  const result = await call(b.apiKey, tool.name, tool.arguments);
+  expect(result).toMatchObject({ expanded: true, total: 1, items: [{
+    id: doc.documentId, version: 2, path: [{ id: root.id }], anchorId: expect.any(String),
+    context: { text: correction, truncated: false, author: { type: 'owner' }, confirmed: false,
+      citationsTruncated: false, citations: [{ ...citation, currentVersion: 2, title: '测试原件',
+        snapshotPath: '#source/' + pin.id + '/snapshots/1', snapshotUrl: 'http://' + host + '/#source/' + pin.id + '/snapshots/1' }] },
+  }] });
+  const hit = result.items[0];
+  expect(hit.referencePath).toBe('#doc/' + doc.documentId + '/revisions/2/anchors/' + hit.anchorId);
+  expect(hit.url).toBe('http://' + host + '/' + hit.referencePath);
+  for (const marker of [hidden.id, 'Windows 可以发布', '之后的验证', 'citationView']) expect(JSON.stringify(result)).not.toContain(marker);
+  const ordinary = await call(b.apiKey, tool.name, { query: tool.arguments.query, kind: 'document' });
+  expect(ordinary.items[0]).not.toHaveProperty('context');
+  expect(ordinary.items[0]).not.toHaveProperty('url');
+  expect(await call(b.apiKey, tool.name, { ...tool.arguments, limit: 6 })).toEqual({ code: 'invalid_input' });
+  expect(await call(b.apiKey, tool.name, { ...tool.arguments, strict: true })).toMatchObject({ total: 0 });
+  for (const field of ['context_chars', 'contextChars']) {
+    const response = await app.inject({ method: 'POST', url: '/api/v1/search', headers, payload: { [field]: 100 } });
+    expect(response.statusCode).toBe(400);
+  }
+});
+
+test('MCP context keeps complete evidence when paragraphs, quotes and shorter hits leave room', async () => {
+  const { docs, owner, root, issue, call } = await fixture();
+  const { apiKey } = issue('read');
+  const source = (title: string, text: string, author = '') => docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, documentId: root.id, documentVersion: 1, title, text, author,
+  });
+  const length = (text: string) => Array.from(text).length;
+  async function lookup(query: string, kind: 'document' | 'source', budget: number, limit = 1) {
+    const result = await call(apiKey, 'prism_search', { query, kind, limit, context_chars: budget });
+    expect(result.total).toBe(limit);
+    const items: { id: string; context: { text: string; citations?: { quote?: string }[] } }[] = result.items;
+    expect(items).toHaveLength(limit);
+    let used = 0;
+    for (const { context } of items) {
+      used += length(context.text);
+      for (const pin of context.citations ?? []) used += length(pin.quote ?? '');
+    }
+    expect(used).toBeLessThanOrEqual(budget);
+    return items;
+  }
+
+  // Reclaim a clipped prefix for the end of a middle paragraph, or the
+  // unused space after a short final paragraph for an entire longer quote.
+  for (const [query, size, quoteSize, suffix] of [
+    ['交接批号', 95, 20, '\n\n' + '后'.repeat(1300)],
+    ['记录批号', 31, 82, ''],
+  ] as const) {
+    const evidence = query.padEnd(size - 7, '正') + '。未测试低温。';
+    const quote = '🧪'.repeat(quoteSize);
+    const pin = source('依据', quote);
+    const doc = docs.write(owner, null, { requestId: randomUUID(), baseVersion: 0, parentId: root.id,
+      title: '复盘', markdown: '备'.repeat(8800) + '\n\n' + evidence + suffix,
+      citation: { sourceId: pin.id, snapshot: 1, locator: '首段', quote } });
+    const [hit] = await lookup(query, 'document', 128);
+    expect(hit).toMatchObject({ id: doc.id, context: { text: expect.stringContaining(evidence), truncated: true,
+      citations: [{ sourceId: pin.id, snapshot: 1, quote }] } });
+    expect(hit!.context.citations![0]).not.toHaveProperty('quoteOmitted');
+  }
+
+  const prefix = '检'.repeat(32800) + '\n';
+  const match = '校验批号记录' + '试'.repeat(335) + '未测试低温。';
+  const titled = source('校验批号日志', prefix + match);
+  expect(await lookup('校验批号', 'source', 512)).toMatchObject([
+    { id: titled.id, field: 'title', context: { text: expect.stringContaining(match), truncated: true } },
+  ]);
+
+  const tail = '批号定值记录' + '液'.repeat(346) + '仅适用于室温标样，未测试低温。';
+  const long = source('试验记录（现行）', prefix + tail);
+  const short = source('索引', '见附录', '批号定值统计组');
+  expect(await lookup('批号定值', 'source', 512, 2)).toMatchObject([
+    { id: long.id, context: { text: expect.stringContaining(tail), truncated: true } },
+    { id: short.id, context: { text: '见附录', truncated: false } },
+  ]);
 });
 
 test('unified MCP discovery filters links, tags and source hits before pagination, with offline fallback', async () => {
@@ -863,6 +1046,47 @@ test('MCP browser URLs round-trip as internal citations only for this instance a
   expect(get(reportId + '.md')).toContain(external);
   expect(get(reportId + '.md')).not.toContain(origin);
   expect(get(reportId + '.md')).toContain('#prism-' + anchor_id);
+});
+
+test('the MCP guide collects, links and cites a snapshot with replayable receipts and explicit conflicts', async () => {
+  const { child, root, issue, call } = await fixture();
+  const { apiKey } = issue('write');
+  const guide = readFileSync('docs/design/mcp.md', 'utf8').split('## 资料收录与引文示例')[1]!.split('## Skill 如何被发现')[0]!;
+  const examples = Array.from(guide.matchAll(/\x60{3}json\n([\s\S]*?)\n\x60{3}/g), match => match[1]!);
+  expect(examples).toHaveLength(8);
+  const ids = new Map([['atlas', root.id], ['report', child.id]]);
+  function run(index: number, sourceVersion?: number) {
+    const tool: { name: string; arguments: object } = JSON.parse(examples[index]!, (key, value: unknown) => {
+      if (key === 'source_version' && value === 9001) return sourceVersion;
+      return typeof value === 'string' ? ids.get(value) ?? value : value;
+    });
+    return call(apiKey, tool.name, tool.arguments);
+  }
+  const receipt = await run(0);
+  expect(receipt).toMatchObject({ version: 1, duplicate: false });
+  ids.set('record-17', receipt.id);
+  expect(await run(0)).toEqual(receipt);
+  expect(await run(1)).toMatchObject({
+    id: receipt.id, version: 1, documents: [{ id: root.id }], text: '测试机 A 首次离线启动成功。未测试升级安装。',
+  });
+  const before = await run(2);
+  expect(before).toMatchObject({ baseVersion: 1, items: [], nextCursor: null });
+  const linked = await run(3, before.sourceVersion);
+  expect(linked.baseVersion).toBe(1);
+  expect(linked.sourceVersion).not.toBe(before.sourceVersion);
+  expect(await run(2)).toMatchObject({ ...linked, items: [{ id: receipt.id }] });
+  const saved = await run(4);
+  expect(saved).toMatchObject({ state: 'accepted', documentId: child.id, revision: 2 });
+  expect(await run(3, before.sourceVersion)).toEqual(linked);
+  expect(await run(4)).toEqual(saved);
+  const report = await run(5);
+  expect(report).toMatchObject({
+    revision: 2, title: child.title,
+    citations: [{ sourceId: receipt.id, snapshot: 1, locator: '第 1 段', quote: '测试机 A 首次离线启动成功。' }],
+  });
+  expect(await run(6)).toEqual({ code: 'request_conflict' });
+  expect(await run(7)).toEqual({ code: 'revision_conflict', documentId: child.id, currentRevision: 2 });
+  expect(await run(5)).toEqual(report);
 });
 
 test('the Atlas handoff examples in the MCP guide execute through the registered tools with real IDs', async () => {

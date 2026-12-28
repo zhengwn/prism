@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { Agents, Documents } from '../../packages/core/src/index.js';
 import { markdownExport, type ExportFile } from '../../packages/core/src/markdown-export.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
@@ -240,6 +240,36 @@ test('a fixed report follows transitive historical references once even in cycle
   checkLinks(files);
 });
 
+test('incremental export and related search follow pins removed from the head and brought back by restore', async () => {
+  const { docs, upload, store, render } = fixture();
+  const source = docs.sources.write(owner, null, {
+    ...stamp(), title: '资料', text: '第一份原文', uploadIds: [upload('原始依据.txt', 'source')],
+  });
+  const sourceFile = docs.sources.read(owner, source.id).attachments[0]!;
+  const citation = { sourceId: source.id, snapshot: 1, locator: 'p.1', quote: '原文' };
+  const doc = docs.write(owner, null, { ...stamp(), title: '审查', citation, uploadIds: [upload('记录.txt')] });
+  const documentFile = doc.attachments![0]!;
+  const check = async (cited: boolean) => {
+    const files = markdownExport(store, owner, undefined, 'incremental');
+    expect(files).toEqual(render());
+    checkLinks(files);
+    for (const file of [sourceFile, documentFile]) {
+      expect(files.some(({ content }) => typeof content !== 'string' && content.id === file.id)).toBe(cited);
+    }
+    const related = await docs.discovery.run(owner, { related: { kind: 'source', id: source.id } });
+    expect(related.items.map(item => item.id)).toEqual(cited ? [doc.id] : []);
+  };
+  await check(true);
+  docs.sources.write(owner, source.id, { ...stamp(1), title: '修订', text: '第二份原文',
+    removeAttachmentIds: [sourceFile.id] });
+  await check(true);
+  docs.write(owner, doc.id, { ...stamp(1), removeAttachmentIds: [documentFile.id],
+    removeCitation: { index: 0, expected: citation } });
+  await check(false);
+  docs.restore(owner, doc.id, { ...stamp(2), sourceVersion: 1 });
+  await check(true);
+});
+
 test('fixed citations retain old source text, provenance and logical attachments after a restore', () => {
   const { add, docs, upload, render, store } = fixture();
   const doc = add('复盘', '第一稿');
@@ -346,4 +376,92 @@ test('pagination and very deep titles retain all items within a bounded relative
   for (const item of files) expect(Buffer.byteLength(item.path)).toBeLessThanOrEqual(640);
   expect(text(files, current(files, parent!))).toContain('当前父文档');
   checkLinks(files);
+});
+
+test('batched export keeps breadth-first manifest order and linked source order without per-item empty lookups', () => {
+  const { add, docs, store, render } = fixture();
+  const first = add('甲 目录');
+  const child = add('甲 项目', '## 分节', first.id);
+  const second = add('甲 目录');
+  const nested = add('记录', '[同页](#doc/' + child.id + ')', child.id);
+  const sibling = add('甲 项目', '[另一目录](#doc/' + nested.id + ')', second.id);
+  const ids = ['甲', '乙', '丙'].map(title => docs.sources.write(owner, null, {
+    ...stamp(), documentId: child.id, documentVersion: 1, title, text: title,
+  }).id).sort();
+  const heads = vi.spyOn(store.delivery, 'documentHeads');
+  const materials = vi.spyOn(store.delivery, 'sourceHeads');
+  const empty = [vi.spyOn(store, 'history'), vi.spyOn(store.sources, 'sourceIds'),
+    vi.spyOn(store.sources, 'citations'), vi.spyOn(store.attachments, 'list')];
+  const files = render();
+  expect(heads).toHaveBeenCalledOnce();
+  expect(materials).toHaveBeenCalledOnce();
+  for (const lookup of empty) expect(lookup).not.toHaveBeenCalled();
+  const order = [first.id, second.id, child.id, sibling.id, nested.id, ...ids];
+  expect(files.map(file => file.path)).toEqual(['index.md', ...order.map(id => current(files, id))]);
+  const links = text(files, current(files, child.id)).split('## 关联资料\n\n')[1]!.split('\n\n')[0]!;
+  expect(links.match(/[a-f0-9-]{36}(?=\.md\))/g)).toEqual(ids);
+  checkLinks(files);
+});
+
+test('cached current revisions match full export through confirmations, links, moves and origin changes', () => {
+  const { add, docs, store, trash } = fixture();
+  const origin = 'https://local.example.invalid';
+  const target = add('Original', 'body');
+  const note = add('Report', '[live](' + origin + '/#doc/' + target.id + ')');
+  const parent = add('Project');
+  const source = docs.sources.write(owner, null, { ...stamp(), title: 'Material', text: 'proof' });
+  const reads = vi.spyOn(store, 'read');
+  const snapshots = vi.spyOn(store.sources, 'get');
+  const compare = (expectedDocuments: number, expectedSources: number, address = origin) => {
+    reads.mockClear();
+    snapshots.mockClear();
+    const files = markdownExport(store, owner, address, 'incremental');
+    expect(reads).toHaveBeenCalledTimes(expectedDocuments);
+    expect(snapshots).toHaveBeenCalledTimes(expectedSources);
+    expect(files).toEqual(markdownExport(store, owner, address));
+    return files;
+  };
+  compare(3, 1);
+  compare(0, 0);
+  docs.reviews.confirm(owner, note.id, stamp(1));
+  const confirmation = compare(0, 0);
+  expect(text(confirmation, current(confirmation, note.id))).toContain('confirmedAt');
+  const { baseVersion, treeVersion, previewToken } = docs.tree.preview(owner, target.id, { parentId: parent.id });
+  docs.tree.apply(owner, target.id, 'move', {
+    ...stamp(baseVersion), parentId: parent.id, treeVersion, previewToken, acceptExpansion: false,
+  });
+  compare(0, 0);
+  const linked = docs.sources.linked(owner, target.id);
+  docs.sources.associate(owner, target.id, {
+    ...stamp(linked.baseVersion), sourceId: source.id, linked: true, sourceVersion: linked.sourceVersion,
+  });
+  compare(0, 0);
+  docs.write(owner, parent.id, { ...stamp(1), title: 'Renamed' });
+  docs.sources.write(owner, source.id, { ...stamp(1), title: 'Revised', text: 'new proof' });
+  compare(1, 1);
+  trash(parent.id, 'trash');
+  compare(0, 0);
+  trash(parent.id, 'restore');
+  compare(2, 0);
+  compare(3, 1, 'https://other.example.invalid');
+});
+
+test('an export inside a rolled-back write cannot seed the cache for a later revision with the same number', () => {
+  const { add, docs, store, render } = fixture();
+  const library = store.library(owner)!;
+  const note = add('Note', 'first');
+  const source = docs.sources.write(owner, null, { ...stamp(), title: 'Paper', text: 'first' });
+  expect(() => store.transaction(() => {
+    store.append(library, { ...store.read(library, note.id)!, version: 2, markdown: 'discarded note' },
+      randomUUID(), 'synthetic', owner, null);
+    store.sources.append(library, { ...store.sources.get(library, source.id)!, version: 2, text: 'discarded source' },
+      'synthetic', owner, null);
+    const preview = markdownExport(store, owner, undefined, 'audit');
+    expect(text(preview, current(preview, note.id))).toContain('discarded note');
+    expect(text(preview, current(preview, source.id))).toContain('discarded source');
+    throw new Error('cancel preview');
+  })).toThrow('cancel preview');
+  docs.write(owner, note.id, { ...stamp(1), markdown: 'committed note' });
+  docs.sources.write(owner, source.id, { ...stamp(1), title: 'Paper', text: 'committed source' });
+  expect(markdownExport(store, owner, undefined, 'incremental')).toEqual(render());
 });

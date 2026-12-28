@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import * as fs from 'node:fs';
+import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { Worker } from 'node:worker_threads';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { Documents, type DocumentStore } from '../../packages/core/src/index.js';
 import { openStorage } from '../../packages/database/src/index.js';
+import { Database } from '../../packages/database/src/sqlite.js';
 import { ExportConflict, exportDirectory, exportKey, publishMarkdown } from '../../apps/server/src/export-files.js';
 import { startExports } from '../../apps/server/dist/export-service.js';
 
@@ -176,7 +178,7 @@ test('interruptions roll back changes and an obsolete worker cannot replace a la
   const stale: DocumentStore = {
     ...store, delivery: { ...store.delivery, commit(...args) {
       change(page.id, 2, { markdown: 'after' });
-      store.delivery.commit(...args);
+      return store.delivery.commit(...args);
     } },
   };
   expect(() => publishMarkdown(stale, owner, root)).toThrow('Export generation changed');
@@ -184,6 +186,40 @@ test('interruptions roll back changes and an obsolete worker cannot replace a la
   sync();
   expect(fs.readFileSync(output(page.id), 'utf8')).toContain('after');
   expect(fs.readdirSync(root).filter(s => s.startsWith('.prism-'))).toEqual([]);
+});
+
+test('a concurrent source update leaves the read snapshot consistent and invalidates publication before staging', () => {
+  const { data, owner, root, add, sync, ledger, output, store, docs } = setup();
+  const page = add('Note');
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, title: 'Paper', text: 'before', documentId: page.id, documentVersion: 1,
+  });
+  sync();
+  const before = ledger();
+  const writer = openStorage(data, { create: false });
+  const concurrent = new Documents(writer.documents);
+  try {
+    const versions: number[] = [];
+    const reader: DocumentStore = {
+      ...store, delivery: { ...store.delivery, sourceHeads(library) {
+        concurrent.sources.write(owner, source.id, {
+          requestId: randomUUID(), baseVersion: 1, title: 'Paper', text: 'after',
+        });
+        const heads = [...store.delivery.sourceHeads(library)];
+        versions.push(...heads.map(head => head.version));
+        return heads;
+      } },
+    };
+    expect(() => publishMarkdown(reader, owner, root, false, undefined, 'incremental')).toThrow('Stale export.');
+    expect(versions).toEqual([1]);
+    expect(ledger()).toEqual(before);
+    expect(fs.readFileSync(output(source.id), 'utf8')).toContain('before');
+    sync();
+    expect(fs.readFileSync(output(source.id), 'utf8')).toContain('after');
+  } finally {
+    concurrent.attachments.close();
+    writer.close();
+  }
 });
 
 test('interrupted staging never publishes a damaged attachment or rolls back the independent document save', () => {
@@ -219,6 +255,21 @@ test('interrupted first publication removes only newly created empty folders and
   expect(() => sync(true)).toThrow(ExportConflict);
 });
 
+test('first publication cannot replace a ledger created after preflight at the same generation', () => {
+  const { owner, root, store, add, ledger, sync } = setup();
+  add('First');
+  const concurrent: DocumentStore = {
+    ...store, delivery: { ...store.delivery, commit(...args) {
+      store.delivery.commit(args[0], args[1], []);
+      return store.delivery.commit(...args);
+    } },
+  };
+  expect(() => publishMarkdown(concurrent, owner, root)).toThrow('Export manifest changed');
+  expect(ledger().files).toEqual([]);
+  expect(fs.readdirSync(root)).toEqual([]);
+  expect(sync().files).toBe(2);
+});
+
 test('an outside writer during rollback cannot prevent other changed files being restored', () => {
   const { root, owner, store, add, output, change, sync } = setup();
   const a = add('A', null, 'original A');
@@ -239,6 +290,25 @@ test('an outside writer during rollback cannot prevent other changed files being
   expect(() => sync()).toThrow(ExportConflict);
 });
 
+test('a cleanup conflict cannot hide a failed SQLite rollback from the worker', () => {
+  const { root, owner, store, add, output, change, sync, ledger } = setup();
+  const doc = add('Recovery');
+  sync();
+  const before = ledger();
+  change(doc.id, 1, { markdown: 'pending' });
+  const interrupted: DocumentStore = {
+    ...store, delivery: { ...store.delivery, commit(_key, _generation, _files, publish) {
+      publish?.();
+      fs.writeFileSync(output(doc.id), 'outside change');
+      throw new AggregateError([new Error('write failed'), new Error('rollback failed')]);
+    } },
+  };
+  expect(() => publishMarkdown(interrupted, owner, root, false, undefined, 'incremental')).toThrow(AggregateError);
+  expect(ledger()).toEqual(before);
+  expect(fs.readFileSync(output(doc.id), 'utf8')).toBe('outside change');
+  expect(() => sync()).toThrow(ExportConflict);
+});
+
 test('a late edit through the displaced descriptor survives publication and blocks retry until isolated', () => {
   const { owner, store, root, add, output, change, sync, ledger } = setup();
   const page = add('原件', null, '旧正文');
@@ -251,7 +321,7 @@ test('a late edit through the displaced descriptor survives publication and bloc
   change(other.id, 1, { markdown: '已更新' });
   const concurrent: DocumentStore = {
     ...store, delivery: { ...store.delivery, commit(key, generation, entries, publish) {
-      store.delivery.commit(key, generation, entries, () => {
+      return store.delivery.commit(key, generation, entries, () => {
         publish?.();
         fs.ftruncateSync(old, 0);
         fs.writeFileSync(old, '外部编辑器刚保存的内容');
@@ -346,4 +416,248 @@ test('confirmations refresh the exported revision without carrying forward after
   docs.write(owner, page.id, { requestId: randomUUID(), baseVersion: 1, markdown: 'updated' });
   publishMarkdown(store, owner, root);
   expect(fs.readFileSync(output(page.id), 'utf8')).not.toContain('confirmedAt');
+});
+
+test('incremental checks skip stable originals but recheck edited bytes and never hash files under the write lock', () => {
+  const { owner, root, add, change, store, docs, ledger } = setup();
+  const note = add('Project');
+  const evidence = add('Evidence');
+  const bytes = Buffer.alloc(320_000, 'a');
+  const upload = docs.attachments.upload(owner, { id: randomUUID(), name: 'scan.pdf', offset: 0, size: bytes.length }, bytes);
+  change(evidence.id, 1, { uploadIds: [upload.id] });
+  const reads = vi.spyOn(fs, 'readSync');
+  const opens = vi.spyOn(fs, 'openSync');
+  const original = store.delivery.commit;
+  const locked: number[] = [];
+  vi.spyOn(store.delivery, 'commit').mockImplementation((key, generation, files, publish, previous) =>
+    original(key, generation, files, () => {
+      const count = reads.mock.calls.length;
+      publish?.();
+      locked.push(reads.mock.calls.length - count);
+    }, previous));
+  const sync = (mode: 'audit' | 'incremental') => publishMarkdown(store, owner, root, false, undefined, mode);
+  try {
+    sync('audit');
+    expect(reads).toHaveBeenCalled();
+    const path = join(root, ledger().files.find(entry => entry.path.startsWith('attachments/'))!.path);
+    change(note.id, 1, { markdown: 'edited' });
+    opens.mockClear();
+    sync('incremental');
+    expect(opens.mock.calls.some(([name]) => name === path)).toBe(false);
+    sync('audit');
+    expect(opens.mock.calls.some(([name]) => name === path)).toBe(true);
+    const before = fs.statSync(path);
+    fs.writeFileSync(path, Buffer.alloc(bytes.length, 'b'));
+    fs.utimesSync(path, before.atime, before.mtime);
+    expect(() => sync('incremental')).toThrow(ExportConflict);
+    fs.writeFileSync(path, bytes);
+    const preview = docs.trash.preview(owner, evidence.id, 'trash');
+    const { baseVersion, treeVersion, sourceVersion, previewToken } = preview;
+    docs.trash.apply(owner, evidence.id, {
+      operation: 'trash', baseVersion, treeVersion, sourceVersion, previewToken, requestId: randomUUID(),
+    });
+    expect(sync('incremental').changed).toBe(3);
+    expect(locked).toEqual([0, 0, 0, 0]);
+    expect(fs.existsSync(path)).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test('a same-sized in-place edit after preflight blocks publication and preserves the original manifest', () => {
+  const { owner, root, add, change, store, output, ledger, sync } = setup();
+  const page = add('Concurrent');
+  sync();
+  const previous = ledger();
+  const path = output(page.id);
+  const edited = Buffer.alloc(fs.statSync(path).size, 'x');
+  change(page.id, 1, { markdown: 'new body' });
+  const concurrent: DocumentStore = {
+    ...store, delivery: { ...store.delivery, commit(...args) {
+      fs.writeFileSync(path, edited);
+      return store.delivery.commit(...args);
+    } },
+  };
+  expect(() => publishMarkdown(concurrent, owner, root, false, undefined, 'incremental')).toThrow(ExportConflict);
+  expect(fs.readFileSync(path)).toEqual(edited);
+  expect(ledger()).toEqual(previous);
+});
+
+test('repeated incremental jobs share a worker and do not postpone its periodic full audit', async () => {
+  const { data, root, add, change, store, output, ledger } = setup();
+  const doc = add('Jobs', null, 'initial');
+  const posted = vi.spyOn(Worker.prototype, 'postMessage');
+  const mainThreadLedger = vi.spyOn(store.delivery, 'ledger');
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, 'https://local.example.invalid');
+  try {
+    const ready = async () => {
+      mainThreadLedger.mockClear();
+      await vi.waitFor(() => expect(service.status().state).toBe('current'), { timeout: 3000 });
+      expect(mainThreadLedger).not.toHaveBeenCalled();
+      const { generation, completedAt, files } = ledger();
+      expect(service.status()).toMatchObject({ completedGeneration: generation, completedAt, files: files.length });
+    };
+    await ready();
+    const start = Date.now();
+    for (let n = 1; n <= 5; n++) {
+      vi.setSystemTime(start + n * 60_000);
+      change(doc.id, n, { markdown: 'changed ' + n });
+      vi.advanceTimersByTime(5000);
+      await ready();
+      expect(fs.readFileSync(output(doc.id), 'utf8')).toContain('changed ' + n);
+    }
+    expect(posted.mock.calls.map(([task]) => task)).toEqual([
+      'audit', 'incremental', 'incremental', 'incremental', 'incremental', 'audit',
+    ]);
+    expect(new Set(posted.mock.contexts).size).toBe(1);
+  } finally {
+    await service.stop();
+    mainThreadLedger.mockRestore();
+    posted.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('a rebuild for another origin makes the worker result stale even at the same generation', async () => {
+  const { owner, data, root, add, store, ledger } = setup();
+  const origin = 'https://local.example.invalid';
+  const target = add('First');
+  add('Report', null, '[original](' + origin + '/#doc/' + target.id + '/revisions/1)');
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, origin);
+  try {
+    const ready = () => vi.waitFor(() => expect(service.status().state).toBe('current'), { timeout: 3000 });
+    await ready();
+    const published = ledger();
+    publishMarkdown(store, owner, root, true, 'https://other.example.invalid');
+    expect(ledger().generation).toBe(published.generation);
+    expect(ledger().manifest).not.toBe(published.manifest);
+    expect(service.status().state).toBe('pending');
+    vi.advanceTimersByTime(5000);
+    await ready();
+    expect(ledger().files).toEqual(published.files);
+  } finally {
+    await service.stop();
+    vi.useRealTimers();
+  }
+});
+
+test('the worker verifies the persisted rows before reporting a successful publication', async () => {
+  const { data, root, add, store, ledger } = setup();
+  add('Incomplete');
+  const db = new Database(join(data, 'prism.db'));
+  try {
+    db.exec(`CREATE TRIGGER missing_row AFTER INSERT ON export_files WHEN NEW.ordinal=1
+      BEGIN DELETE FROM export_files WHERE ordinal=1; END`);
+    const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, 'https://local.example.invalid');
+    await service.stop();
+    expect(service.status()).toMatchObject({ state: 'failed', completedGeneration: null, files: 0 });
+    expect(ledger).toThrow(/manifest/);
+  } finally {
+    db.close();
+  }
+});
+
+test('a newer generation during staging stays pending and the same worker publishes the latest revision', async () => {
+  const { data, root, add, change, store, output, ledger } = setup();
+  const doc = add('Concurrent save', null, 'original');
+  const db = new Database(join(data, 'prism.db'));
+  const posted = vi.spyOn(Worker.prototype, 'postMessage');
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, 'https://local.example.invalid');
+  try {
+    const wait = (state: string) => vi.waitFor(() => expect(service.status().state).toBe(state), { timeout: 3000 });
+    await wait('current');
+    const before = ledger();
+    change(doc.id, 1, { markdown: 'intermediate' });
+    // WAL readers can prepare the files, but publication must wait for
+    // this writer. Advance the generation only once staging has begun.
+    db.exec('BEGIN IMMEDIATE');
+    vi.advanceTimersByTime(5000);
+    await vi.waitFor(() => expect(fs.readdirSync(root).some(name => name.startsWith('.prism-'))).toBe(true), { timeout: 3000 });
+    db.exec('UPDATE delivery_state SET generation=generation+1 WHERE slot=1; COMMIT');
+    await wait('pending');
+    expect(ledger()).toEqual(before);
+    expect(fs.readFileSync(output(doc.id), 'utf8')).toContain('original');
+    expect(fs.readdirSync(root).some(name => name.startsWith('.prism-'))).toBe(false);
+    change(doc.id, 2, { markdown: 'latest' });
+    vi.advanceTimersByTime(5000);
+    await wait('current');
+    expect(fs.readFileSync(output(doc.id), 'utf8')).toContain('latest');
+    expect(posted.mock.calls.map(([task]) => task)).toEqual(['audit', 'incremental', 'incremental']);
+    expect(new Set(posted.mock.contexts).size).toBe(1);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+    await service.stop();
+    posted.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('a failed ledger write releases the worker connection before the next job starts a fresh audit', async () => {
+  const { data, root, add, change, store, output, ledger } = setup();
+  const doc = add('Retry', null, 'original');
+  const db = new Database(join(data, 'prism.db'));
+  const posted = vi.spyOn(Worker.prototype, 'postMessage');
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, 'https://local.example.invalid');
+  try {
+    const wait = (state: string) => vi.waitFor(() => expect(service.status().state).toBe(state), { timeout: 3000 });
+    await wait('current');
+    const before = ledger();
+    db.exec(`CREATE TRIGGER fail_export BEFORE UPDATE ON export_ledgers
+      BEGIN SELECT RAISE(ABORT, 'failed ledger write'); END`);
+    change(doc.id, 1, { markdown: 'pending' });
+    vi.advanceTimersByTime(5000);
+    await wait('failed');
+    expect(ledger()).toEqual(before);
+    expect(fs.readFileSync(output(doc.id), 'utf8')).toContain('original');
+    db.exec('BEGIN IMMEDIATE; DROP TRIGGER fail_export; COMMIT');
+    change(doc.id, 2, { markdown: 'latest' });
+    vi.advanceTimersByTime(5000);
+    await wait('current');
+    expect(fs.readFileSync(output(doc.id), 'utf8')).toContain('latest');
+    expect(posted.mock.calls.map(([task]) => task)).toEqual(['audit', 'incremental', 'audit']);
+    expect(new Set(posted.mock.contexts).size).toBe(2);
+  } finally {
+    await service.stop();
+    posted.mockRestore();
+    vi.useRealTimers();
+    db.close();
+  }
+});
+
+test('unexpected worker exit forces a full audit and a resolved conflict recovers without another save', async () => {
+  const { data, root, add, store, output, ledger } = setup();
+  const doc = add('Restart', null, 'original');
+  const posted = vi.spyOn(Worker.prototype, 'postMessage');
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const service = startExports(data, join(dirname(root), 'web'), root, store.delivery, () => true, 'https://local.example.invalid');
+  try {
+    const wait = (state: string) => vi.waitFor(() => expect(service.status().state).toBe(state), { timeout: 3000 });
+    await wait('current');
+    const first = posted.mock.contexts[0];
+    if (!(first instanceof Worker)) throw new Error('Missing initial worker.');
+    await first.terminate();
+    await wait('failed');
+    const before = ledger();
+    const path = output(doc.id);
+    fs.writeFileSync(path, 'external');
+    vi.advanceTimersByTime(5000);
+    await wait('conflict');
+    expect(ledger()).toEqual(before);
+    expect(fs.readFileSync(path, 'utf8')).toBe('external');
+    fs.renameSync(path, join(dirname(root), 'isolated'));
+    vi.advanceTimersByTime(5000);
+    await wait('current');
+    expect(fs.readFileSync(path, 'utf8')).toContain('original');
+    expect(posted.mock.calls.map(([task]) => task)).toEqual(['audit', 'audit', 'audit']);
+    expect(new Set(posted.mock.contexts).size).toBe(2);
+  } finally {
+    await service.stop();
+    posted.mockRestore();
+    vi.useRealTimers();
+  }
 });

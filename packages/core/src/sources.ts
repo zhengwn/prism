@@ -1,23 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  agentAccess, sourceLimits, type AgentAccess, type Citation, type DocumentSources, type EffectiveAccess, type SourceContent,
+  agentAccess, sourceLimits, type AgentAccess, type PagePermissions, type Citation, type DocumentSources, type EffectiveAccess, type SourceContent,
   type SourceList, type SourcePermissions, type SourceReceipt, type SourceSnapshot, type SourceSummary, type SourceView,
 } from '@prism/contracts';
 import { AgentError, cappedAccess, type AgentSession } from './agents.js';
-import { uploadIds, type Attachments } from './attachments.js';
-import type { DocumentStore } from './documents.js';
-import { identifier, PageError } from './page-input.js';
+import { removalIds, uploadIds, type AttachmentStore, type Attachments } from './attachments.js';
+import type { PageStore } from './page-store.js';
+import { baseRevision, bodyText, fields, identifier, PageError, pageLimit, positive, singleLine } from './page-input.js';
+import { once, requestKey, type WriteStore } from './requests.js';
 import { originalText } from './projected-input.js';
-import { Visibility, type DocumentTree } from './tree.js';
+import { accessScope, type Actor } from './access.js';
+import type { SourceAccess, Visibility, VisibilityStore, TreeStore } from './visibility.js';
 
-export interface SourceStore {
+export interface SourceStore extends SourceAccess {
   head(library: string, id: string): { title: string; version: number };
   get(library: string, id: string, version?: number): SourceSnapshot | undefined;
   list(library: string, agent: string | null, query: string, after: string | null, limit: number,
     mask?: (value: string) => string): SourceSummary[];
   duplicate(library: string, agent: string | null, identity: string | readonly string[]): string | undefined;
   append(library: string, page: SourceSnapshot, identity: string, owner: string, agent: string | null): void;
-  access(library: string, id: string, agent: string): EffectiveAccess;
   grants(library: string, id: string): { agentId: string; access: AgentAccess }[];
   grantsFor(library: string, agent: string): { id: string; title: string; access: AgentAccess }[];
   grant(library: string, id: string, agent: string, access: EffectiveAccess): void;
@@ -27,31 +28,12 @@ export interface SourceStore {
   linkedSummaries(library: string, document: string, agent: string | null): SourceSummary[];
   associate(library: string, id: string, document: string, linked: boolean): void;
   citations(library: string, document: string, version: number): Citation[];
-  cite(library: string, document: string, version: number, items: Citation[]): void;
+  cite(library: string, document: string, version: number, items: Citation[], dropped?: string): void;
 }
-type Actor = string | AgentSession;
 type AssociationReceipt = Pick<DocumentSources, 'baseVersion' | 'sourceVersion'>;
 type StoredReceipt = SourceReceipt & { association?: AssociationReceipt };
 type Scope = { owner: string; library: string; agent: string | null; cap: AgentAccess; visible?: Visibility };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-
-function fields(value: unknown, names: string[]) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).some(k => !names.includes(k))) throw new PageError('invalid');
-  return value as Record<string, unknown>;
-}
-
-function positive(value: unknown) {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new PageError('invalid');
-  return value;
-}
-
-function line(value: unknown, limit: number, required = false) {
-  if (value === undefined && !required) return '';
-  if (typeof value !== 'string' || (required && !value.trim()) || value.length > limit
-      || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) throw new PageError('invalid');
-  return value.trim();
-}
 
 export function citationInput(value: unknown): Citation {
   const data = fields(value, ['sourceId', 'snapshot', 'quote', 'locator']);
@@ -59,21 +41,19 @@ export function citationInput(value: unknown): Citation {
   if (quote !== undefined && (typeof quote !== 'string' || !quote.trim() || quote.length > sourceLimits.quote
       || /\p{Cs}/u.test(quote) || quote.includes('\0'))) throw new PageError('invalid');
   return { sourceId: identifier(data.sourceId), snapshot: positive(data.snapshot),
-    locator: line(data.locator, sourceLimits.locator, true), ...(quote && { quote }) };
+    locator: singleLine(data.locator, sourceLimits.locator), ...(quote && { quote }) };
 }
 
 function content(data: Record<string, unknown>): SourceContent {
-  const { text = '' } = data;
-  if (typeof text !== 'string' || Buffer.byteLength(text) > sourceLimits.textBytes
-      || /\p{Cs}/u.test(text) || text.includes('\0')) throw new PageError('invalid');
-  const url = line(data.url, sourceLimits.url);
+  const text = bodyText(data.text === undefined ? '' : data.text, sourceLimits.textBytes);
+  const url = singleLine(data.url, sourceLimits.url, false);
   if (url) {
     const address = URL.parse(url);
     if (!address || !['https:', 'http:'].includes(address.protocol) || address.username || address.password
         || !/^https?:\/\//i.test(url)) throw new PageError('invalid');
   }
-  return { title: line(data.title, sourceLimits.title, true), author: line(data.author, sourceLimits.author),
-    published: line(data.published, sourceLimits.published), url, text };
+  return { title: singleLine(data.title, sourceLimits.title), author: singleLine(data.author, sourceLimits.author, false),
+    published: singleLine(data.published, sourceLimits.published, false), url, text };
 }
 
 function summary<T extends SourceSummary>(page: T, visible?: Visibility) {
@@ -83,17 +63,21 @@ function summary<T extends SourceSummary>(page: T, visible?: Visibility) {
     ...(page.agentName && { agentName: visible.text(page.agentName) }) };
 }
 
+type SourceDependencies = WriteStore & VisibilityStore & Pick<PageStore, 'snapshot' | 'summaries'> & {
+  tree: Pick<TreeStore, 'snapshot'>;
+  sources: Pick<SourceStore, 'get' | 'list' | 'duplicate' | 'append' | 'grant' | 'version' | 'documentIds' | 'linkedSummaries' | 'associate'>;
+  attachments: Pick<AttachmentStore, 'list'>;
+};
+
 export class Sources {
-  constructor(private readonly store: DocumentStore, private readonly tree: DocumentTree, private readonly files: Attachments) {}
+  constructor(private readonly store: SourceDependencies,
+      private readonly initialPermissions: (owner: string, document: string) => PagePermissions['items'],
+      private readonly files: Pick<Attachments, 'transaction' | 'prepared' | 'bind' | 'retained'>) {}
 
   private scope(actor: Actor): Scope {
-    const grant = typeof actor === 'string' ? { owner: actor } : actor.authorize();
-    const { owner } = grant;
-    const library = this.store.library(owner);
-    if (!library) throw new PageError('missing');
-    if (!('id' in grant)) return { owner, library, agent: null, cap: 'write' };
-    return { owner, library, agent: grant.id, cap: grant.access,
-      visible: Visibility.forAgent(this.store, library, grant.id, grant.access) };
+    const { owner, library, grant, visibility } = accessScope(this.store, actor);
+    return grant ? { owner, library, agent: grant.id, cap: grant.access, visible: visibility }
+      : { owner, library, agent: null, cap: 'write' };
   }
 
   private access({ library, agent, cap }: Scope, id: string) {
@@ -119,57 +103,63 @@ export class Sources {
   }
 
   list(actor: Actor, input: Record<string, unknown> = {}): SourceList {
-    const { query, after, limit = '30' } = fields(input, ['query', 'after', 'limit']);
-    if (typeof limit !== 'string' || !/^([1-9]\d?|100)$/.test(limit)) throw new PageError('invalid');
-    const scope = this.scope(actor);
-    const cursor = after === undefined ? null : identifier(after);
-    if (cursor) this.snapshot(scope, cursor);
-    const items = this.store.sources.list(scope.library, scope.agent, line(query, 200), cursor, Number(limit) + 1,
-      scope.visible?.text.bind(scope.visible));
-    const more = items.length > Number(limit);
-    if (more) items.pop();
-    return { items, next: more ? items.at(-1)!.id : null };
+    return this.store.snapshot(() => {
+      const { query, after, limit } = fields(input, ['query', 'after', 'limit']);
+      const count = pageLimit(limit);
+      const scope = this.scope(actor);
+      const cursor = after === undefined ? null : identifier(after);
+      if (cursor) this.snapshot(scope, cursor);
+      const items = this.store.sources.list(scope.library, scope.agent, singleLine(query, 200, false), cursor, count + 1,
+        scope.visible?.text.bind(scope.visible));
+      const more = items.length > count;
+      if (more) items.pop();
+      return { items, next: more ? items.at(-1)!.id : null };
+    });
+  }
+
+  // A citation needs one readable snapshot, never its attachment list or
+  // the titles of all linked documents. Verify masks against the raw text too.
+  verifyCitation(actor: Actor, { sourceId, snapshot, quote }: Citation) {
+    this.store.snapshot(() => {
+      const scope = this.scope(actor);
+      const source = this.snapshot(scope, sourceId, positive(snapshot));
+      if (quote && (!source.text.includes(quote) || (scope.visible && !scope.visible.text(source.text).includes(quote)))) {
+        throw new PageError('invalid');
+      }
+    });
   }
 
   read(actor: Actor, id: string, version?: number): SourceView {
-    const scope = this.scope(actor);
-    const { visible, library } = scope;
-    const current = this.snapshot(scope, id);
-    const page = version === undefined ? current : this.snapshot(scope, id, positive(version));
-    const ids = this.store.sources.documentIds(library, id).filter(doc => !visible || visible.parent(doc));
-    return {
-      ...summary(page, visible), text: visible?.text(page.text) ?? page.text, currentVersion: current.version,
-      attachments: this.store.attachments.list(library, 'source', id, page.version)
-        .map(file => ({ ...file, name: visible?.text(file.name) ?? file.name })),
-      documents: this.store.summaries(library, ids).map(({ id, title }) => ({ id, title: visible?.text(title) ?? title })),
-    };
+    return this.store.snapshot(() => {
+      const scope = this.scope(actor);
+      const { visible, library } = scope;
+      const current = this.snapshot(scope, id);
+      const page = version === undefined ? current : this.snapshot(scope, id, positive(version));
+      const ids = this.store.sources.documentIds(library, id).filter(doc => !visible || visible.parent(doc));
+      return {
+        ...summary(page, visible), text: visible?.text(page.text) ?? page.text, currentVersion: current.version,
+        attachments: this.store.attachments.list(library, 'source', id, page.version)
+          .map(file => ({ ...file, name: visible?.text(file.name) ?? file.name })),
+        documents: this.store.summaries(library, ids).map(({ id, title }) => ({ id, title: visible?.text(title) ?? title })),
+      };
+    });
   }
 
   private once(scope: Scope, requestId: unknown, payload: unknown[], change: () => StoredReceipt) {
     const { agent, library } = scope;
-    const key = (agent ? 'agent:' + agent + ':' : '') + identifier(requestId);
-    const fingerprint = digest(payload);
-    const previous = this.store.tree.replay(library, key);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) throw new PageError('request_reused');
-      const receipt = JSON.parse(previous.result) as StoredReceipt;
-      this.snapshot(scope, receipt.id);
-      return receipt;
-    }
-    if (this.store.replay(library, key)) throw new PageError('request_reused');
-    const result = change();
-    this.store.tree.record(library, key, fingerprint, JSON.stringify(result));
-    return result;
+    return once(this.store, library, requestKey(identifier(requestId), agent), payload, change,
+      receipt => this.snapshot(scope, receipt.id));
   }
 
   write(actor: Actor, id: string | null, body: unknown): SourceReceipt {
     const data = fields(body, ['requestId', 'baseVersion', 'title', 'url', 'text', 'author', 'published', 'uploadIds',
-      ...(id === null ? ['documentId', 'documentVersion'] : [])]);
+      ...(id === null ? ['documentId', 'documentVersion'] : ['removeAttachmentIds'])]);
     const input = content(data);
     const files = uploadIds(data.uploadIds);
+    const removed = removalIds(data.removeAttachmentIds);
     const doc = data.documentId === undefined ? null : identifier(data.documentId);
-    if (id === null && data.baseVersion !== 0 || !doc && data.documentVersion !== undefined) throw new PageError('invalid');
-    const base = id === null ? 0 : positive(data.baseVersion);
+    const base = baseRevision(data.baseVersion, id === null);
+    if (!doc && data.documentVersion !== undefined) throw new PageError('invalid');
     const documentVersion = doc ? positive(data.documentVersion) : null;
     return this.files.transaction(() => {
       const scope = this.scope(actor);
@@ -177,7 +167,9 @@ export class Sources {
       const origin = doc && this.document(scope, doc, 'create');
       const current = id === null ? null : this.snapshot(scope, id);
       if (agent && (current ? this.access(scope, current.id) !== 'write' : !origin)) throw new AgentError('forbidden');
-      return this.once(scope, data.requestId, ['collect', id, base, doc, documentVersion, input, files], () => {
+      // Do not change fingerprints of submissions made before removals were supported.
+      const payload = ['collect', id, base, doc, documentVersion, input, files, ...(removed.length ? [removed] : [])];
+      return this.once(scope, data.requestId, payload, () => {
         if (origin && origin.version !== documentVersion || current && current.version !== base) throw new PageError('conflict');
         // Preserve the submitted fingerprint above. The snapshot and its duplicate
         // check must use the same full content, even when one field was masked.
@@ -192,7 +184,7 @@ export class Sources {
         const text = input.text.trim();
         const fileOnly = !address && !text;
         if (fileOnly) {
-          if (current) hashes.push(...this.store.attachments.list(library, 'source', current.id, base).map(item => item.sha256));
+          if (current) hashes.push(...this.files.retained(library, 'source', current.id, base, removed).map(item => item.sha256));
           if (!hashes.length) throw new PageError('invalid');
           hashes.sort();
         }
@@ -201,7 +193,8 @@ export class Sources {
           const duplicate = this.store.sources.duplicate(library, agent, fileOnly ? hashes : identity);
           if (duplicate) return { id: duplicate, version: this.snapshot(scope, duplicate).version, duplicate: true };
         }
-        if (current && !files.length && Object.entries(input).every(([key, value]) => current[key as keyof SourceContent] === value)) {
+        if (current && !files.length && !removed.length
+            && Object.entries(input).every(([key, value]) => current[key as keyof SourceContent] === value)) {
           return { id: current.id, version: base, duplicate: true };
         }
         const source = current?.id ?? randomUUID();
@@ -209,9 +202,9 @@ export class Sources {
         this.store.sources.append(library, {
           ...input, id: source, version, collectedAt: Date.now(), collectorId: agent ?? owner, hasText: !!input.text,
         }, identity, owner, agent);
-        this.files.bind(actor, library, 'source', source, version, base || null, files);
+        this.files.bind(actor, library, 'source', source, version, base || null, files, removed);
         if (doc) {
-          for (const rule of this.tree.permissions(owner, doc, false).items) {
+          for (const rule of this.initialPermissions(owner, doc)) {
             if (rule.effective !== 'none') this.store.sources.grant(library, source, rule.agentId, rule.effective);
           }
           this.store.sources.associate(library, source, doc, true);
@@ -223,13 +216,15 @@ export class Sources {
 
   permissions(actor: Actor, id: string): SourcePermissions {
     if (typeof actor !== 'string') throw new AgentError('forbidden');
-    const scope = this.scope(actor);
-    const current = this.snapshot(scope, id);
-    const { library } = scope;
-    return { baseVersion: current.version, sourceVersion: this.store.sources.version(library),
-      items: this.store.tree.snapshot(library).agents.map(({ id: agentId, access, name }) => ({
-        agentId, name, access, effective: this.access({ ...scope, agent: agentId, cap: access }, id),
-      })) };
+    return this.store.snapshot(() => {
+      const scope = this.scope(actor);
+      const current = this.snapshot(scope, id);
+      const { library } = scope;
+      return { baseVersion: current.version, sourceVersion: this.store.sources.version(library),
+        items: this.store.tree.snapshot(library).agents.map(({ id: agentId, access, name }) => ({
+          agentId, name, access, effective: this.access({ ...scope, agent: agentId, cap: access }, id),
+        })) };
+    });
   }
 
   grant(actor: Actor, id: string, body: unknown) {
@@ -253,18 +248,20 @@ export class Sources {
   }
 
   linked(actor: Actor, document: string): DocumentSources {
-    const scope = this.scope(actor);
-    const { library, visible } = scope;
-    const baseVersion = this.document(scope, document).version;
-    const items = this.store.sources.linkedSummaries(library, document, scope.agent).map(item => {
-      // Preserve the field order used by existing association receipts.
-      const { id, version, title, url, published, author, collectorId, collectedAt, agentName, hasText } = item;
-      return summary({ id, version, title, url, published, author, collectorId, collectedAt, hasText,
-        ...(agentName && { agentName }) }, visible);
+    return this.store.snapshot(() => {
+      const scope = this.scope(actor);
+      const { library, visible } = scope;
+      const baseVersion = this.document(scope, document).version;
+      const items = this.store.sources.linkedSummaries(library, document, scope.agent).map(item => {
+        // Preserve the field order used by existing association receipts.
+        const { id, version, title, url, published, author, collectorId, collectedAt, agentName, hasText } = item;
+        return summary({ id, version, title, url, published, author, collectorId, collectedAt, hasText,
+          ...(agentName && { agentName }) }, visible);
+      });
+      // The library-wide counter could reveal unrelated activity to a connection.
+      const sourceVersion = visible ? parseInt(digest([document, items]).slice(0, 12), 16) + 1 : this.store.sources.version(library);
+      return { baseVersion, sourceVersion, items };
     });
-    // The library-wide counter could reveal unrelated activity to a connection.
-    const sourceVersion = visible ? parseInt(digest([document, items]).slice(0, 12), 16) + 1 : this.store.sources.version(library);
-    return { baseVersion, sourceVersion, items };
   }
 
   associate(actor: Actor, document: string, body: unknown): DocumentSources;

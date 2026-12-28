@@ -8,8 +8,17 @@ type Candidate = { kind: Kind; id: string };
 
 // One ASCII token per Unicode code point keeps punctuation and one-character
 // queries searchable. The reserved separator cannot occur in a user phrase.
-function tokens(text: string) {
-  return Array.from(text.normalize('NFKC').toLowerCase(), char => 'x' + char.codePointAt(0)!.toString(16)).join(' ');
+function encode(normalized: string, limit?: number) {
+  const parts: string[] = [];
+  for (const char of normalized) {
+    parts.push('x' + char.codePointAt(0)!.toString(16));
+    if (parts.length === limit) break;
+  }
+  return parts.join(' ');
+}
+
+function tokens(text: string, limit?: number) {
+  return encode(text.normalize('NFKC').toLowerCase(), limit);
 }
 
 export function searchPhrase(text: string) {
@@ -147,34 +156,118 @@ export function verifySearch(db: Database) {
 }
 
 export function searchIndex(db: Database) {
-  const sources = db.prepare(`SELECT s.id FROM sources s WHERE s.library_id=$library
-    AND ($agent IS NULL OR EXISTS (
-      SELECT 1 FROM source_permissions p JOIN ${activeConnections} a ON a.library_id=p.library_id AND a.id=p.agent_id
-      WHERE p.library_id=s.library_id AND p.source_id=s.id AND p.agent_id=$agent
-    )) ORDER BY s.id`);
+  const sources = db.prepare('SELECT id FROM sources WHERE library_id=? ORDER BY id');
+  // Read the connection's grants directly instead of probing them for every private source.
+  const grantedSources = db.prepare(`SELECT p.source_id AS id FROM source_permissions p
+    CROSS JOIN sources s ON s.library_id=p.library_id AND s.id=p.source_id
+    WHERE p.library_id=$library AND p.agent_id=$agent
+      AND EXISTS (SELECT 1 FROM ${activeConnections} WHERE library_id=$library AND id=$agent)
+    ORDER BY p.source_id`);
+  // Only the owner can pass null for an entire kind. json_each(NULL) contributes
+  // no rows, so the all-live branches never overlap the explicit ID lists.
   const allowed = `WITH allowed AS MATERIALIZED (
     SELECT 'document' AS kind,d.id,d.current_version AS version FROM json_each($documents) input
       CROSS JOIN live_documents d ON d.library_id=$library AND d.id=input.value
     UNION
     SELECT 'source',s.id,s.current_version FROM json_each($sources) input
       CROSS JOIN sources s ON s.library_id=$library AND s.id=input.value
+    UNION ALL
+    SELECT 'document',d.id,d.current_version FROM live_documents d WHERE $documents IS NULL AND d.library_id=$library
+    UNION ALL
+    SELECT 'source',s.id,s.current_version FROM sources s WHERE $sources IS NULL AND s.library_id=$library
   )`;
   const all = db.prepare(allowed + ' SELECT kind,id FROM allowed ORDER BY kind,id');
-  // Preserve join order: the granted IDs constrain each FTS rowid lookup. Never
-  // use cross-library BM25 statistics, offsets, counts or a pre-authorization LIMIT.
-  const matching = db.prepare(allowed + ` SELECT a.kind,a.id FROM allowed a
+  // Filter only the live, caller-selected heads. Unlabelled revisions have no metadata row.
+  const labels = db.prepare(`SELECT d.id, m.tags, m.properties, m.template_id, m.template_version
+    FROM json_each($documents) input
+    CROSS JOIN live_documents d ON d.library_id=$library AND d.id=input.value
+    CROSS JOIN revision_metadata m ON m.library_id=d.library_id AND m.document_id=d.id AND m.version=d.current_version`);
+  // Stream only the fields needed for scoring, without joining authors or confirmations.
+  const bodies = db.prepare(`SELECT d.id,d.parent_id,r.title,r.version,r.markdown,m.tags,m.properties,m.template_id,m.template_version
+    FROM json_each($documents) input
+    CROSS JOIN live_documents d ON d.library_id=$library AND d.id=input.value
+    CROSS JOIN revisions r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=d.current_version
+    LEFT JOIN revision_metadata m ON m.library_id=d.library_id AND m.document_id=d.id AND m.version=d.current_version`);
+  const spans = db.prepare(`SELECT anchor_id, start_offset, end_offset FROM revision_anchors r
+    WHERE library_id=? AND document_id=? AND version=? AND kind='paragraph'
+      AND NOT EXISTS (SELECT 1 FROM trash_members t WHERE t.library_id=r.library_id AND t.document_id=r.document_id)
+    ORDER BY start_offset`);
+  // A whole-kind owner scope needs no list of all live heads. Intersect FTS5
+  // rowids with this library, the selected IDs and current versions by key.
+  // No text, ranks or limits before that intersection.
+  const ownerMatches = db.prepare(`SELECT i.kind,i.target_id AS id FROM search_fts
+    CROSS JOIN search_rows i ON i.seq=search_fts.rowid AND i.library_id=$library
+    WHERE search_fts MATCH $phrase AND (
+      (i.kind='document' AND ($documents IS NULL OR i.target_id IN (SELECT value FROM json_each($documents)))
+        AND EXISTS (SELECT 1 FROM live_documents d
+          WHERE d.library_id=$library AND d.id=i.target_id AND d.current_version=i.version))
+      OR (i.kind='source' AND ($sources IS NULL OR i.target_id IN (SELECT value FROM json_each($sources)))
+        AND EXISTS (SELECT 1 FROM sources s
+          WHERE s.library_id=$library AND s.id=i.target_id AND s.current_version=i.version))
+    ) ORDER BY i.kind,i.target_id`);
+  // For explicit grants keep each FTS scan inside authorized rowids. Subtracting
+  // the zero-based position gives a constant only within a consecutive run.
+  const grantedMatches = db.prepare(allowed + `, visible AS MATERIALIZED (
+    SELECT a.kind,a.id,i.seq FROM allowed a
     CROSS JOIN search_rows i ON i.library_id=$library AND i.kind=a.kind AND i.target_id=a.id AND i.version=a.version
-    CROSS JOIN search_fts ON search_fts.rowid=i.seq WHERE search_fts MATCH $phrase ORDER BY a.kind,a.id`);
+  ), numbered AS (
+    SELECT seq, seq - (row_number() OVER (ORDER BY seq) - 1) AS run FROM visible
+  ), ranges AS (
+    SELECT min(seq) AS lo, max(seq) AS hi FROM numbered GROUP BY run
+  )
+    SELECT v.kind,v.id FROM ranges
+    CROSS JOIN search_fts ON search_fts.rowid BETWEEN ranges.lo AND ranges.hi
+    CROSS JOIN visible v ON v.seq=search_fts.rowid
+    WHERE search_fts MATCH $phrase ORDER BY v.kind,v.id`);
   const lookup = db.prepare('SELECT vector FROM embedding_cache WHERE library_id=? AND model=? AND digest=?');
   const insert = db.prepare(`INSERT INTO embedding_cache(library_id,model,digest,vector) VALUES (?,?,?,?)
     ON CONFLICT(library_id,model,digest) DO NOTHING`);
   return {
     sourceIds(library: string, agentId: string | null) {
-      return sources.all({ library, agent: agentId }).map(row => String(row.id));
+      const rows = agentId === null ? sources.all(library) : grantedSources.all({ library, agent: agentId });
+      return rows.map(row => String(row.id));
     },
-    candidates(library: string, documentIds: string[], sourceIds: string[], terms: string[]): Candidate[] {
-      const ids = { library, documents: JSON.stringify(documentIds), sources: JSON.stringify(sourceIds) };
-      const phrases = new Set(terms.map(term => term.trim()).filter(Boolean).map(searchPhrase));
+    *metadata(library: string, documents: string[]) {
+      for (const row of labels.iterate({ library, documents: JSON.stringify(documents) })) {
+        yield { id: String(row.id), ...pageMetadata(row) };
+      }
+    },
+    *bodies(library: string, documents: string[]) {
+      for (const row of bodies.iterate({ library, documents: JSON.stringify(documents) })) {
+        yield {
+          id: String(row.id), parentId: row.parent_id === null ? null : String(row.parent_id),
+          version: Number(row.version), title: String(row.title), markdown: String(row.markdown), ...pageMetadata(row),
+        };
+      }
+    },
+    paragraphs(library: string, id: string, version: number) {
+      return spans.all(library, id, version).map(row => ({
+        id: String(row.anchor_id), start: Number(row.start_offset), end: Number(row.end_offset),
+      }));
+    },
+    candidates(library: string, documentIds: string[] | null, sourceIds: string[] | null,
+        terms: string[] | { normalized: string[]; alternatives?: string[][] },
+        fieldTerms: string[] = []): Candidate[] {
+      const ids = { library, documents: documentIds === null ? null : JSON.stringify(documentIds),
+        sources: sourceIds === null ? null : JSON.stringify(sourceIds) };
+      const matching = documentIds === null || sourceIds === null ? ownerMatches : grantedMatches;
+      // Core splits words after folding the query. Applying NFKC again can
+      // combine marks with newly lowercased letters, unlike the indexed text.
+      const phrases = new Set(Array.isArray(terms)
+        ? terms.map(term => term.trim()).filter(Boolean).map(searchPhrase)
+        : terms.normalized.filter(Boolean).map(term => '"' + encode(term) + '"'));
+      if (!Array.isArray(terms)) for (const clause of terms.alternatives ?? []) {
+        // FTS only supplies candidates. Keep OR within a group and apply the
+        // same visibility, head and metadata restrictions as literal lookup.
+        const any = clause.filter(Boolean).map(term => '"' + encode(term) + '"');
+        if (!any.length) return [];
+        phrases.add('(' + any.join(' OR ') + ')');
+      }
+      // A required metadata value must contain this prefix. Bound the FTS work
+      // after folding the entire value, then let core verify exact field equality.
+      for (const term of fieldTerms) {
+        if (term) phrases.add('fields : "' + tokens(term, 64) + '"');
+      }
       const rows = phrases.size ? matching.all({ ...ids, phrase: [...phrases].join(' AND ') })
         : all.all(ids);
       return rows.map(row => ({ kind: row.kind === 'source' ? 'source' : 'document', id: String(row.id) }));

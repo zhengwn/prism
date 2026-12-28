@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { sourceLimits } from '@prism/contracts';
-import { PageError, type Documents } from '@prism/core';
+import { PageError, type LibraryServices } from '@prism/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { owner } from './documents.js';
 
@@ -25,8 +25,13 @@ function disposition(name: string) {
   return `attachment; filename="attachment"; filename*=UTF-8''${encoded}`;
 }
 
-export function registerSources(app: FastifyInstance, documents: Documents, current: (request: FastifyRequest) => boolean) {
-  const { sources, attachments } = documents;
+type SourceRoutes = {
+  sources: Pick<LibraryServices['sources'], 'list' | 'read' | 'write' | 'grant' | 'permissions' | 'linked' | 'associate'>;
+  attachments: Pick<LibraryServices['attachments'], 'maxBytes' | 'receive' | 'open' | 'inventory' | 'uses'>;
+};
+
+export function registerSources(app: FastifyInstance, { sources, attachments }: SourceRoutes,
+    current: (request: FastifyRequest) => boolean) {
   const { chunkBytes } = sourceLimits;
 
   app.get<Query>('/api/v1/sources', async request => sources.list(owner(request), request.query));
@@ -61,6 +66,15 @@ export function registerSources(app: FastifyInstance, documents: Documents, curr
     checkQuery(request);
     return sources.associate(owner(request), request.params.id, request.body);
   });
+
+  app.get<Query>('/api/v1/attachment-storage', async (request, reply) => {
+    checkQuery(request);
+    const result = await attachments.inventory(owner(request));
+    if (!current(request)) return reply.code(401).send({ error: 'unauthorized' });
+    return result;
+  });
+  app.get<Item>('/api/v1/attachments/:id/uses', async request =>
+    attachments.uses(owner(request), request.params.id, request.query));
 
   app.get<Query>('/api/v1/uploads', async request => {
     checkQuery(request);

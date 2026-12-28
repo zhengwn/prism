@@ -1,4 +1,5 @@
 import type { Template, TemplateList, TemplateWrite } from '@prism/contracts';
+import { apiFetch, requireSuccess, writeRevision } from '@/lib/request';
 
 export type TemplateAgent = { id: string; name: string };
 
@@ -8,19 +9,10 @@ export class TemplateError extends Error {
   }
 }
 
-async function request<T>(path: string, signal: AbortSignal, input?: TemplateWrite): Promise<T> {
-  const response = await fetch('/api/v1/templates' + path, {
-    cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-    ...(input && {
-      method: path ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
-      body: JSON.stringify(input),
-    }),
-  });
-  if (response.status === 401) throw new TemplateError('expired');
-  const result = await response.json();
-  if (!response.ok) throw new TemplateError(result.error, result.latest);
-  return result;
+async function request<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await apiFetch('/templates' + path, { signal });
+  await requireSuccess(response, TemplateError);
+  return response.json();
 }
 
 export function listTemplates(after: string | null, signal: AbortSignal) {
@@ -36,5 +28,9 @@ export function readTemplate(id: string, version: number | undefined, signal: Ab
 }
 
 export function saveTemplate(id: string | undefined, input: TemplateWrite, signal: AbortSignal) {
-  return request<Template>(id ? '/' + encodeURIComponent(id) : '', signal, input);
+  return writeRevision<Template>('/templates' + (id ? '/' + encodeURIComponent(id) : ''), {
+    signal, body: input, method: id ? 'PATCH' : 'POST',
+  }, TemplateError, id, value => typeof value.name === 'string' && typeof value.markdown === 'string'
+    && typeof value.description === 'string' && [value.fields, value.agentIds].every(list =>
+      Array.isArray(list) && list.every(item => typeof item === 'string')));
 }

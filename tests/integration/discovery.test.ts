@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
 import { openMemoryStorage } from '../../packages/database/src/index.js';
@@ -222,4 +222,187 @@ test('filtering by relationships checks both ends of document links, source link
   await expect(query({ related: source })).rejects.toThrow('missing');
   expect((await query({ related })).total).toBe(2);
   expect((await query({ query: '新结论' })).total).toBe(0);
+});
+
+test('metadata is filtered before reading bodies, with normalized values and masked internal routes', async () => {
+  const { add, root, privatePage, query, storage, owner, docs } = await fixture();
+  const selected = add('记录', root.id, 'check', {
+    tags: ['Ｃafé', '#doc/' + privatePage.id], properties: [{ name: 'ＯＳ', state: 'value', value: 'Linux' }],
+  });
+  add('其他', root.id, 'check', { tags: ['Café'], properties: [{ name: 'OS', state: 'unset' }] });
+  const read = vi.spyOn(storage.documents, 'read');
+  const anchors = vi.spyOn(storage.documents.references, 'anchors');
+  const metadata = vi.spyOn(storage.documents.searchIndex, 'metadata');
+  const filters = { tag: 'CAFE\u0301', property: { name: 'os', value: 'linux' } };
+  expect(await query(filters)).toMatchObject({ total: 1, items: [{ id: selected.id, field: 'property', snippet: 'Linux' }] });
+  expect(metadata).toHaveBeenCalledTimes(1);
+  expect(metadata.mock.calls[0]![1]).not.toContain(privatePage.id);
+  expect((await query({ tag: '#doc/' + privatePage.id })).total).toBe(0);
+  expect(await query({ tag: '#unavailable' })).toMatchObject({ items: [{ id: selected.id, snippet: '#unavailable' }] });
+  expect((await docs.discovery.run(owner, { tag: 'unknown' })).total).toBe(0);
+  expect(read).not.toHaveBeenCalled();
+  expect(anchors).not.toHaveBeenCalled();
+  expect((await query({ ...filters, query: 'check' })).total).toBe(1);
+  expect(read).toHaveBeenCalledExactlyOnceWith(storage.documents.library(owner), selected.id);
+  expect(anchors).toHaveBeenCalledTimes(1);
+});
+
+test('source-only searches skip the tree and verify independent grants before serving continuations', async () => {
+  const { query, root, storage, docs, owner, key } = await fixture();
+  for (const text of ['A', 'B']) docs.sources.write(owner, null, {
+    title: '资料', text, requestId: randomUUID(), baseVersion: 0, documentId: root.id, documentVersion: root.version,
+  });
+  const tree = vi.spyOn(storage.documents.tree, 'topology');
+  const snapshot = vi.spyOn(storage.documents.tree, 'snapshot');
+  const summaries = vi.spyOn(storage.documents, 'summaries');
+  const read = vi.spyOn(storage.documents.sources, 'get');
+  const request = { kind: 'source', query: '资料', limit: 1 };
+  const first = await query(request);
+  const more = { ...request, cursor: first.next };
+  const second = await query(more);
+  expect(first.total).toBe(2);
+  expect(second.items[0]!.id).not.toBe(first.items[0]!.id);
+  expect(read).toHaveBeenCalledTimes(2);
+  await expect(docs.discovery.run(owner, more)).rejects.toThrow('cursor_changed');
+  expect(tree).not.toHaveBeenCalled();
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(summaries).not.toHaveBeenCalled();
+  const id = second.items[0]!.id;
+  docs.sources.grant(owner, id, { requestId: randomUUID(), baseVersion: 1, agentId: key.connection.id,
+    sourceVersion: docs.sources.permissions(owner, id).sourceVersion, access: 'none' });
+  await expect(query(more)).rejects.toThrow('cursor_changed');
+});
+
+test('a rolled-back read cannot cache a continuation for a later commit with the same generation', async () => {
+  const { storage, docs, owner, add } = await fixture();
+  const store = storage.documents;
+  const library = store.library(owner)!;
+  const query = { query: 'receipt', limit: 1 };
+  const pages = [add('receipt one'), add('receipt two')].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  const last = pages[1]!;
+  const edit = (title: string) => {
+    store.append(library, { ...last, title, version: 2 }, 'pending', 'sample', owner, null);
+    store.references.index(library, last.id, 2);
+  };
+  let pending!: ReturnType<typeof docs.discovery.run>;
+  expect(() => store.transaction(() => {
+    edit('receipt uncommitted');
+    pending = docs.discovery.run(owner, query);
+    throw new Error('cancel');
+  })).toThrow('cancel');
+  const rejected = await pending;
+  expect(rejected.next).toBeTruthy();
+  store.transaction(() => edit('receipt committed'));
+  await expect(docs.discovery.run(owner, { ...query, cursor: rejected.next })).rejects.toThrow('cursor_changed');
+  const current = await docs.discovery.run(owner, query);
+  expect(await docs.discovery.run(owner, { ...query, cursor: current.next })).toMatchObject({
+    items: [{ id: last.id, title: 'receipt committed' }],
+  });
+});
+
+test('deep results reuse ancestors and preserve the original full-view cursor bytes', async () => {
+  const { storage, docs, owner } = await fixture();
+  const store = storage.documents;
+  const library = store.library(owner)!;
+  const ancestors: { id: string; title: string }[] = [];
+  const expected = Array.from({ length: 128 }, (_, i) => {
+    const id = 'chain' + String(i).padStart(3, '0');
+    const title = 'Nested 深层';
+    store.transaction(() => {
+      store.append(library, { id, parentId: ancestors.at(-1)?.id ?? null, version: 1, title,
+        markdown: '', createdAt: 1, updatedAt: 1, authorId: owner }, id, 'sample', owner, null);
+    });
+    const path = [...ancestors];
+    ancestors.push({ id, title });
+    return { kind: 'document', id, title, version: 1, path, field: 'title', snippet: title };
+  });
+  const criteria = { mode: 'text', query: 'Nested', terms: ['nested'] };
+  const digest = createHash('sha256').update(JSON.stringify([criteria, library, 'owner', expected])).digest('base64url');
+  const reads = vi.spyOn(store, 'ancestors');
+  const first = await docs.discovery.run(owner, { query: 'Nested', limit: 10 });
+  expect(first.next).toBe('10_' + digest);
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(1);
+  const last = await docs.discovery.run(owner, { query: 'Nested', cursor: '120_' + digest });
+  expect(last.items).toEqual(expected.slice(120));
+});
+
+test('broad owner searches stream visible fields, keep ordered IDs and reconstruct only the next page', async () => {
+  const { add, root, storage, owner, docs, query, agents, key } = await fixture();
+  let parent = root.id;
+  for (let i = 0; i < 6; i++) parent = add('层'.repeat(190) + i, parent).id;
+  const markdown = '## 记录\n\n离线' + '文'.repeat(210);
+  const reports = Array.from({ length: 280 }, (_, i) => add('Report ' + i, parent, markdown, { tags: ['测试'] }));
+  const select = (cursor?: string) => docs.discovery.run(owner, { query: '离线', limit: 10, cursor });
+  const read = vi.spyOn(storage.documents, 'read');
+  const ancestors = vi.spyOn(storage.documents, 'ancestors');
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const bodies = vi.spyOn(storage.documents.searchIndex, 'bodies');
+  const first = await select();
+  expect(first.total).toBe(reports.length);
+  expect(first.items[0]!.anchorId).toBeTruthy();
+  expect(first.items[0]!.path).toHaveLength(8);
+  expect(ancestors).toHaveBeenCalledTimes(1);
+  expect(bodies).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+  const ordered = reports.map(item => item.id).sort((a, b) => a.localeCompare(b, 'en'));
+  const second = await select(first.next!);
+  expect(second.items.map(item => item.id)).toEqual(ordered.slice(10, 20));
+  expect(candidates).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledTimes(10);
+  expect(second).toEqual(await new Documents(storage.documents).discovery.run(owner,
+    { query: '离线', limit: 10, cursor: first.next }));
+  await expect(query({ query: '离线', cursor: first.next })).rejects.toThrow('cursor_changed');
+  const agentPage = await query({ query: '离线', limit: 10 });
+  const calls = candidates.mock.calls.length;
+  const continuation = { query: '离线', limit: 10, cursor: agentPage.next };
+  const more = await query(continuation);
+  expect(more.items.map(item => item.id)).toEqual(ordered.slice(10, 20));
+  expect(more.items[0]!.path).toHaveLength(7);
+  expect(candidates).toHaveBeenCalledTimes(calls);
+  agents.revoke(owner, key.connection.id);
+  await expect(query(continuation)).rejects.toThrow('unauthorized');
+  docs.write(owner, parent, { requestId: randomUUID(), baseVersion: 1, title: '更名' });
+  await expect(select(first.next!)).rejects.toThrow('cursor_changed');
+});
+
+test('an owner result window joins only requested paths and keeps the same anchors as a scoped search', async () => {
+  const { add, root, storage, owner, docs } = await fixture();
+  for (let i = 0; i < 72; i++) add('记录 ' + i, root.id, '# 概况\n\nＯＳ 系统 ' + i, { tags: ['测试'] });
+  const tree = vi.spyOn(storage.documents.tree, 'snapshot');
+  const allSources = vi.spyOn(storage.documents.searchIndex, 'sourceIds');
+  const run = (rootId?: string) => docs.discovery.run(owner, { query: 'os', tag: '测试', rootId, limit: 50 });
+  const all = await run();
+  expect(all.total).toBe(72);
+  expect(tree).not.toHaveBeenCalled();
+  expect(allSources).not.toHaveBeenCalled();
+  expect(all.items).toEqual((await run(root.id)).items);
+});
+
+test('text continuations check the live scope but do not reload unchanged Markdown, anchors or rankings', async () => {
+  const { add, root, storage, query, actor, agents, key, owner } = await fixture();
+  for (let i = 0; i < 60; i++) add('Report ' + i, root.id, '本文包括结果 ' + i);
+  const read = vi.spyOn(storage.documents, 'read');
+  const anchors = vi.spyOn(storage.documents.references, 'anchors');
+  const candidates = vi.spyOn(storage.documents.searchIndex, 'candidates');
+  const auth = vi.spyOn(actor, 'authorize');
+  const tree = vi.spyOn(storage.documents.tree, 'topology');
+  const first = await query({ query: '结果', limit: 10 });
+  expect(first.total).toBe(60);
+  const next = { query: '结果', limit: 5, cursor: first.next };
+  const second = await query(next);
+  expect(second.items).toHaveLength(5);
+  second.items[0]!.snippet = 'edited';
+  expect((await query(next)).items[0]!.snippet).toContain('结果');
+  expect(read).toHaveBeenCalledTimes(60);
+  expect(anchors).toHaveBeenCalledTimes(60);
+  expect(candidates).toHaveBeenCalledTimes(1);
+  expect(auth).toHaveBeenCalledTimes(3);
+  expect(tree).toHaveBeenCalledTimes(3);
+  // Other searches can evict a cached ranking without invalidating the cursor.
+  for (const text of ['Report', '本文', '包括', '结果 1']) await query({ query: text, limit: 1 });
+  read.mockClear();
+  expect((await query(next)).items[0]!.id).toBe(second.items[0]!.id);
+  expect(read).toHaveBeenCalledTimes(60);
+  agents.revoke(owner, key.connection.id);
+  await expect(query(next)).rejects.toThrow('unauthorized');
 });

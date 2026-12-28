@@ -1,0 +1,578 @@
+#!/bin/sh
+# Ubuntu release template. Fill both platform digests before publishing.
+set -eu
+umask 077
+unset CDPATH ENV BASH_ENV TAR_OPTIONS
+
+fail() {
+    printf 'Prism: %s\n' "$*" >&2
+    exit 1
+}
+
+verify_files() (
+    [ -d "$1" ] && [ ! -L "$1" ] || fail '安装包目录缺失或为符号链接。'
+    cd -P "$1" || fail '无法进入安装包目录。'
+    for file in CONTENTS.sha256 README.md REVISION architecture image.id image.tar.gz prism.sh configure.mjs; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] ||
+            fail "安装包缺少独立的普通文件：$file"
+    done
+    printf '%s  CONTENTS.sha256\n' "$manifest" | sha256sum -c --status - ||
+        fail '文件清单与当前版本或架构不一致。请保留原目录并检查文件。'
+    sha256sum -c --strict --status CONTENTS.sha256 || fail '文件校验失败，未执行启动脚本。'
+    [ "$(cat architecture)" = "$arch" ] || fail '安装包架构不匹配。'
+)
+
+# With curl | sh, stdin contains the script. Read answers from the
+# controlling terminal. Only display a code if both outputs are terminals.
+say() { printf '%s\n' "$@"; }
+ask() {
+    printf '%s ' "$1"
+    IFS= read -r answer <&7 || fail '终端输入已结束，向导已停止。'
+    case "$answer" in
+        q|Q) say '已退出向导。'; exit 0 ;;
+        '') answer=${2:-} ;;
+    esac
+}
+confirm() {
+    while :; do
+        ask "$1 [y/N]" n
+        case "$answer" in
+            y|Y|yes|YES|是) choice=yes; return ;;
+            n|N|no|NO|否) choice=no; return ;;
+        esac
+        say '请输入 y 或 n。'
+    done
+}
+number() {
+    while :; do
+        ask "$1 [$2]" "$2"
+        case "$answer" in ''|0*|*[!0-9]*|??????*) ;; *)
+            if [ "$answer" -ge "$3" ] && [ "$answer" -le "$4" ]; then return; fi ;;
+        esac
+        say "请输入 $3 至 $4 之间的整数。"
+    done
+}
+domain_name() {
+    while :; do
+        ask '请输入域名（如 prism.example.com）'
+        domain=$(printf '%s' "${answer%/}" | LC_ALL=C tr 'A-Z' 'a-z')
+        domain=${domain#https://}
+        if [ "${#domain}" -le 253 ] && printf '%s\n' "$domain" | LC_ALL=C grep -Eq \
+            '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'; then return; fi
+        say '请填写独立域名，不含端口、路径或通配符。'
+    done
+}
+directory_input() {
+    ask "$1"
+    # Shell completion often appends a slash. Strip it before lstat so a
+    # final symlink cannot be mistaken for its target directory.
+    while [ "$answer" != / ] && [ "${answer%/}" != "$answer" ]; do answer=${answer%/}; done
+}
+regular_file() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ]; }
+cert_directory() {
+    say '请使用含 fullchain.pem 和 privkey.pem 的独立目录，无需粘贴私钥。'
+    while :; do
+        directory_input '证书目录的绝对路径'
+        certs=$answer
+        case "$certs" in /|*[!a-zA-Z0-9_./-]*) ;; /*)
+            if [ "$(realpath -e "$certs" 2>/dev/null)" = "$certs" ] &&
+                regular_file "$certs/fullchain.pem" && regular_file "$certs/privkey.pem"; then
+                case "$(stat -c %a "$certs/privkey.pem")" in
+                    400|600) return ;;
+                    *) say '私钥权限应为 0400 或 0600。'; continue ;;
+                esac
+            fi ;;
+        esac
+        say '请核对绝对路径与证书文件。目录不能含空格或符号链接。'
+    done
+}
+snapshot_directory() {
+    while :; do
+        directory_input '快照目录的绝对路径（包含 snapshot.sqlite 和 sha256）'
+        case "$answer" in *','*|*':'*) ;; /*)
+            if [ -d "$answer" ] && [ ! -L "$answer" ] &&
+                regular_file "$answer/snapshot.sqlite" && regular_file "$answer/sha256" &&
+                [ ! -L "$answer/attachments" ] &&
+                { [ ! -e "$answer/attachments" ] || [ -d "$answer/attachments" ]; }; then
+                snapshot=$answer
+                return
+            fi ;;
+        esac
+        say '请检查快照目录和文件类型，不要使用符号链接。不会自动改为新建空库。'
+    done
+}
+oauth_client() {
+    say '只需客户端 ID 和回调地址。请勿输入密钥、密码或验证码。'
+    while :; do
+        ask 'OAuth 客户端 ID'
+        case "$answer" in
+          constructor|__proto__|toString|toLocaleString|valueOf|hasOwnProperty|isPrototypeOf|propertyIsEnumerable|\
+          __defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__)
+            say '该 ID 为保留名称，请换一个。'; continue ;;
+          ''|*[!a-zA-Z0-9_-]*) ;; *)
+            if [ "${#answer}" -le 100 ]; then
+                case " $clients " in *" $answer "*) ;; *) client=$answer; break ;; esac
+            fi ;;
+        esac
+        say '客户端 ID 需唯一，限 1 至 100 个英文字母、数字、下划线或短横线。'
+    done
+    while :; do
+        ask '完整回调地址（如 https://client.example.com/callback）'
+        if [ "${#answer}" -le 1024 ] && printf '%s\n' "$answer" | LC_ALL=C grep -Eq \
+            '^(https://[a-z0-9.-]+(:[1-9][0-9]{0,4})?|http://127\.0\.0\.1:[1-9][0-9]{0,4})/[^[:space:][:cntrl:]?#]*$'; then
+            authority=${answer#*://}
+            path=/${authority#*/}
+            authority=${authority%%/*}
+            case "$authority" in
+                *:*) port=${authority##*:}
+                    if [ "$port" -gt 65535 ]; then say '回调端口不能超过 65535。'; continue; fi ;;
+            esac
+            case "${answer%%://*}://$authority" in
+                https://*:443|http://127.0.0.1:80)
+                    say 'HTTPS 回调请省略默认端口 443。本机 HTTP 回调请使用非默认端口。'
+                    continue ;;
+            esac
+            # The server requires URL.href to be identical to the registered
+            # string. Don't silently translate a path supplied by the client.
+            if printf '%s\n' "$path" | LC_ALL=C grep -Eq \
+                '[^!-~]|[\\<>"{}^`]|/(%2[eE]|[.]){1,2}(/|$)'; then
+                say '请填写客户端提供的规范回调地址，非 ASCII 路径需先做 URL 编码，不能含反斜杠或点路径段。'
+                continue
+            fi
+            case "$path" in
+                /api|/api/*|/auth|/auth/*)
+                    if [ "${authority%%:*}" = "$domain" ] || [ "${answer#http://}" != "$answer" ]; then
+                        say '回调与 Prism 路由冲突，请使用客户端提供的其他回调路径。'
+                        continue
+                    fi ;;
+            esac
+            callback=$answer
+            return
+        fi
+        say '请使用完整的 HTTPS 或 127.0.0.1 回调地址，不能有查询串或片段。'
+    done
+}
+
+# The bundled manager has its own lock. A separate terminal can complete
+# a reconfigure or restoration while the operator is reading a prompt.
+deployment_state() (
+    [ ! -L "$target" ] || fail '安装目录不能是符号链接。'
+    for name in compose.yaml .compose.pending; do
+        if [ -e "$target/$name" ] || [ -L "$target/$name" ]; then
+            regular_file "$target/$name" || fail '部署配置文件无效。'
+            printf '%s ' "$name"
+            sha256sum < "$target/$name" || exit 1
+        fi
+    done
+    marker=$target/.restore-pending
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        [ -d "$marker" ] && [ ! -L "$marker" ] || fail '恢复标记无效。'
+        printf 'pending\n'
+    fi
+    printf 'end\n'
+)
+unchanged() {
+    current=$(deployment_state) || fail '无法核对部署状态，请重跑向导。'
+    [ "$current" = "$reviewed" ] || fail '配置或恢复状态已变化，请重新运行向导核对。'
+}
+
+# Only check a socket this installation will bind. Never probe the
+# network or reject the public port owned by an existing host proxy.
+available() {
+    command -v ss >/dev/null 2>&1 || return 0
+    sockets=$(ss -H -ltn4 "sport = :$2" 2>/dev/null) || return 0
+    if printf '%s\n' "$sockets" | awk -v ip="$1" -v port="$2" '
+        $1 == "LISTEN" && (ip == "0.0.0.0" || $4 == ip ":" port ||
+            $4 == "0.0.0.0:" port || $4 == "*:" port) { used = 1 }
+        END { exit !used }'; then
+        say "本机 TCP 端口 $2 已被占用。请换端口或选择已有反向代理，旧服务未停止。"
+        return 1
+    fi
+}
+ports_available() {
+    case "$entry" in
+        1) available 127.0.0.1 "${origin##*:}" ;;
+        2) available 0.0.0.0 80 && available 0.0.0.0 443 ;;
+        3) available "$bind" "$public_port" ;;
+        4) available 127.0.0.1 "$upstream" ;;
+    esac
+}
+
+# Build the exact argv to hand off to the verified kit. No shell evaluation
+# or temporary answers file, even for snapshots whose names contain spaces.
+wizard() {
+    say '' "Prism  ·  Ubuntu Docker 安装向导  ·  $tag" \
+        "环境检查通过  $platform  ·  安装目录 $target" \
+        '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
+    reviewed=$(deployment_state)
+    config=$target/compose.yaml
+    existing=no
+    approved_config=''
+    if [ ! -e "$config" ] && [ -f "$target/.compose.pending" ] &&
+        docker volume inspect "${project}_verification-data" >/dev/null 2>&1; then
+        config=$target/.compose.pending
+    fi
+    if [ -e "$config" ] || [ -L "$config" ]; then
+        [ -f "$config" ] && [ ! -L "$config" ] || fail '已有配置文件无效。'
+        existing=yes
+        approved_config=$(sha256sum < "$config")
+    fi
+    pending=no
+    if [ -d "$target/.restore-pending" ]; then pending=yes; fi
+    while :; do
+        set --
+        snapshot='' certs='' proxy='' clients='' scope='' domain=''
+        if [ "$existing" = yes ]; then
+            say '' '检测到已有配置，将沿用原入口和数据卷。' \
+                '需更改入口时请退出向导，先备份，再依次使用 prism.sh 的 down、reconfigure 和 up。'
+            mode=$(setting mode)
+            origin=$(setting origin)
+            case "$(setting mcp)" in true) agents=2 ;; false) agents=1 ;; *) fail '无法读取已保存的 MCP 配置。' ;; esac
+            if [ "$(setting oauth)" = true ]; then agents=3; fi
+            case "$mode" in
+                local) scope='仅本机访问' ;;
+                https) scope='沿用已保存的 Caddy HTTPS 配置' ;;
+                proxy) scope='沿用宿主机反向代理' ;;
+                *) fail '无法识别已有部署方式。' ;;
+            esac
+        else
+            say '' '选择部署方式' \
+                '   1) 本机 Web       仅在这台服务器访问' \
+                '   2) 自动 HTTPS     独立域名，由 Caddy 申请和续期证书' \
+                '   3) 自备证书       由 Caddy 加载本机证书' \
+                '   4) 已有反向代理   由宿主机 Nginx 或 Caddy 提供 HTTPS'
+            number '部署方式' 1 1 4
+            entry=$answer
+            agents=1
+            if [ "$entry" = 1 ]; then
+                mode=local
+                number '本机 Web 端口' 18788 1 65535
+                origin=http://127.0.0.1:$answer
+                scope='仅服务器本机访问，不开放远程端口'
+                set -- --port "$answer"
+            else
+                if [ "$entry" = 2 ]; then
+                    say '请先配置 DNS，并确认本机 TCP 80、443 空闲且可从外网访问。'
+                fi
+                domain_name
+                public_port=443
+                mode=https
+                case "$entry" in
+                    2)
+                        scope='开放 IPv4 TCP 80、443，拉取 Caddy 并向公共 CA 申请证书'
+                        set -- --https "$domain" ;;
+                    3)
+                        cert_directory
+                        number 'HTTPS 端口' 443 1 65535
+                        public_port=$answer
+                        confirm '仅绑定本机回环地址进行演练？'
+                        if [ "$choice" = yes ]; then bind=127.0.0.1; else bind=0.0.0.0; fi
+                        scope="自备证书 ${certs}，监听 $bind:$public_port"
+                        set -- --https "$domain" --port "$public_port" --cert-dir "$certs" --bind "$bind" ;;
+                    4)
+                        mode=proxy
+                        number '宿主机 HTTPS 端口' 443 1 65535
+                        public_port=$answer
+                        default_upstream=18789
+                        if [ "$public_port" = 18789 ]; then default_upstream=18790; fi
+                        while :; do
+                            number 'Prism 回环上游端口' "$default_upstream" 1024 65535
+                            [ "$public_port" != "$answer" ] && break
+                            say '上游端口不能与 HTTPS 端口相同。'
+                        done
+                        upstream=$answer
+                        number '宿主机代理  1) Nginx  2) Caddy' 1 1 2
+                        if [ "$answer" = 1 ]; then proxy=nginx; else proxy=caddy; fi
+                        scope="$proxy 转发至 127.0.0.1:${upstream}，需手动接入私有配置"
+                        set -- --proxy "$domain" --port "$public_port" --upstream "$upstream" ;;
+                esac
+                origin=https://$domain
+                if [ "$public_port" != 443 ]; then origin=$origin:$public_port; fi
+                say '' 'Agent 接入' \
+                    '   1) 关闭 MCP，仅使用 Web' \
+                    '   2) 开启 MCP，在 Web 给每个 Agent 单独签发 API Key' \
+                    '   3) 开启 MCP，支持 API Key 并预登记 OAuth 客户端'
+                number '接入方式' 1 1 3
+                agents=$answer
+                if [ "$agents" != 1 ]; then set -- "$@" --mcp; fi
+                if [ "$agents" = 3 ]; then
+                    count=0
+                    while [ "$count" -lt 16 ]; do
+                        oauth_client
+                        set -- "$@" --oauth-client "$client" "$callback"
+                        clients="$clients $client"
+                        count=$((count + 1))
+                        [ "$count" -lt 16 ] || break
+                        confirm '继续添加 OAuth 客户端？'
+                        [ "$choice" = yes ] || break
+                    done
+                fi
+            fi
+        fi
+        if [ "$pending" = yes ]; then
+            say '' '上次恢复尚未完成。请提供原快照继续恢复。'
+            snapshot_directory
+        elif [ "$existing" = no ]; then
+            say '' '数据来源  ·  新卷不会自动继承旧版资料。需要迁移请先备份并停止旧实例。'
+            confirm '从 Schema 16 备份恢复？'
+            if [ "$choice" = yes ]; then snapshot_directory; fi
+        fi
+        if [ -n "$snapshot" ]; then
+            set -- --restore "$snapshot" "$@"
+            data="恢复 ${snapshot}，保留历史和所有者密码，恢复副本中的旧会话和授权失效"
+        elif [ "$existing" = yes ]; then data='复用现有数据卷'
+        else data='创建独立新库'; fi
+        say '' '请核对本次配置' "  Web    $origin" "  网络   $scope" "  数据   $data"
+        case "$agents" in
+            1) say '  MCP    关闭' ;;
+            2) say "  MCP    $origin/mcp  ·  独立 API Key" ;;
+            3) say "  MCP    $origin/mcp  ·  API Key 和 OAuth$clients" ;;
+        esac
+        if [ "$existing" = yes ] && [ "$pending" = no ]; then
+            confirm '按原配置继续？'
+            if [ "$choice" = no ]; then say '已取消，保留现有配置。'; return; fi
+            deploy
+            return
+        fi
+        if [ "$pending" = yes ]; then action='继续恢复'; else action='开始安装'; fi
+        while :; do
+            ask "${action}？[y/N]  r 重新填写" n
+            case "$answer" in
+                y|Y|yes|YES|是)
+                    unchanged
+                    if [ "$existing" = no ] && ! ports_available; then break; fi
+                    deploy "$@"
+                    return ;;
+                r|R) break ;;
+                n|N|no|NO|否) say '已取消，未启动服务。'; exit 0 ;;
+                *) say '输入 y 确认，r 返回，或回车取消。' ;;
+            esac
+        done
+    done
+}
+
+setting() { sed -n 's/^    "'"$1"'": "\([^"]*\)".*/\1/p' "$config"; }
+
+# Reuse the pinned kit's health, gateway, and owner commands. In the
+# wizard we suppress up's automatic TTY code, then let setup write once
+# directly to the controlling terminal after the selected route is ready.
+kit() {
+    if [ "$invocation" = wizard ]; then unchanged; fi
+    if [ "$1" = setup ]; then
+        sh ./prism.sh setup </dev/null 7<&- 9>&- 2>/dev/null
+    else
+        sh ./prism.sh "$@" </dev/null 7<&- 9>&-
+    fi
+}
+
+proxy_ready() {
+    if [ -z "$proxy" ]; then
+        if kit doctor >/dev/null 2>&1; then return; fi
+        say '已有反代尚未通过检查。可重新导出私有配置，原导出文件会被替换。'
+        number '1) 导出 Nginx  2) 导出 Caddy  3) 暂不导出' 3 1 3
+        case "$answer" in 1) proxy=nginx ;; 2) proxy=caddy ;; esac
+    fi
+    if [ -n "$proxy" ]; then
+        kit proxy-config "$proxy"
+        if [ "$proxy" = nginx ]; then
+            say '请在另一个终端将该文件 include 到域名的 HTTPS server 块，检查 nginx -t 后重载。'
+        else
+            say '请在另一个终端将该站点 import 到宿主机 Caddyfile，校验后重载。'
+        fi
+    fi
+    say '上游已启动。HTTPS 入口核验通过后才能显示设置码。'
+    confirm '代理配置已重载，现在检查？'
+    if [ "$choice" = no ]; then
+        say '完成重载后重新运行向导，按原配置继续。当前未生成设置码。'
+        exit 0
+    fi
+    kit doctor >/dev/null || fail '代理入口检查失败，未生成设置码。请修正后重跑向导。'
+}
+owner_state() {
+    set -- --noproxy '*' --connect-timeout 3 --max-time 8
+    case "$origin" in
+        https://*)
+            host=${origin#https://}
+            set -- "$@" --resolve "${host%%:*}:$(setting publicPort):127.0.0.1"
+            certs=$(setting certs)
+            if [ -n "$certs" ] && [ -f "$certs/ca.crt" ]; then set -- "$@" --cacert "$certs/ca.crt"; fi ;;
+        http://127.0.0.1:*) ;;
+        *) fail '无法识别已检查的入口，未生成设置码。' ;;
+    esac
+    state=$(curl -q -fsS "$@" -w '|%{http_code}' "$origin/api/v1/auth/session") ||
+        fail '未能核对所有者状态，未生成设置码。'
+    case "$state" in
+        '{"state":"setup"}|200') needs_setup=yes ;;
+        '{"state":"anonymous"}|200') needs_setup=no ;;
+        *) fail '无法识别所有者状态，未生成设置码。' ;;
+    esac
+}
+finish() {
+    config=./compose.yaml
+    reviewed=$(deployment_state)
+    if [ "$existing" = yes ]; then
+        running_config=$(sha256sum < "$config")
+        [ "$running_config" = "$approved_config" ] || fail '启动期间配置发生变化，请重新运行向导核对。'
+    fi
+    if [ "$agents" = 1 ]; then mcp=false; else mcp=true; fi
+    if [ "$agents" = 3 ]; then oauth=true; else oauth=false; fi
+    [ "$(setting origin)" = "$origin" ] && [ "$(setting mode)" = "$mode" ] &&
+        [ "$(setting mcp)" = "$mcp" ] && [ "$(setting oauth)" = "$oauth" ] ||
+        fail '运行入口与确认的配置不一致，未生成设置码。'
+    if [ "$mode" = proxy ]; then proxy_ready; fi
+    unchanged
+    owner_state
+    say '' 'Prism 已就绪  ·  服务器本机入口检查通过' "  Web    $origin"
+    if [ "$mcp" = true ]; then say "  MCP    $origin/mcp"; else say '  MCP    关闭'; fi
+    say "  目录   $target" ''
+    if [ "$needs_setup" = no ]; then
+        say '已有所有者，请使用原账号登录。'
+    else
+        if [ "$existing" = yes ]; then
+            say '尚未创建所有者。若已有有效设置码，可直接在 Web 中使用。'
+            confirm '现在获取首次设置码？重新生成会使旧码立即失效。'
+            if [ "$choice" = no ]; then
+                say '本次未生成设置码。如需获取，请在安装目录的私有终端执行 sh prism.sh setup。'
+                return
+            fi
+            kit doctor >/dev/null || fail '当前入口检查失败，未生成设置码。'
+            owner_state
+            if [ "$needs_setup" = no ]; then say '已创建所有者，请直接登录。'; return; fi
+        fi
+        [ -t 7 ] && [ -t 1 ] && [ -t 2 ] || fail '需要私有终端来显示首次设置码。'
+        say '首次设置码  ·  仅限本人，10 分钟内有效，只能使用一次' \
+            '请勿分享此屏幕。复制下一行，在 Web 中创建所有者账号。'
+        kit setup || fail '未能生成设置码。请重新运行向导核对所有者状态。'
+        say '' '若设置码过期，在安装目录执行 sh prism.sh setup 重新生成。'
+    fi
+    if [ "$mcp" = true ]; then
+        say '登录后为每个 Agent 分别授权。请勿把设置码当作 Agent 的 API Key。'
+    fi
+}
+
+deploy() {
+    if [ -e "$target" ]; then
+        [ -d "$target" ] || fail '安装路径已被其他文件占用。'
+        printf '复用已有安装目录 %s\n' "$target"
+    else
+        stage=$(mktemp -d "$PWD/.$project.XXXXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        trap 'exit 1' HUP INT TERM
+        package=prism-ubuntu-$arch.tar.gz
+        printf '正在下载 Prism %s (%s)...\n' "$tag" "$platform"
+        curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 900 \
+            "https://github.com/zhengwn/prism/releases/download/$tag/$package" -o "$stage/$package"
+        (cd "$stage" && printf '%s  %s\n' "$checksum" "$package" | sha256sum -c -) ||
+            fail '下载文件不完整或与预期版本不符。'
+        tar --no-same-owner --no-same-permissions -xzf "$stage/$package" -C "$stage"
+        verify_files "$stage/$folder"
+        mv -Tn -- "$stage/$folder" "$target"
+        [ ! -e "$stage/$folder" ] || fail '安装目录已存在，未覆盖。'
+    fi
+
+    # Check the pinned manifest on every invocation. Keep versions and
+    # architecture separate from runtime files generated by prism.sh.
+    cd -P "$target"
+    verify_files .
+    if [ "$invocation" = wizard ]; then
+        say '' '正在启动容器并检查入口。'
+        kit up "$@" >/dev/null || fail "启动未完成。请检查上方提示，修正后重跑向导。目录 $target"
+        finish
+    elif [ "$invocation" = unattended ]; then
+        # Non-TTY stdout also prevents the bundled up from issuing a code.
+        status=0
+        output=$(kit up "$@") || status=$?
+        printf '%s\n' "$output"
+        exit "$status"
+    else
+        kit up "$@"
+    fi
+}
+
+has_terminal() {
+    [ -t 1 ] && [ -t 2 ] && ( : </dev/tty ) 2>/dev/null
+}
+
+main() {
+    # Only an explicit option may start a deployment without prompting.
+    # Keep --interactive as an alias for older published commands.
+    case "${1:-}" in
+        -h|--help)
+            printf '%s\n' 'Prism Ubuntu Docker 安装' \
+                'sh install.sh                     在私有终端启动交互向导' \
+                'sh install.sh --https prism.example.com --mcp  按参数直接安装' \
+                'sh install.sh --non-interactive   自动复用配置，首次仅启用本机 Web' \
+                '--non-interactive 可放在部署参数之前，禁止自动显示设置码。' \
+                '--interactive 等同于无参数调用，不能与部署参数混用。'
+            exit 0 ;;
+        '') [ "$#" = 0 ] || fail '部署参数不能为空。'; invocation=wizard ;;
+        --interactive) shift; [ "$#" = 0 ] || fail '--interactive 请单独使用。'; invocation=wizard ;;
+        --non-interactive) shift; invocation=unattended ;;
+        *) invocation=parameters ;;
+    esac
+    # A registered OAuth client ID may itself look like a mode switch.
+    client_id=no
+    for option do
+        if [ "$client_id" = yes ]; then client_id=no; continue; fi
+        case "$option" in
+            --oauth-client) client_id=yes ;;
+            --interactive|--non-interactive) fail '交互模式选项必须单独放在最前面，不能混用。' ;;
+        esac
+    done
+    if [ "$invocation" = wizard ]; then
+        has_terminal ||
+            fail '交互安装需要私有终端。请勿重定向输出，自动化安装请明确使用 --non-interactive。'
+        exec 7</dev/tty
+    elif [ "$invocation" = parameters ] && ! has_terminal; then
+        # A detached job may still inherit terminal outputs.
+        invocation=unattended
+    fi
+    for tool in docker curl sha256sum tar mktemp flock stat; do
+        command -v "$tool" >/dev/null 2>&1 || fail "缺少 ${tool}。需要 Ubuntu、Docker Engine 和 Docker Compose v2。"
+    done
+    docker compose version >/dev/null 2>&1 || fail '需要 Docker Compose v2。'
+    docker compose up --help | grep -q -- '--wait-timeout' || fail '请更新 Docker Compose，使其支持 up --wait-timeout。'
+    endpoint=${DOCKER_HOST:-}
+    if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
+        endpoint=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}') ||
+            fail '无法检查 Docker 上下文。'
+    fi
+    case "$endpoint" in unix://*) ;; *) fail '请在 Ubuntu 目标主机上使用本地 Docker Unix socket 运行。' ;; esac
+    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') ||
+        fail '无法连接本机 Docker。请核对服务及当前账号权限。'
+    case "$platform" in
+        linux/amd64)
+            arch=amd64
+            checksum=__AMD64_SHA256__
+            manifest=__AMD64_MANIFEST__
+            ;;
+        linux/arm64)
+            arch=arm64
+            checksum=__ARM64_SHA256__
+            manifest=__ARM64_MANIFEST__
+            ;;
+        *) fail 'Docker 主机必须使用 Linux AMD64 或 ARM64。' ;;
+    esac
+    [ "${#checksum}" = 64 ] && [ "${#manifest}" = 64 ] || fail '请使用 GitHub Release 附件中的 install.sh。'
+
+    tag=v0.9.0
+    # Compose project names cannot contain version dots.
+    project=prism-v0-9-0
+    folder=prism-$tag
+    case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
+    cd -P "$HOME"
+    target=$PWD/$folder
+    lock=.$project.install.lock
+    [ ! -L "$lock" ] && { [ ! -e "$lock" ] || [ -f "$lock" ]; } || fail '安装锁路径无效。'
+    exec 9>>"$lock"
+    flock -n 9 || fail '另一个安装进程正在运行。'
+    [ ! -L "$target" ] || fail '安装目录不能是符号链接。'
+    if [ "$invocation" = wizard ]; then
+        if [ -e "$target" ]; then verify_files "$target"; fi
+        wizard
+    else
+        deploy "$@"
+    fi
+}
+
+main "$@"

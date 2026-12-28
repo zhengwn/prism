@@ -243,6 +243,29 @@ test('historical template application, edits and restoration keep metadata bound
   expect(docs.templates.get(owner, original.id)).toEqual(newer);
 });
 
+test('rebasing a new template keeps properties cleared by a concurrent edit', async ({ page, library }) => {
+  const { docs, owner, url, document } = library;
+  const { id, version } = docs.templates.write(owner, null, { ...template(), fields: ['设备'] });
+  docs.write(owner, document, {
+    requestId: randomUUID(), baseVersion: 1, properties: [{ name: '设备', state: 'value', value: '测试机 A' }],
+  });
+  await page.goto(url + '/#doc/' + document);
+  await edit(page);
+  await field(page, '属性值 1').fill(' 测试机 A ');
+  await button(page, '选用模板').click();
+  await action(page, name).click();
+  await action(page, '应用此版本').click();
+  docs.write(owner, document, { requestId: randomUUID(), baseVersion: 2, properties: [] });
+  await button(page, '保存').click();
+  await button(page, '基于最新版继续编辑').click();
+  await expect(field(page, '属性值 1')).toHaveCount(0);
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 4 版$/)).toBeVisible();
+  const saved = docs.read(owner, document);
+  expect(saved.template).toEqual({ id, version });
+  expect(saved.properties).toBeUndefined();
+});
+
 test('conflict resolution reloads current template grants without reauthorizing a removed reader', async ({ page, library }) => {
   const { docs, owner, url, a, b } = library;
   const first = docs.templates.write(owner, null, template(0, [a.id]));

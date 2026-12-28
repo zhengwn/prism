@@ -1,5 +1,6 @@
-import type { Citation, Attachment } from './sources.js';
+import type { Citation, CitationRemoval, Attachment } from './sources.js';
 import type { AgentAccess } from './agents.js';
+import type { DocumentRef } from './tree.js';
 
 import type { PageMetadata } from './templates.js';
 
@@ -11,7 +12,8 @@ export type PageSummary = {
   createdAt: number;
   updatedAt: number;
 };
-export type LibraryPage = PageSummary & PageMetadata & { confirmedAt?: number; attachments?: Attachment[]; citations?: Citation[]; markdown: string; authorId: string; agentName?: string };
+export type LibraryPage = PageSummary & PageMetadata & { confirmedAt?: number; attachments?: Attachment[]; citations?: Citation[]; citationView?: string; markdown: string; authorId: string; agentName?: string };
+export type PageWithAncestors = { page: LibraryPage; ancestors: DocumentRef[] };
 export type RevisionSummary = Pick<LibraryPage, 'version' | 'title' | 'authorId' | 'agentName' | 'updatedAt'> & {
   confirmedAt?: number;
   restoredFrom?: number;
@@ -27,7 +29,9 @@ export type Children = {
 };
 export type PageWrite = PageMetadata & {
   uploadIds?: string[];
+  removeAttachmentIds?: string[];
   citation?: Citation;
+  removeCitation?: CitationRemoval;
   requestId: string;
   baseVersion: number;
   title: string;

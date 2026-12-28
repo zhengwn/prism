@@ -9,9 +9,14 @@ import { oauthStore } from './oauth.js';
 import { assertNotRestoring, databaseFile, inspectSchema, migrate, schemaVersion } from './schema.js';
 import { writer } from './transaction.js';
 
-export { backupStorage, rebuildSearchIndex, restoreStorage, upgradeStorage } from './maintenance.js';
+export {
+  backupStorage, createCheckedBackup, inspectStorage, InspectionError, rebuildSearchIndex,
+  rehearseBackup, restoreStorage, storageFootprint, upgradeStorage,
+} from './maintenance.js';
 export type OAuthStore = ReturnType<typeof oauthStore>;
+export { withMaintenanceState } from './maintenance-state.js';
 export type { DeliveryStore } from './delivery.js';
+export { ExportGenerationChanged } from './delivery.js';
 
 export function openStorage(directory: string, { create = true } = {}) {
   if (create) {
@@ -57,7 +62,7 @@ function initialize(db: Database, directory: string, fresh: boolean, cleanup?: (
       oauth: oauthStore(db),
       documents: documentStore(db, directory),
       check() {
-        if (closed) return false;
+        if (closed || !db.isOpen) return false;
         try {
           return probe.get()?.version === schemaVersion;
         } catch {
@@ -66,13 +71,13 @@ function initialize(db: Database, directory: string, fresh: boolean, cleanup?: (
       },
       close() {
         if (closed) return;
-        db.close();
+        if (db.isOpen) db.close();
         closed = true;
         cleanup?.();
       },
     };
   } catch (error) {
-    db.close();
+    if (db.isOpen) db.close();
     throw error;
   }
 }

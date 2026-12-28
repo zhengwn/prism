@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
-import { Documents, OwnerAuth } from '../../packages/core/src/index.js';
+import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
 import { openStorage } from '../../packages/database/src/index.js';
 
 const endpoint = '/api/v1/documents';
@@ -52,6 +52,70 @@ test('only a live session can read or write, and executable-looking Markdown rem
   expect((await write(input())).statusCode).toBe(401);
 });
 
+test('only the owner can request the current root-to-parent titles alongside the leaf', async () => {
+  const { read, write, storage, user } = await fixture();
+  const root = (await write(input())).json();
+  const parent = (await write(input('Atlas', root.id))).json();
+  const child = (await write(input('记录', parent.id))).json();
+  const detail = async (id: string) => (await read('/' + id + '?ancestors=1')).json();
+  expect(await detail(root.id)).toEqual({ page: root, ancestors: [] });
+  await write({ requestId: randomUUID(), baseVersion: 1, title: '新标题' }, root.id);
+  expect(await detail(child.id)).toEqual({ page: child, ancestors: [
+    { id: root.id, title: '新标题' }, { id: parent.id, title: 'Atlas' },
+  ] });
+  const docs = new Documents(storage.documents);
+  const agents = new Agents(storage.agents);
+  const reader = agents.authenticate(agents.create(user, { name: 'Reader', rootId: parent.id }).apiKey);
+  expect(() => docs.readPath(reader, child.id)).toThrow('forbidden');
+  const preview = docs.tree.preview(user, parent.id, { parentId: null });
+  docs.tree.apply(user, parent.id, 'move', { requestId: randomUUID(), parentId: null, acceptExpansion: false,
+    treeVersion: preview.treeVersion, baseVersion: preview.baseVersion, previewToken: preview.previewToken });
+  expect(await detail(child.id)).toEqual({ page: child, ancestors: [{ id: parent.id, title: 'Atlas' }] });
+});
+
+test('a move and rename between detail and ancestor reads cannot manufacture a path that never existed', async () => {
+  const { dir, storage, user, write, read } = await fixture();
+  const root = (await write(input('old parent'))).json();
+  const child = (await write(input('child', root.id))).json();
+  const other = openStorage(dir, { create: false });
+  const concurrent = new Documents(other.documents);
+  const ancestors = storage.documents.ancestors;
+  const spy = vi.spyOn(storage.documents, 'ancestors').mockImplementationOnce((library, parent) => {
+    const { baseVersion, treeVersion, previewToken } = concurrent.tree.preview(user, child.id, { parentId: null });
+    concurrent.tree.apply(user, child.id, 'move', { requestId: randomUUID(), baseVersion, treeVersion, previewToken,
+      parentId: null, acceptExpansion: false });
+    concurrent.write(user, root.id, { requestId: randomUUID(), baseVersion: 1, title: 'renamed after move' });
+    return ancestors(library, parent);
+  });
+  try {
+    const path = '/' + child.id + '?ancestors=1';
+    expect((await read(path)).json()).toEqual({ page: child, ancestors: [{ id: root.id, title: 'old parent' }] });
+    expect(spy).toHaveBeenCalledOnce();
+    expect((await read(path)).json()).toEqual({ page: { ...child, parentId: null }, ancestors: [] });
+  } finally {
+    spy.mockRestore();
+    other.close();
+  }
+});
+
+test('recent changes read one ancestor chain for siblings and never load the entire document tree', async () => {
+  const { storage, user } = await fixture();
+  const docs = new Documents(storage.documents);
+  const root = docs.write(user, null, input('Root'));
+  const folder = docs.write(user, null, input('Folder', root.id));
+  for (const title of ['first', 'second', 'third']) docs.write(user, null, input(title, folder.id));
+  const snapshot = vi.spyOn(storage.documents.tree, 'snapshot');
+  const ancestors = vi.spyOn(storage.documents, 'ancestors');
+  const changes = docs.reviews.changes(user, { latest: '1', rootId: root.id });
+  expect(changes.items).toHaveLength(5);
+  for (const item of changes.items.filter(row => ![root.id, folder.id].includes(row.documentId))) {
+    expect(item.path).toEqual([{ id: root.id, title: root.title }, { id: folder.id, title: folder.title }]);
+  }
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(ancestors).toHaveBeenCalledTimes(2);
+  expect(() => docs.reviews.changes(user, { rootId: 'absent' })).toThrow('missing');
+});
+
 test('pages and pagination cursors cannot cross libraries or reveal a hidden parent', async () => {
   const { storage, db, read, write } = await fixture();
   db.exec("INSERT INTO users(id,username,credential) VALUES('other','other','disabled')");
@@ -59,7 +123,7 @@ test('pages and pagination cursors cannot cross libraries or reveal a hidden par
   const foreign = service.write('other', null, input('hidden'));
   const missing = await read('/' + randomUUID());
   expect(missing.statusCode).toBe(404);
-  for (const r of [await read('/' + foreign.id), await read('?parentId=' + foreign.id),
+  for (const r of [await read('/' + foreign.id), await read('/' + foreign.id + '?ancestors=1'), await read('?parentId=' + foreign.id),
     await read('?after=' + foreign.id), await write(input('x', foreign.id)),
     await write({ title: 'x', requestId: randomUUID(), baseVersion: 1 }, foreign.id)]) {
     expect([r.statusCode, r.body]).toEqual([404, missing.body]);
@@ -103,6 +167,34 @@ test('same request returns the original revision, conflicting edits never replac
   } finally {
     restart.close();
   }
+});
+
+test('legacy owner and connection receipts retain distinct namespaces shared across operations', async () => {
+  const { storage, db, user } = await fixture();
+  const docs = new Documents(storage.documents);
+  const root = docs.write(user, null, input('Atlas'));
+  const agents = new Agents(storage.agents);
+  const { connection, apiKey } = agents.create(user, { rootId: root.id, access: 'write', name: 'Editor' });
+  const actor = agents.authenticate(apiKey);
+  const requestId = 'same-id';
+  const confirmation = docs.reviews.confirm(user, root.id, { requestId, baseVersion: 1 });
+  const source = { requestId, baseVersion: 0, documentId: root.id, documentVersion: 1, title: 'Note', text: 'Evidence' };
+  const saved = docs.sources.write(actor, null, source);
+  const rows = db.prepare('SELECT request_id,fingerprint FROM tree_requests ORDER BY request_id').all();
+  const hash = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  expect(rows).toEqual([
+    { request_id: 'agent:' + connection.id + ':' + requestId, fingerprint: hash(['collect', null, 0, root.id, 1,
+      { title: 'Note', author: '', published: '', url: '', text: 'Evidence' }, []]) },
+    { request_id: requestId, fingerprint: hash(['confirm-revision', root.id, 1]) },
+  ]);
+  const reopened = new Documents(storage.documents);
+  expect(reopened.reviews.confirm(user, root.id, { requestId, baseVersion: 1 })).toEqual(confirmation);
+  expect(reopened.sources.write(actor, null, source)).toEqual(saved);
+  expect(() => reopened.write(actor, root.id, { requestId, baseVersion: 1, append: 'different' })).toThrow('request_reused');
+  expect(() => reopened.templates.write(user, null, { requestId, baseVersion: 0, name: 'Template', markdown: '' }))
+    .toThrow('request_reused');
+  agents.revoke(user, connection.id);
+  expect(() => reopened.sources.write(actor, null, source)).toThrow('unauthorized');
 });
 
 test('failed revision insert rolls back head, history and request, rejects invalid writes', async () => {

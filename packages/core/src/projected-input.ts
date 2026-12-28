@@ -1,6 +1,6 @@
 import { filterDocumentTargets, type Property } from '@prism/contracts';
 import { PageError } from './page-input.js';
-import type { Visibility } from './tree.js';
+import type { Visibility } from './visibility.js';
 
 // Use the same route grammar as reads. Literal "#unavailable" text is not a route.
 function routeCount(text: string) {

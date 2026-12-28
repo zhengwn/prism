@@ -1,13 +1,16 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import { PageError, type AgentSession, type Documents } from '@prism/core';
+import { PageError, type AgentSession, type LibraryServices } from '@prism/core';
 import { z } from 'zod';
 import { asyncCall, call, id, paging, readOnly, viewId, type ReadingLinks } from './common.js';
 
 const version = z.number().int().positive();
 const uploads = z.array(id).max(16).optional();
-export const evidence = {
-  upload_ids: uploads,
-  citation: z.strictObject({ sourceId: id, snapshot: version, locator: z.string(), quote: z.string().optional() }).optional(),
+const removals = z.array(id).min(1).max(16).optional();
+const citation = z.strictObject({ sourceId: id, snapshot: version, locator: z.string(), quote: z.string().optional() });
+export const evidence = { upload_ids: uploads, citation: citation.optional() };
+export const removeEvidence = {
+  remove_attachment_ids: removals,
+  remove_citation: z.strictObject({ index: z.number().int().min(0).max(99), expected: citation, view: id }).optional(),
 };
 const write = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const content = {
@@ -15,7 +18,12 @@ const content = {
   text: z.string().optional(), published: z.string().optional(), upload_ids: uploads,
 };
 
-export function registerSources(server: McpServer, docs: Documents, session: AgentSession, links: ReadingLinks) {
+export type SourceTools = {
+  sources: Pick<LibraryServices['sources'], 'list' | 'linked' | 'read' | 'write' | 'associate'>;
+  attachments: Pick<LibraryServices['attachments'], 'range' | 'receive'>;
+};
+
+export function registerSources(server: McpServer, docs: SourceTools, session: AgentSession, links: ReadingLinks) {
   const { access } = session.authorize();
   server.registerTool('prism_list_sources', {
     description: 'Search permitted sources or list the sources linked to one visible document with its association version.',
@@ -65,7 +73,7 @@ export function registerSources(server: McpServer, docs: Documents, session: Age
 
   if (access === 'read') return;
   server.registerTool('prism_upload_attachment', {
-    description: 'Stage one base64 chunk up to 512 KiB. Reuse upload_id only for this file. Bind the finished upload to an authorized write.',
+    description: 'Stage up to 8192 base64 chunks of at most 512 KiB decoded each. Use full chunks before the final chunk. Reuse upload_id only for this file. Bind the finished upload to an authorized write.',
     inputSchema: z.strictObject({ upload_id: id, name: z.string(), size: z.number().int().nonnegative(),
       offset: z.number().int().nonnegative(), base64: z.string().max(699052) }), annotations: write,
   }, args => asyncCall(async () => {
@@ -83,10 +91,12 @@ export function registerSources(server: McpServer, docs: Documents, session: Age
 
   if (access !== 'write') return;
   server.registerTool('prism_append_source', {
-    description: 'Append a complete snapshot of an independently writable source. Prior snapshots remain accessible.',
-    inputSchema: z.strictObject({ ...content, source_id: id, base_version: version }), annotations: write,
-  }, ({ request_id, source_id, base_version, upload_ids, ...source }) => call(() =>
-    docs.sources.write(session, source_id, { ...source, requestId: request_id, baseVersion: base_version, uploadIds: upload_ids })));
+    description: 'Append a complete snapshot of an independently writable source. Attachments carry forward except remove_attachment_ids. Include upload_ids to replace files in the same write. Prior snapshots remain accessible.',
+    inputSchema: z.strictObject({ ...content, source_id: id, base_version: version, remove_attachment_ids: removals }),
+    annotations: { ...write, destructiveHint: true },
+  }, ({ request_id, source_id, base_version, upload_ids, remove_attachment_ids, ...source }) => call(() =>
+    docs.sources.write(session, source_id, { ...source, requestId: request_id, baseVersion: base_version,
+      uploadIds: upload_ids, removeAttachmentIds: remove_attachment_ids })));
 
   server.registerTool('prism_link_source', {
     description: 'Link or unlink visible evidence on a writable document. Read its baseVersion and sourceVersion with prism_list_sources first.',

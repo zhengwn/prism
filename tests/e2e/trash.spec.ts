@@ -156,6 +156,78 @@ test('new descendants invalidate a trash preview and retry after a lost reply re
   expect(docs.trash.list(owner).items).toMatchObject([{ id: root.id, count: 3 }]);
 });
 
+const unloadBlocked = (page: Page) => page.evaluate(() =>
+  !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+test('back and reload protect an uncertain trash request until its exact retry succeeds', async ({ page, library }) => {
+  const { url, root, docs, owner } = library;
+  const current = url + '/#doc/' + root.id;
+  await page.goto(url + '/#home');
+  await page.getByRole('navigation').getByRole('link', { name: root.title, exact: true }).click();
+  await button(page, '移入回收站').click();
+  const attempts: TrashRequest[] = [];
+  await page.route(url + '/api/v1/documents/' + root.id + '/trash', async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, '确认移入回收站').click();
+  await expect(button(page, '重试原请求')).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(true);
+  const prompts: string[] = [];
+  page.on('dialog', async prompt => {
+    prompts.push(prompt.message());
+    await prompt.dismiss();
+  });
+  await page.goBack();
+  await expect.poll(() => prompts[0]).toContain('操作结果尚未确认');
+  await expect(page).toHaveURL(current);
+  await button(page, '重试原请求').click();
+  await expect(page).toHaveURL(url + '/#trash');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await unloadBlocked(page)).toBe(false);
+  expect(prompts).toHaveLength(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(docs.trash.list(owner).items).toHaveLength(1);
+});
+
+test('navigation waits for a restore, then an explicit departure refreshes the tree after a lost response', async ({ page, library }) => {
+  const { url, root, remove } = library;
+  remove(root.id);
+  await page.goto(url + '/#trash');
+  await button(page, '恢复「Atlas」').click();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url + '/api/v1/documents/' + root.id + '/trash', async route => {
+    await gate;
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, '确认恢复').click();
+  try {
+    await expect(button(page, '取消')).toBeDisabled();
+    expect(await unloadBlocked(page)).toBe(true);
+    await page.goto(url + '/#home');
+    await expect(page).toHaveURL(url + '/#trash');
+    await expect(dialog(page)).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(button(page, '重试原请求')).toBeVisible();
+  let message = '';
+  page.once('dialog', async prompt => {
+    message = prompt.message();
+    await prompt.accept();
+  });
+  await page.goto(url + '/#home');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole('navigation').getByRole('link', { name: root.title, exact: true })).toBeVisible();
+  expect(message).toContain('操作结果尚未确认');
+  expect(await unloadBlocked(page)).toBe(false);
+});
+
 test('only drafts within the affected branch block trash, including unsaved new children', async ({ page, library }) => {
   const { url, root, child, docs, owner } = library;
   const other = docs.write(owner, null, { title: '其他文档', baseVersion: 0, requestId: randomUUID() });

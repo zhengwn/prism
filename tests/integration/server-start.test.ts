@@ -1,11 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { json } from 'node:stream/consumers';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import type { MaintenanceStatus } from '../../packages/contracts/src/index.js';
+import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
+import { backupStorage, openStorage, rehearseBackup } from '../../packages/database/src/index.js';
 
 const entry = resolve('apps/server/dist/main.js');
 const resourceMetadata = '/.well-known/oauth-protected-resource/mcp';
@@ -27,7 +32,7 @@ function fixture() {
     // A failing assertion must not print credentials, host paths, or entire responses.
     expect([marker, proxyToken, directory].some(secret => value.includes(secret))).toBe(false);
   }
-  return { directory, gateway, marker, checkRedaction };
+  return { directory, gateway, marker, proxyToken, checkRedaction };
 }
 
 async function unusedPort() {
@@ -86,6 +91,82 @@ test('the persistent entry point defaults to loopback without MCP or data downlo
   });
 });
 
+test('the persistent service runs maintenance for its owner and resumes the schedule after a clean restart',
+  { timeout: 25_000 }, async () => {
+    const top = fixture();
+    const archive = join(top.directory, 'automatic');
+    const local = { ...top, directory: join(top.directory, 'live') };
+    const storage = openStorage(local.directory);
+    const setup = async () => {
+      const auth = new OwnerAuth(storage.auth);
+      const result = await auth.authenticate('setup', {
+        username: 'tester', password: randomBytes(32).toString('hex'), code: auth.issueCode('setup'),
+      });
+      if (typeof result === 'string') throw new Error('Owner setup failed.');
+      const owner = storage.auth.owner()!.id;
+      const docs = new Documents(storage.documents);
+      const content = Buffer.from(top.marker);
+      const upload = docs.attachments.upload(owner, { id: 'sample', size: content.length, offset: 0, name: 'sample.dat' }, content);
+      const page = docs.write(owner, null, { requestId: 'create', baseVersion: 0, title: top.marker, uploadIds: [upload.id] });
+      const { apiKey } = new Agents(storage.agents).create(owner, { rootId: page.id, access: 'write', name: 'Writer' });
+      return { owner, id: page.id, bytes: content.length, apiKey, token: result.token };
+    };
+    const { id, bytes, owner, apiKey, token } = await setup().finally(() => storage.close());
+    const config = { PRISM_LOCAL_MCP: '1', PRISM_BACKUP_DIR: archive, PRISM_MIN_FREE_BYTES: '0' };
+    const checkRedaction = (text: string) => {
+      top.checkRedaction(text);
+      expect(text.includes(apiKey) || text.includes(token)).toBe(false);
+    };
+    const result = { schema: 16, files: 1, bytes };
+    let first: MaintenanceStatus | undefined;
+    for (const restart of [false, true]) {
+      await run({ ...local, checkRedaction }, config, async origin => {
+        const health = await fetch(origin + '/health');
+        const body = await health.text();
+        checkRedaction(body);
+        expect(JSON.parse(body)).toEqual({ service: 'prism', version: expect.any(String), status: 'ok' });
+        const path = origin + '/api/v1/maintenance';
+        for (const headers of [new Headers(), new Headers({ authorization: 'Bearer ' + apiKey })]) {
+          const response = await fetch(path, { headers });
+          expect(response.status).toBe(401);
+          checkRedaction(await response.text());
+        }
+        const status = await vi.waitFor(async () => {
+          const response = await fetch(path, { headers: { cookie: 'prism_session=' + token } });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toContain('no-store');
+          const text = await response.text();
+          checkRedaction(text);
+          const current = JSON.parse(text) as MaintenanceStatus;
+          expect(current.state).toBe('idle');
+          expect(current.latest).toMatchObject(result);
+          return current;
+        }, { interval: 50, timeout: 6_000 });
+        expect(status.inspection).toEqual(result);
+        expect(status.retention).toMatchObject({ count: 1, prune: false, excess: 0, invalid: 0 });
+        expect(status.disk.minimum).toBe(0);
+        for (const job of [status.check, status.backup]) {
+          expect(job.error).toBeNull();
+          expect(job.lastSuccess).toBeGreaterThan(0);
+          expect(job.nextAt).toBeGreaterThan(job.lastSuccess!);
+        }
+        if (!restart) first = status;
+        else expect(status).toMatchObject({ latest: first!.latest, check: first!.check, backup: first!.backup });
+      });
+      expect(readdirSync(archive)).toEqual([first!.latest!.name]);
+    }
+    const reopened = openStorage(local.directory, { create: false });
+    try {
+      expect(new Documents(reopened.documents).read(owner, id).title === top.marker).toBe(true);
+      expect(new Agents(reopened.agents).authenticate(apiKey).authorize().owner).toBe(owner);
+      expect(new OwnerAuth(reopened.auth).current(token)?.id).toBe(owner);
+      expect(rehearseBackup(backupStorage(local.directory))).toEqual(result);
+      expect(rehearseBackup(join(archive, first!.latest!.name))).toEqual(result);
+    } finally {
+      reopened.close();
+    }
+  });
+
 test('opt-in local OAuth discovery and malformed requests keep credentials out of errors and process logs', async () => {
   const local = fixture();
   const { marker } = local;
@@ -126,7 +207,57 @@ test('HTTPS gateway mode refuses direct requests even to health and OAuth metada
   });
 });
 
-test('incomplete gateway configuration and container MCP fail before listening', { timeout: 20_000 }, async () => {
+const containerGateway = { PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_GATEWAY: '1' };
+
+test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only on loopback (%s)', async mode => {
+  const local = fixture();
+  const config = {
+    ...containerGateway, ...local.gateway,
+    ...(mode !== 'web' && { PRISM_GATEWAY_MCP: '1' }),
+    ...(mode === 'oauth' && { PRISM_OAUTH_CLIENTS: JSON.stringify([
+      { clientId: 'reader', redirectUri: 'https://reader.example.invalid/callback' },
+    ]) }),
+  };
+  await run(local, config, async origin => {
+    for (const path of ['/health', '/api/v1/auth/session', '/mcp', issuerMetadata]) {
+      expect((await fetch(origin + path)).status).toBe(403);
+    }
+    const headers = {
+      host: new URL(httpsOrigin).host, 'x-forwarded-proto': 'https',
+      'x-forwarded-for': '127.0.0.1', 'x-prism-proxy-token': local.proxyToken,
+    };
+    async function request(path: string, statusCode: number) {
+      const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+        get(origin + path, { headers, agent: false }, resolve).on('error', reject);
+      });
+      expect(response.statusCode).toBe(statusCode);
+      const result: unknown = await json(response);
+      local.checkRedaction(JSON.stringify([response.headers, result]));
+      return result;
+    }
+    expect(await request('/health', 200)).toMatchObject({ service: 'prism', status: 'ok' });
+    expect(await request('/api/v1/auth/session', 200)).toEqual({ state: 'setup' });
+    await request('/mcp', mode === 'web' ? 404 : 401);
+    const metadata = await request(issuerMetadata, mode === 'oauth' ? 200 : 404);
+    if (mode === 'oauth') expect(metadata).toMatchObject({ issuer: httpsOrigin, token_endpoint: httpsOrigin + '/token' });
+
+    const probe = (extra: Record<string, string>, status: number) => {
+      const processResult = spawnSync(process.execPath, [resolve('apps/server/dist/gateway-health.js')], {
+        env: { ...config, PRISM_SERVER_PORT: new URL(origin).port, ...extra }, encoding: 'utf8', timeout: 5000,
+      });
+      expect(processResult.status).toBe(status);
+      expect((processResult.stdout + processResult.stderr).length).toBe(0);
+    };
+    probe({}, 0);
+    if (mode === 'web') {
+      probe({ PRISM_HTTPS_ORIGIN: 'https://changed.example.invalid' }, 1);
+      probe({ PRISM_PROXY_SECRET_FILE: fixture().gateway.PRISM_PROXY_SECRET_FILE }, 1);
+      probe({ PRISM_PROXY_SECRET_FILE: join(local.directory, 'missing') }, 1);
+    }
+  });
+});
+
+test('incompatible access settings fail before opening the database or listening', { timeout: 30_000 }, async () => {
   const { directory, gateway, marker, checkRedaction } = fixture();
   const invalid: [Record<string, string>, string][] = [
     [{ PRISM_GATEWAY_MCP: '1' }, 'gateway configuration'],
@@ -136,6 +267,14 @@ test('incomplete gateway configuration and container MCP fail before listening',
     [{ PRISM_OAUTH_CLIENTS: '[' + marker }, 'PRISM_OAUTH_CLIENTS'],
     [{ PRISM_SERVER_CONTAINER: '1', PRISM_LOCAL_MCP: '1' }, 'loopback-only'],
     [{ PRISM_SERVER_CONTAINER: '1', PRISM_GATEWAY_MCP: '1', ...gateway }, 'loopback-only'],
+    [{ PRISM_SERVER_CONTAINER: '1', ...gateway }, 'loopback-only'],
+    [{ PRISM_CONTAINER_GATEWAY: '1', ...gateway }, 'PRISM_CONTAINER_GATEWAY'],
+    [{ PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_GATEWAY: 'true' }, 'PRISM_CONTAINER_GATEWAY'],
+    [containerGateway, 'PRISM_CONTAINER_GATEWAY'],
+    [{ ...containerGateway, ...gateway, PRISM_GATEWAY_MCP: 'true' }, 'PRISM_GATEWAY_MCP'],
+    [{ ...containerGateway, ...gateway, PRISM_LOCAL_MCP: '1' }, 'loopback-only'],
+    [{ ...containerGateway, ...gateway, PRISM_OAUTH_REDIRECT_URI: callback }, 'explicit MCP'],
+    [{ ...containerGateway, ...gateway, PRISM_GATEWAY_MCP: '1', PRISM_OAUTH_CLIENTS: '[]' }, 'Register between'],
   ];
   for (const [config, expected] of invalid) {
     const result = spawnSync(process.execPath, [entry], {
@@ -146,5 +285,6 @@ test('incomplete gateway configuration and container MCP fail before listening',
     expect(result.status).toBe(1);
     expect(result.stdout.length).toBe(0);
     expect(result.stderr.includes(expected)).toBe(true);
+    expect(existsSync(join(directory, 'prism.db'))).toBe(false);
   }
 });

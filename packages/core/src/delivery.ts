@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
+import type { RevisionSummary } from '@prism/contracts';
 
 export type StoredObject = { size: number; sha256: string };
 export type ExportDigest = { path: string; sha256: string };
+type ExportHead = { id: string; version: number; hasAttachments: boolean };
+export type ExportDocumentHead = ExportHead & Pick<RevisionSummary, 'confirmedAt' | 'restoredFrom' | 'restoreReason'> & {
+  parentId: string | null;
+  sourceIds: string[];
+  hasCitations: boolean;
+};
 export interface ObjectBackend {
   readonly fingerprint: string;
   // Resolves only after a conditional write and verified read-back, including already present objects.
@@ -10,13 +17,18 @@ export interface ObjectBackend {
   close(): void;
 }
 export interface DeliveryStore {
+  documentHeads(library: string): Iterable<ExportDocumentHead>;
+  sourceHeads(library: string): Iterable<ExportHead & { title: string }>;
   target(): string | null;
   files(): StoredObject[];
   read(file: StoredObject, offset: number, length: number): Uint8Array;
   switchTarget(expected: string | null, target: string | null, files: StoredObject[]): void;
   generation(): number;
-  ledger(destination: string): { generation: number; completedAt: number; files: ExportDigest[] } | undefined;
-  commit(destination: string, generation: number, files: ExportDigest[], publish?: () => void): void;
+  // The header can invalidate a verified result, but cannot authorize publication.
+  manifest(destination: string): string | undefined;
+  ledger(destination: string): { generation: number; completedAt: number; manifest: string; files: ExportDigest[] } | undefined;
+  // A null base requires a first publication. Omit it for unconditional ledger replacement.
+  commit(destination: string, generation: number, files: ExportDigest[], publish?: () => void, previous?: ExportDigest[] | null): string;
 }
 
 export function checked(file: StoredObject, bytes: Uint8Array) {

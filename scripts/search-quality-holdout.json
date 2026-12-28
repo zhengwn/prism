@@ -1,0 +1,232 @@
+{
+  "documents": [
+    {
+      "key": "cinema",
+      "title": "镜湖露天电影节",
+      "markdown": "策展组按场次整理映前准备、观众服务和放映记录。"
+    },
+    {
+      "key": "gate",
+      "parent": "cinema",
+      "title": "入场安排",
+      "markdown": "镜湖电影节周六夜场从石桥西端检票。纸质票和电子票均可使用，儿童票另走蓝色通道。",
+      "tags": ["观众服务", "夜场"]
+    },
+    {
+      "key": "rain",
+      "parent": "cinema",
+      "title": "镜湖雨天放映预案",
+      "markdown": "下雨时把露天电影移到旧粮仓礼堂。已预约的座位号不变，开场时间顺延半小时。",
+      "tags": ["场地调整"]
+    },
+    {
+      "key": "refund",
+      "parent": "cinema",
+      "title": "电影节退票流程",
+      "markdown": "临时有事无法到场，可在开映前从订单详情取消预约。票款原路退回。",
+      "tags": ["观众服务"]
+    },
+    {
+      "key": "sound",
+      "parent": "cinema",
+      "title": "放映机联调记录",
+      "markdown": "彩排时投影有画面但音箱无声。将播放软件的音频输出切到 HDMI，重播片头后声音恢复。",
+      "properties": [{ "name": "放映厅", "state": "value", "value": "白塔厅" }]
+    },
+    {
+      "key": "subtitles",
+      "parent": "cinema",
+      "title": "短片字幕交付",
+      "markdown": "收到的 SRT 文件出现中文乱码。转成 UTF-8 编码后，字幕在放映机上显示正常。",
+      "tags": ["字幕组"]
+    },
+    {
+      "key": "onsite",
+      "parent": "cinema",
+      "title": "检票端故障记录",
+      "markdown": "镜湖现场网络中断时，工作人员可用本地缓存的名单离线验票。网络恢复后补传核销记录。",
+      "tags": ["现场设备"]
+    },
+    {
+      "key": "radio",
+      "parent": "cinema",
+      "title": "镜湖讲解耳机",
+      "markdown": "借出无线耳机前测试左右声道。散场后在北侧收纳台归还，按颜色放回对应箱子。",
+      "tags": ["设备借还"]
+    },
+    {
+      "key": "museum",
+      "title": "星河天文馆",
+      "markdown": "夜间开放项目含穹幕短片、星图工作坊和望远镜体验。"
+    },
+    {
+      "key": "museumGate",
+      "parent": "museum",
+      "title": "入场安排",
+      "markdown": "星河天文馆周六夜场开放南门检票。团体预约在门外的星图墙集合。",
+      "tags": ["观众服务", "夜场"]
+    },
+    {
+      "key": "museumAudio",
+      "parent": "museum",
+      "title": "放映机联调记录",
+      "markdown": "穹幕厅有声音但没有画面，更换 HDMI 线并重新选择投影输入后恢复。",
+      "properties": [{ "name": "放映厅", "state": "value", "value": "穹幕厅" }]
+    },
+    {
+      "key": "former",
+      "parent": "museum",
+      "title": "天文馆团体预约人数上限（旧版）",
+      "markdown": "春季试运行时每团上限为 18 人。这份记录已废止。",
+      "tags": ["历史方案"]
+    },
+    {
+      "key": "current",
+      "parent": "museum",
+      "title": "天文馆团体预约规则",
+      "markdown": "秋季起执行最新安排。团体预约人数上限调整为 24 人，超过时应分团。",
+      "tags": ["现行规则"]
+    },
+    {
+      "key": "lens",
+      "parent": "museum",
+      "title": "望远镜借用",
+      "markdown": "在服务台领取望远镜，结束体验后在露台入口归还。镜头盖和背带需一并交回。",
+      "tags": ["设备借还"]
+    },
+    {
+      "key": "museumRain",
+      "parent": "museum",
+      "title": "雨天观星预案",
+      "markdown": "遇下雨或浓云，观星活动改为室内星图课。望远镜体验延期，其他夜场活动不变。",
+      "tags": ["场地调整"]
+    },
+    {
+      "key": "books",
+      "title": "青芽社区图书室",
+      "markdown": "馆员整理流通办法、志愿者培训和日常值班记录。"
+    },
+    {
+      "key": "renew",
+      "parent": "books",
+      "title": "读者手册",
+      "markdown": "图书到期前可在借阅清单办理一次续借，借期延长十四天。若已有其他读者预约，则不能续借。",
+      "tags": ["借阅规则"]
+    },
+    {
+      "key": "card",
+      "parent": "books",
+      "title": "借书证挂失与补办",
+      "markdown": "借书证遗失后先在读者服务页挂失，再到前台领取新卡。借阅记录会转到新卡上。"
+    },
+    {
+      "key": "donations",
+      "parent": "books",
+      "title": "旧书捐赠登记",
+      "markdown": "捐赠的图书先检查破损情况，再用扫描枪录入 ISBN。无书号的旧书由馆员手工编号。",
+      "tags": ["志愿者培训"]
+    },
+    {
+      "key": "csv",
+      "parent": "books",
+      "title": "借阅统计表",
+      "markdown": "月末将借阅明细导出为 CSV，文件按月份命名。为避免表格软件打开时中文乱码，导出时选择带 BOM 的 UTF-8。",
+      "properties": [{ "name": "负责人", "state": "value", "value": "值班组" }]
+    },
+    {
+      "key": "kiosk",
+      "parent": "books",
+      "title": "自助借还机维护",
+      "markdown": "断网时自助机只能接收还书，恢复连接后自动同步记录。借书仍需到人工窗口办理。",
+      "tags": ["现场设备"]
+    },
+    {
+      "key": "blue",
+      "parent": "books",
+      "title": "阅读角桌椅清单",
+      "markdown": "小号圆桌配四把木椅，靠窗摆放。坐垫收在东墙柜里。",
+      "properties": [{ "name": "批次", "state": "value", "value": "QX-17" }],
+      "tags": ["蓝鲸计划"]
+    },
+    {
+      "key": "blueLamp",
+      "parent": "books",
+      "title": "阅读角照明清单",
+      "markdown": "两盏落地灯放在沙发旁。备用灯罩收在东墙柜里。",
+      "properties": [{ "name": "批次", "state": "value", "value": "QX-71" }],
+      "tags": ["蓝鲸计划"]
+    }
+  ],
+  "sources": [
+    {
+      "key": "poster",
+      "title": "镜湖临时场地通知",
+      "author": "湖畔放映社",
+      "text": "如遇降雨，当晚的露天电影将在旧粮仓礼堂放映。请保留原票。",
+      "url": "https://cinema.example.invalid/notices/rain",
+      "published": "2026-08-14"
+    },
+    {
+      "key": "timetable",
+      "title": "秋季参观须知",
+      "author": "星河天文馆",
+      "text": "团体参观每批最多接待 24 人，须提前一天登记。",
+      "url": "https://museum.example.invalid/visits/autumn",
+      "published": "2026-09-01"
+    },
+    {
+      "key": "leaflet",
+      "title": "流通服务折页",
+      "author": "青芽社区图书室",
+      "text": "一本书只能续借一次，借期可延长两周。",
+      "url": "https://reading.example.invalid/leaflets/loans"
+    },
+    {
+      "key": "device",
+      "title": "扫码器快速指南",
+      "author": "林舟器材社",
+      "text": "扫描枪默认读取一维条码。长按侧键可切换到二维码模式。",
+      "url": "https://devices.example.invalid/manuals/XR-20",
+      "published": "2025-11-07"
+    },
+    {
+      "key": "schedule",
+      "title": "镜湖志愿者排班表",
+      "author": "湖畔放映社",
+      "text": "周六的场地组负责摆椅子，检票组下午四点报到。",
+      "published": "2026-08-10"
+    }
+  ],
+  "queries": [
+    { "group": "自然问句", "query": "下雨了露天电影改到哪里放？", "relevant": ["rain", "poster"] },
+    { "group": "自然问句", "query": "电影节临时去不了怎么退票", "relevant": ["refund"] },
+    { "group": "自然问句", "query": "自助借还机断网还能还书吗", "relevant": ["kiosk"] },
+    { "group": "自然问句", "query": "观星活动碰上下雨怎么办", "relevant": ["museumRain"] },
+    { "group": "同义改写", "query": "借书证弄丢了怎么办？", "relevant": ["card"] },
+    { "group": "同义改写", "query": "借的书快到期了，能延期多久？", "relevant": ["renew", "leaflet"] },
+    { "group": "同义改写", "query": "电影节断网怎么检票", "relevant": ["onsite"] },
+    { "group": "同义改写", "query": "投影有图像没声音，后来怎么修好的？", "relevant": ["sound"] },
+    { "group": "中英混排", "query": "SRT字幕中文乱码", "relevant": ["subtitles"] },
+    { "group": "中英混排", "query": "ＣＳＶ 乱码", "relevant": ["csv"] },
+    { "group": "中英混排", "query": "utf-8 乱码", "relevant": ["csv", "subtitles"] },
+    { "group": "中英混排", "query": "旧书 ISBN 录入", "relevant": ["donations"] },
+    { "group": "中英混排", "query": "ＸＲ－２０", "kind": "source", "relevant": ["device"] },
+    { "group": "上下文", "query": "入场安排", "kind": "document", "root": "museum", "relevant": ["museumGate"] },
+    { "group": "上下文", "query": "镜湖 周六 检票", "kind": "document", "relevant": ["gate"] },
+    { "group": "上下文", "query": "放映机联调记录", "property": { "name": "放映厅", "value": "白塔厅" }, "relevant": ["sound"] },
+    { "group": "上下文", "query": "穹幕厅 HDMI 没有画面", "relevant": ["museumAudio"] },
+    { "group": "时效", "query": "天文馆团体预约人数上限", "relevant": ["current", "timetable"] },
+    { "group": "时效", "query": "春季试运行时天文馆每团最多几个人", "relevant": ["former"] },
+    { "group": "时效", "query": "团体预约", "tag": "现行规则", "relevant": ["current"] },
+    { "group": "多字段", "query": "蓝鲸计划 QX-17", "relevant": ["blue"] },
+    { "group": "多字段", "query": "东墙柜", "tag": "蓝鲸计划", "relevant": ["blue", "blueLamp"] },
+    { "group": "多字段", "query": "设备借还 归还", "relevant": ["lens", "radio"] },
+    { "group": "资料出处", "query": "湖畔放映社 2026-08-14", "kind": "source", "relevant": ["poster"] },
+    { "group": "资料出处", "query": "星河天文馆 秋季", "kind": "source", "relevant": ["timetable"] },
+    { "group": "无答案", "query": "蓝鲸计划 QX-18", "relevant": [] },
+    { "group": "无答案", "query": "电影节 无障碍停车位", "relevant": [] },
+    { "group": "无答案", "query": "望远镜", "root": "books", "relevant": [] },
+    { "group": "无答案", "query": "电影节退票流程", "kind": "source", "relevant": [] },
+    { "group": "无答案", "query": "借书证 异地邮寄", "relevant": [] }
+  ]
+}
