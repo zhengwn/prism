@@ -4,7 +4,7 @@ import fs, {
   readFileSync, readSync, renameSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { Database } from './sqlite.js';
 import { authStore } from './auth.js';
 import { agentStore } from './agents.js';
@@ -139,7 +139,7 @@ let required: Set<string> | undefined;
 function verifyServiceSchema(db: Database) {
   // integrity_check cannot tell that a permission trigger is missing. Preparing
   // the service's statements also catches unusable columns and views. This
-  // runs only on private current-schema copies, never on the live connection.
+  // runs on private copies or inside the offline upgrade transaction.
   const actual = serviceObjects(db);
   for (const key of required ??= expectedObjects()) {
     if (!actual.has(key)) throw new InspectionError('database');
@@ -300,9 +300,19 @@ export function createCheckedBackup(directory: string, root: string,
   });
 }
 
-// Caller must supply a new directory. Never replace a live database or its WAL files.
+function restorePaths(folder: string, parentDirectory: string) {
+  const source = regularDirectory(folder);
+  const parent = regularDirectory(parentDirectory);
+  if (source === parent || parent.startsWith(join(source, sep))) throw new InspectionError('backup');
+  return { source, parent };
+}
+
+// Never reserve a target in the source backup or replace a live database.
 export function restoreStorage(folder: string, destination: string) {
-  restore(folder, destination, manual);
+  // Use the same path for validation, reservation, mkdir and publication.
+  const target = resolve(destination);
+  const { source } = restorePaths(folder, dirname(target));
+  restore(source, target, manual);
 }
 
 function restore(folder: string, destination: string, stage: Stage, guard?: ScratchGuard) {
@@ -343,6 +353,9 @@ function restore(folder: string, destination: string, stage: Stage, guard?: Scra
   const db = new Database(staging);
   try {
     const { schema: version } = inspectContents(db, folder, stage, destination);
+    // Manual backup may preserve a damaged instance for diagnosis, but
+    // restoring it must meet the same readiness checks as a rehearsal.
+    if (stage === manual && version === schemaVersion) verifyServiceSchema(db);
     db.exec('PRAGMA journal_mode = DELETE');
     if (version >= 2) writer(db)(() => {
       db.exec('DELETE FROM web_sessions; DELETE FROM owner_code');
@@ -364,9 +377,7 @@ function restore(folder: string, destination: string, stage: Stage, guard?: Scra
 
 export function rehearseBackup(folder: string, scratchRoot = tmpdir()) {
   return checked('backup', () => {
-    const source = regularDirectory(folder);
-    const parent = regularDirectory(scratchRoot);
-    if (source === parent || parent.startsWith(source + sep)) throw new InspectionError('backup');
+    const { source, parent } = restorePaths(folder, scratchRoot);
     return scratch(parent, (dir, guard) => {
       const target = join(dir, 'restored');
       restore(source, target, checked, guard);
@@ -401,6 +412,7 @@ export function upgradeStorage(directory: string) {
       const snapshot = backupStorage(directory);
       migrate(db, version);
       verify(db);
+      verifyServiceSchema(db);
       return snapshot;
     });
   } finally {

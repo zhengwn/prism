@@ -168,6 +168,28 @@ doctor() {
     printf 'Web 入口 %s\n' "$origin"
 }
 setup() { compose exec -T prism node apps/server/dist/owner.js setup; }
+valid_digest() {
+    [ "${#1}" = 64 ] && printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'
+}
+restore_binding() (
+    [ -d .restore-pending ] && [ ! -L .restore-pending ] || fail '恢复标记无效。'
+    entry=$(find .restore-pending -mindepth 1 -maxdepth 2 -print) || exit 1
+    [ -n "$entry" ] || exit 0  # Fresh request or a legacy empty marker.
+    digest=${entry#.restore-pending/sha256-}
+    valid_digest "$digest" && [ -d "$entry" ] && [ ! -L "$entry" ] ||
+        fail '恢复标记内容异常，请保留现场并核对。'
+    printf '%s\n' "$digest"
+)
+clear_restore() {
+    bound=$(restore_binding)
+    [ "$bound" = "$1" ] || fail '恢复标记已变化，请核对。'
+    # Retire the marker atomically. An interruption must not leave an
+    # empty (unbound) pending request behind after successful publication.
+    done_dir=$(mktemp -d ./.restore-done.XXXXXXXX)
+    mv .restore-pending "$done_dir/pending"
+    if [ -n "$bound" ]; then rmdir "$done_dir/pending/sha256-$bound"; fi
+    rmdir "$done_dir/pending" "$done_dir"
+}
 prepare_snapshot() {
     # The operator's uid need not be the image's uid. Only change ownership
     # on a disposable copy, never on the supplied read-only snapshot.
@@ -186,12 +208,17 @@ prepare_snapshot() {
     stage=$(docker volume create)
     [ -n "$stage" ] || fail '无法创建恢复临时卷。'
     trap 'docker volume rm "$stage" >/dev/null' EXIT
-    docker run --rm --network none --read-only --user 0:0 --pull never \
+    staged_digest=$(docker run --rm --network none --read-only --user 0:0 --pull never \
         --mount "type=bind,$mount_source,target=/input,readonly" -v "$stage:/stage" "$image" sh -ec '
         cd /input
         cp -a snapshot.sqlite sha256 /stage/
         if [ -d attachments ]; then cp -a attachments /stage/; fi
-        chown -hR 1000:1000 /stage'
+        chown -hR 1000:1000 /stage
+        test ! -L /stage/sha256
+        test -f /stage/sha256
+        test "$(stat -c %s /stage/sha256)" = 65
+        cat /stage/sha256') || fail '无法暂存快照或快照摘要格式无效。'
+    valid_digest "$staged_digest" || fail '快照摘要无效。'
     result=$(docker run --rm --network none --pull never -v "$stage:/snapshot:ro" "$image" \
         node apps/server/dist/maintenance.js rehearse /snapshot)
     case "$result" in *'"schema":16,'*) ;; *) fail '仅接受已核验的 Schema 16 快照，旧版须先单独演练升级。' ;; esac
@@ -212,9 +239,10 @@ backup() (
     # actual host copy, including historical attachments, before publishing.
     find "$restore" -type d -exec chmod 700 {} +
     find "$restore" -type f -exec chmod 600 {} +
-    [ -s "$restore/sha256" ] && [ "$(cat "$restore/sha256")" = "$expected" ] ||
-        fail '卷外备份与原快照不符。'
     prepare_snapshot
+    [ "$staged_digest" = "$expected" ] &&
+        [ -f "$restore/sha256" ] && [ ! -L "$restore/sha256" ] &&
+        printf '%s\n' "$expected" | cmp -s - "$restore/sha256" || fail '卷外备份与原快照不符。'
     dest="$PWD/backups/verified.${restore##*.}"
     [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail '备份目录已存在。'
     mv -- "$restore" "$dest"
@@ -250,12 +278,42 @@ start() {
             /*) ;;
             *) fail '请提供快照的绝对路径。' ;;
         esac
-        [ -d "$restore" ] && [ ! -L "$restore" ] || fail '快照目录无效。'
+        [ -d "$restore" ] && [ "$(realpath -e "$restore" 2>/dev/null)" = "$restore" ] ||
+            fail '请使用快照目录的规范绝对路径，任何一级都不能是符号链接。'
     elif [ -e .restore-pending ] || [ -L .restore-pending ]; then
         fail '上次恢复未完成。请再次指定 --restore 和完整参数。确认放弃且未创建卷时可用 cancel-restore。'
     fi
     check_image
-    if [ -n "$restore" ]; then prepare_snapshot; fi
+    if [ -n "$restore" ]; then
+        bound=$(restore_binding)
+        prepare_snapshot
+        # A legacy empty marker can survive publication. Consult the
+        # receipt on the read-only volume before pinning a retry, and
+        # repeat the same check in the actual restore container.
+        receipt_check='
+            receipt=.prism-restore-sha256
+            published=no
+            if [ -e /data/instance ] || [ -L /data/instance ]; then
+                test ! -L /data/instance
+                test ! -L "/data/instance/$receipt"
+                test -f "/data/instance/$receipt"
+                test "$(stat -c %s "/data/instance/$receipt")" -le 65
+                test "$(cat "/data/instance/$receipt")" = "$(cat /snapshot/sha256)"
+                published=yes
+            fi'
+        # The rehearsal validated this exact staged SQLite digest, including
+        # its historical attachment references. Never re-read the host copy.
+        if [ -z "$bound" ]; then
+            if [ "$first" = 0 ]; then
+                docker run --rm --network none --read-only --pull never -v "$volume:/data:ro" \
+                    -v "$stage:/snapshot:ro" "$image" sh -ec "$receipt_check" ||
+                    fail '无法核对已有恢复记录，请使用原快照重试。'
+            fi
+            mkdir ".restore-pending/sha256-$staged_digest"
+        elif [ "$bound" != "$staged_digest" ]; then
+            fail '快照与上次演练成功的快照不同，请提供原快照或其完整副本。'
+        fi
+    fi
     if [ ! -f compose.yaml ] || [ "$#" -gt 0 ]; then configure "$@"; fi
     ready
     verify_certs "$(setting certs)"
@@ -269,21 +327,15 @@ start() {
         # Publish by same-volume rename only after verification. If the
         # operator lost the CLI after publication, the receipt lets the
         # same restore finish without writing to an existing library.
-        compose run --rm --no-deps -T -v "$stage:/snapshot:ro" prism sh -ec '
+        compose run --rm --no-deps -T -v "$stage:/snapshot:ro" prism sh -ec "$receipt_check"'
             umask 077
-            receipt=.prism-restore-sha256
-            if [ -e /data/instance ] || [ -L /data/instance ]; then
-                test ! -L /data/instance
-                test -f "/data/instance/$receipt"
-                test "$(cat "/data/instance/$receipt")" = "$(cat /snapshot/sha256)"
-                exec node apps/server/dist/maintenance.js check
-            fi
+            if [ "$published" = yes ]; then exec node apps/server/dist/maintenance.js check; fi
             work=$(mktemp -d /data/.restore.XXXXXXXX)
             node apps/server/dist/maintenance.js restore /snapshot "$work/instance"
             cp /snapshot/sha256 "$work/instance/$receipt"
             mv -Tn "$work/instance" /data/instance
             rmdir "$work"'
-        rmdir .restore-pending
+        clear_restore "$staged_digest"
         docker volume rm "$stage" >/dev/null
         trap - EXIT
     fi
@@ -331,7 +383,9 @@ case "$action" in
         if printf '%s\n' "$volumes" | grep -Fxq "$volume" || [ -e compose.yaml ]; then
             fail '已有卷或配置，不能取消恢复。请核对快照后重试。'
         fi
-        rmdir .restore-pending || fail '没有可取消的恢复。'
+        [ -d .restore-pending ] || fail '没有可取消的恢复。'
+        pending_digest=$(restore_binding)
+        clear_restore "$pending_digest"
         printf '已取消首次恢复请求，保留原快照。\n' ;;
     reconfigure)
         ready

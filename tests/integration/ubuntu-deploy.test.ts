@@ -88,6 +88,20 @@ test('only the two certificate files are mounted on Caddy, with an explicit loop
   expect(render(...args).services.prism.ports).toEqual(['0.0.0.0:18443:443']);
 });
 
+test('certificate directory completion produces the same mounts and saved configuration as the wizard', () => {
+  const manual = (dir: string) => render(...managed, '--cert-dir', dir, '--bind', '127.0.0.1');
+  const expected = manual('/srv/tls');
+  expect(manual('/srv/tls/')).toEqual(expected);
+  expect(manual('/srv/tls///')).toEqual(expected);
+});
+
+test('host proxy defaults match the wizard when HTTPS occupies the usual upstream port', () => {
+  const args = [...external, '--port', '18789', '--mcp'];
+  expect(render(...args)).toEqual(render(...args, '--upstream', '18790'));
+  expect(render(...args, '--upstream', '19789').services.prism.environment.PRISM_SERVER_PORT).toBe('19789');
+  expect(render(...external, '--port', '18790').services.prism.environment.PRISM_SERVER_PORT).toBe('18789');
+});
+
 test('host proxy keeps public and upstream ports distinct and registers exact OAuth clients', () => {
   const args = [...external, '--port', '8443', '--upstream', '17003', '--mcp', ...clients,
     '--oauth-client', 'other', 'https://second.test/return/$value'];
@@ -153,7 +167,9 @@ test.each([
   ['--port', '0'], ['--port', '65536'], ['--port', '0x10'], ['--port', '1234', '--port', '1235'],
   [...managed, ...external], [...managed, '--port', '8443'], [...managed, '--upstream', '17000'],
   [...external, '--upstream', '80'], [...external, '--port', '8443', '--upstream', '8443'],
+  [...external, '--port', '18789', '--upstream', '18789'],
   [...managed, '--cert-dir', 'relative'], [...managed, '--cert-dir', '/'], [...managed, '--cert-dir', '/tmp/../srv'],
+  [...managed, '--cert-dir', '///'], [...managed, '--cert-dir', '/srv/tls/./'], [...managed, '--cert-dir', '/srv//tls/'],
   [...external, '--cert-dir', '/srv/tls'], ['--bind', '0.0.0.0'], [...managed, '--bind', '127.0.0.1'],
   [...managed, ...clients], [...managed, '--mcp', ...clients, ...clients], [...managed, '--mcp', '--oauth-client', 'incomplete'],
   [...external, '--mcp', '--oauth-client', 'demo', 'http://client.test/cb'],

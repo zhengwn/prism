@@ -5,7 +5,7 @@ import {
   readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 
 // Two installations share one simulated daemon. Run the real shell and
@@ -46,8 +46,12 @@ case "$1 $2" in
         cd "$IMAGE"
         exec "$NODE" --input-type=module - "$@" ;;
       *'cat /run/prism-gateway/prism.'*) sed -n 's/^    "routeId": "\([^"]*\)".*/X-Prism-Gateway \1/p' compose.yaml ;;
-      *target=/input,readonly*) : ;;
+      *target=/input,readonly*'cat /stage/sha256')
+        if [ "$FAIL" = staged-mismatch ]; then printf '%064d\n' 0
+        else cat "$(cat "$STATE/source")/sha256"; fi ;;
       *'rehearse /snapshot') test -s "$(cat "$STATE/source")/attachments/example"; echo '{"schema":16,"files":3}' ;;
+      *':/data:ro'*'receipt=.prism-restore-sha256'*)
+        if [ -f "$STATE/receipt" ]; then cmp -s "$STATE/receipt" "$(cat "$STATE/source")/sha256"; fi ;;
       *) exit 91 ;;
     esac ;;
   'compose '*)
@@ -55,14 +59,18 @@ case "$1 $2" in
       *'config --quiet') : ;;
       *' up -d'*) test "$FAIL" != startup; touch "$STATE/running" ;;
       *' ps --status running '*) if [ -f "$STATE/running" ]; then echo "$last-container"; fi ;;
-      *' restore /snapshot '*) test "$FAIL" != restore; echo restored >> "$STATE/restores" ;;
+      *' restore /snapshot '*)
+        test "$FAIL" != restore
+        if [ -f "$STATE/receipt" ]; then cmp -s "$STATE/receipt" "$(cat "$STATE/source")/sha256"
+        else echo restored >> "$STATE/restores"; fi ;;
       *'/owner.js setup') echo synthetic-code ;;
       *' backup') echo /data/instance/backups/synthetic ;;
-      *' cat /data/instance/backups/synthetic/sha256') echo synthetic ;;
+      *' cat /data/instance/backups/synthetic/sha256') echo synthetic | sha256sum | cut -d' ' -f1 ;;
       *' rehearse '*) echo '{"schema":16,"files":3}' ;;
       *' cp '*)
         echo synthetic > "$last/snapshot.sqlite"
-        if [ "$FAIL" = mismatch ]; then echo other; else echo synthetic; fi > "$last/sha256"
+        if [ "$FAIL" = mismatch ]; then printf '%064d\n' 0
+        else sha256sum < "$last/snapshot.sqlite" | cut -d' ' -f1; fi > "$last/sha256"
         if [ "$FAIL" != incomplete ]; then mkdir "$last/attachments"; echo synthetic > "$last/attachments/example"; fi ;;
       *) exit 92 ;;
     esac ;;
@@ -269,6 +277,31 @@ test('cancelling is inert and refilling the wizard discards previous remote opti
   expect(JSON.stringify(compose())).not.toContain('old.test');
 });
 
+test('changing a busy port retains a pending snapshot choice and never starts an empty library',
+  { timeout: 15_000 }, () => {
+    const { state, kit } = fixture();
+    const { wizard, compose } = kit();
+    const source = savedSnapshot(state);
+    writeFileSync(join(state, 'busy'), '18788');
+    const result = wizard(['1', '6000', '18788', 'y', source, 'y', '1', '18782', 'y']);
+    expect(result.stdout).toContain('浏览器会阻止访问端口 6000');
+    expect(result.stdout).toContain('18788 已被占用');
+    expect(result.stdout.match(/从 Schema 16 备份恢复/g)).toHaveLength(1);
+    expect(result.stdout.match(/已保留上次选择的恢复快照/g)).toHaveLength(1);
+    expect(result.stdout).not.toContain('创建独立新库');
+    expect(result.calls).toContain(' restore /snapshot ');
+    expect(result.calls.indexOf(' restore /snapshot ')).toBeLessThan(result.calls.indexOf(' up -d'));
+    expect(compose().services.prism.environment.PRISM_CONTAINER_WEB_PORT).toBe('18782');
+  });
+
+test('browser port checks apply to the public listener only', { timeout: 15_000 }, () => {
+  const { wizard, compose } = fixture().kit();
+  const result = wizard(['4', 'prism.test', '10080', '18789', '6000', '1', '1', 'n', 'y', 'n']);
+  expect(result.stdout).toContain('浏览器会阻止访问端口 10080');
+  expect(result.stdout).toContain('上游端口 [18790]');
+  expect(compose().services.prism.environment.PRISM_SERVER_PORT).toBe('6000');
+});
+
 test('interactive automatic HTTPS passes separate OAuth client registrations', { timeout: 15_000 }, () => {
   const { wizard, compose } = fixture().kit();
   const clients = [
@@ -299,16 +332,20 @@ test('OAuth registration retries reserved IDs and conflicting or invalid callbac
   ]);
 });
 
-function savedSnapshot(state: string, name = 'saved snapshot') {
+function savedSnapshot(state: string, name = 'saved snapshot', content = 'synthetic') {
   const snapshot = join(state, name);
   mkdirSync(join(snapshot, 'attachments'), { recursive: true });
-  for (const name of ['snapshot.sqlite', 'sha256', 'attachments/example']) writeFileSync(join(snapshot, name), 'synthetic');
+  writeFileSync(join(snapshot, 'snapshot.sqlite'), content);
+  writeFileSync(join(snapshot, 'sha256'), createHash('sha256').update(content).digest('hex') + '\n');
+  writeFileSync(join(snapshot, 'attachments/example'), 'synthetic');
   return snapshot;
 }
 
 function invalidSnapshots(state: string, snapshot: string) {
   const alias = join(state, 'latest');
   symlinkSync(snapshot, alias);
+  const parent = join(state, 'alias');
+  symlinkSync(state, parent);
   const linked = join(state, 'linked');
   mkdirSync(linked);
   symlinkSync(join(snapshot, 'snapshot.sqlite'), join(linked, 'snapshot.sqlite'));
@@ -320,7 +357,7 @@ function invalidSnapshots(state: string, snapshot: string) {
   mkdirSync(empty);
   copyFileSync(join(snapshot, 'snapshot.sqlite'), join(empty, 'snapshot.sqlite'));
   writeFileSync(join(empty, 'sha256'), '');
-  return [alias + '/', alias + '/.', snapshot + '/attachments/../', linked, malformed, empty];
+  return [alias + '/', alias + '/.', join(parent, basename(snapshot)), snapshot + '/attachments/../', linked, malformed, empty];
 }
 
 test('direct restore retains its intent after invalid paths and accepts a real directory with trailing slashes',
@@ -328,6 +365,8 @@ test('direct restore retains its intent after invalid paths and accepts a real d
     const { state, kit } = fixture();
     const { cwd, run, volume } = kit();
     const snapshot = savedSnapshot(state, 'input "quoted": copy');
+    const original = () => ['snapshot.sqlite', 'sha256', 'attachments/example'].map(name => readFileSync(join(snapshot, name)));
+    const before = original();
     for (const invalid of invalidSnapshots(state, snapshot)) {
       const blocked = run(['up', '--restore', invalid], 'invalid');
       expect(blocked.calls).not.toMatch(/volume create|target=\/input| up -d/);
@@ -339,9 +378,7 @@ test('direct restore retains its intent after invalid paths and accepts a real d
     expect(result.calls).toContain('"source=' + snapshot.replaceAll('"', '""') + '",target=/input,readonly');
     expect(result.calls).toContain(' restore /snapshot ');
     expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
-    for (const name of ['snapshot.sqlite', 'sha256', 'attachments/example']) {
-      expect(readFileSync(join(snapshot, name), 'utf8')).toBe('synthetic');
-    }
+    expect(original()).toEqual(before);
   });
 
 test('interactive certificate and restore paths reach the packaged script before startup', { timeout: 15_000 }, () => {
@@ -359,18 +396,27 @@ test('interactive certificate and restore paths reach the packaged script before
   expect(result.calls).not.toContain('owner.js setup');
 });
 
-test('the wizard resumes an unpublished configuration and a pending restore together', { timeout: 15_000 }, () => {
+test('an unpublished configuration resumes only with the rehearsed snapshot, even at a new path', { timeout: 20_000 }, () => {
   const { state, kit } = fixture();
   const { cwd, wizard, run } = kit();
   const source = savedSnapshot(state);
   run(['up', '--restore', source, '--port', '19888'], 'lost-reply');
   const pending = readFileSync(join(cwd, '.compose.pending'), 'utf8');
-  const result = wizard([source, 'y']);
+  const marker = join(cwd, '.restore-pending');
+  const binding = 'sha256-' + readFileSync(join(source, 'sha256'), 'utf8').trim();
+  expect(readdirSync(marker)).toEqual([binding]);
+  const other = savedSnapshot(state, 'wrong', 'a different database');
+  const blocked = wizard([other, 'y'], [], 'wrong-snapshot');
+  expect(blocked.stdout).toContain('快照与上次演练成功的快照不同');
+  expect(blocked.calls).not.toMatch(/ restore \/snapshot | up -d/);
+  expect(readdirSync(marker)).toEqual([binding]);
+  const result = wizard([savedSnapshot(state, 'copy'), 'y']);
   expect(result.stdout).toContain('http://127.0.0.1:19888');
   expect(result.calls).toContain(' restore /snapshot ');
   expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(pending);
   expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
   expect(existsSync(join(cwd, '.compose.pending'))).toBe(false);
+  expect(readFileSync(join(state, 'restores'), 'utf8')).toBe('restored\n');
 });
 
 test.each([
@@ -448,29 +494,63 @@ test('a mistaken restore can be cancelled only before any data volume or configu
   run(['up']);
 });
 
+test('cancelling a rehearsed restore before volume creation preserves unknown files and the source', () => {
+  const { state, kit } = fixture();
+  const { run, cwd } = kit();
+  const snapshot = savedSnapshot(state);
+  const marker = join(cwd, '.restore-pending');
+  run(['up', '--restore', snapshot, '--bad-option'], 'invalid');
+  expect(readdirSync(marker)).toHaveLength(1);
+  const note = join(marker, 'note');
+  writeFileSync(note, 'preserve me');
+  expect(run(['cancel-restore'], 'unexpected').stderr).toContain('恢复标记');
+  expect(readFileSync(note, 'utf8')).toBe('preserve me');
+  rmSync(note);
+  run(['cancel-restore']);
+  expect(existsSync(marker)).toBe(false);
+  expect(readFileSync(join(snapshot, 'snapshot.sqlite'), 'utf8')).toBe('synthetic');
+});
+
 test('rehearsal and restore failures block startup, and startup retries preserve restored data', { timeout: 20_000 }, () => {
   const { state, kit } = fixture();
   const { run, cwd } = kit();
-  const source = join(state, 'snapshot');
-  mkdirSync(source);
-  for (const name of ['snapshot.sqlite', 'sha256']) writeFileSync(join(source, name), 'synthetic');
+  const source = savedSnapshot(state, 'snapshot');
+  rmSync(join(source, 'attachments/example'));
   const restore = ['up', '--restore', source, '--proxy', 'prism.test'];
   const failed = run(restore, 'rehearsal');
   expect(failed.calls).toContain('rehearse /snapshot');
   expect(failed.calls).not.toContain('volume create --label');
-  expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
+  expect(readdirSync(join(cwd, '.restore-pending'))).toEqual([]);
   expect(run(['up'], 'pending').calls).not.toContain(' up -d');
-  mkdirSync(join(source, 'attachments'));
-  writeFileSync(join(source, 'attachments/example'), 'synthetic');
+  savedSnapshot(state, 'snapshot', 'corrected');
   const interrupted = run(restore, 'restore');
   expect(interrupted.calls).toContain(' restore /snapshot ');
   expect(interrupted.calls).not.toContain(' up -d');
   expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
   expect(run(['up'], 'pending').stderr).toContain('上次恢复未完成');
+  const other = savedSnapshot(state, 'other');
+  expect(run(['up', '--restore', other], 'wrong-snapshot').calls).not.toContain(' restore /snapshot ');
   expect(run(restore, 'startup').calls).toContain(' up -d');
   expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
   expect(run(restore, 'duplicate').stderr).toContain('去掉 --restore');
   run(['up']);
+  expect(readFileSync(join(state, 'restores'), 'utf8')).toBe('restored\n');
+});
+
+test('a legacy empty marker cannot bind a different snapshot over an existing receipt', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { run, cwd } = kit();
+  const original = savedSnapshot(state);
+  run(['up', '--restore', original], 'startup');
+  const marker = join(cwd, '.restore-pending');
+  mkdirSync(marker);
+  copyFileSync(join(original, 'sha256'), join(state, 'receipt'));
+  const wrong = run(['up', '--restore', savedSnapshot(state, 'other', 'different')], 'wrong');
+  expect(wrong.calls).toContain(':/data:ro');
+  expect(wrong.calls).not.toMatch(/ restore \/snapshot | up -d/);
+  expect(readdirSync(marker)).toEqual([]);
+  expect(run(['up', '--restore', original]).calls).toContain(' up -d');
+  expect(existsSync(marker)).toBe(false);
   expect(readFileSync(join(state, 'restores'), 'utf8')).toBe('restored\n');
 });
 
@@ -481,6 +561,7 @@ test('backup publishes a verified directory only after the copied snapshot passe
   const incomplete = run(['backup'], 'incomplete');
   expect(incomplete.calls).toContain('rehearse /snapshot');
   expect(run(['backup'], 'mismatch').stderr).toContain('卷外备份与原快照不符');
+  expect(run(['backup'], 'staged-mismatch').stderr).toContain('卷外备份与原快照不符');
   expect(verified()).toEqual([]);
   const complete = run(['backup']);
   expect(verified()).toHaveLength(1);

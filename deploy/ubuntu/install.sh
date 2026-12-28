@@ -52,6 +52,21 @@ number() {
         say "请输入 $3 至 $4 之间的整数。"
     done
 }
+# Only browser-facing listeners are subject to Fetch port blocking.
+# https://fetch.spec.whatwg.org/#port-blocking
+web_port() {
+    while :; do
+        number "$1" "$2" 1 65535
+        case "$answer" in
+            1|7|9|11|13|15|17|19|20|21|22|23|25|37|42|43|53|69|77|79|87|95|101|102|103|104|109|110|111|113|\
+            115|117|119|123|135|137|139|143|161|179|389|427|465|512|513|514|515|526|530|531|532|540|548|554|\
+            556|563|587|601|636|989|990|993|995|1719|1720|1723|\
+            2049|3659|4045|4190|5060|5061|6000|6566|6665|6666|6667|6668|6669|6679|6697|10080)
+                say "浏览器会阻止访问端口 ${answer}，请选择其他 Web 端口。" ;;
+            *) return ;;
+        esac
+    done
+}
 domain_name() {
     while :; do
         ask '请输入域名（如 prism.example.com）'
@@ -90,7 +105,7 @@ snapshot_directory() {
     while :; do
         directory_input '快照目录的绝对路径（包含 snapshot.sqlite 和 sha256）'
         case "$answer" in */.|*/..) ;; /*)
-            if [ -d "$answer" ] && [ ! -L "$answer" ] &&
+            if [ -d "$answer" ] && [ "$(realpath -e "$answer" 2>/dev/null)" = "$answer" ] &&
                 regular_file "$answer/snapshot.sqlite" && regular_file "$answer/sha256" &&
                 [ ! -L "$answer/attachments" ] &&
                 { [ ! -e "$answer/attachments" ] || [ -d "$answer/attachments" ]; }; then
@@ -98,7 +113,7 @@ snapshot_directory() {
                 return
             fi ;;
         esac
-        say '请检查快照目录和文件类型，不要使用符号链接或以 /.、/.. 结尾的路径。不会自动改为新建空库。'
+        say '请检查快照目录和文件类型。请使用规范的绝对路径，任何一级都不能是符号链接。不会自动改为新建空库。'
     done
 }
 oauth_client() {
@@ -168,6 +183,8 @@ deployment_state() (
     if [ -e "$marker" ] || [ -L "$marker" ]; then
         [ -d "$marker" ] && [ ! -L "$marker" ] || fail '恢复标记无效。'
         printf 'pending\n'
+        # An empty legacy marker can become bound while the prompt is open.
+        find "$marker" -mindepth 1 -maxdepth 2 -print || exit 1
     fi
     printf 'end\n'
 )
@@ -219,6 +236,7 @@ wizard() {
     fi
     pending=no
     if [ -d "$target/.restore-pending" ]; then pending=yes; fi
+    retry_snapshot=''
     while :; do
         set --
         snapshot='' certs='' proxy='' clients='' scope='' domain=''
@@ -246,7 +264,7 @@ wizard() {
             agents=1
             if [ "$entry" = 1 ]; then
                 mode=local
-                number '本机 Web 端口' 18788 1 65535
+                web_port '本机 Web 端口' 18788
                 origin=http://127.0.0.1:$answer
                 scope='仅服务器本机访问，不开放远程端口'
                 set -- --port "$answer"
@@ -263,7 +281,7 @@ wizard() {
                         set -- --https "$domain" ;;
                     3)
                         cert_directory
-                        number 'HTTPS 端口' 443 1 65535
+                        web_port 'HTTPS 端口' 443
                         public_port=$answer
                         confirm '仅绑定本机回环地址进行演练？'
                         if [ "$choice" = yes ]; then bind=127.0.0.1; else bind=0.0.0.0; fi
@@ -271,7 +289,7 @@ wizard() {
                         set -- --https "$domain" --port "$public_port" --cert-dir "$certs" --bind "$bind" ;;
                     4)
                         mode=proxy
-                        number '宿主机 HTTPS 端口' 443 1 65535
+                        web_port '宿主机 HTTPS 端口' 443
                         public_port=$answer
                         default_upstream=18789
                         if [ "$public_port" = 18789 ]; then default_upstream=18790; fi
@@ -309,7 +327,10 @@ wizard() {
                 fi
             fi
         fi
-        if [ "$pending" = yes ]; then
+        if [ -n "$retry_snapshot" ]; then
+            snapshot=$retry_snapshot
+            say '已保留上次选择的恢复快照。若要更换，请在核对时输入 r。'
+        elif [ "$pending" = yes ]; then
             say '' '上次恢复尚未完成。请提供原快照继续恢复。'
             snapshot_directory
         elif [ "$existing" = no ]; then
@@ -340,10 +361,13 @@ wizard() {
             case "$answer" in
                 y|Y|yes|YES|是)
                     unchanged
-                    if [ "$existing" = no ] && ! ports_available; then break; fi
+                    if [ "$existing" = no ] && ! ports_available; then
+                        retry_snapshot=$snapshot
+                        break
+                    fi
                     deploy "$@"
                     return ;;
-                r|R) break ;;
+                r|R) retry_snapshot=''; break ;;
                 n|N|no|NO|否) say '已取消，未启动服务。'; exit 0 ;;
                 *) say '输入 y 确认，r 返回，或回车取消。' ;;
             esac

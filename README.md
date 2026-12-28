@@ -4,7 +4,7 @@
 
 Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Markdown、核对引文、比较和恢复修订，也可以授权 Agent 通过 MCP 检索资料、提交建议或直接修订文档。
 
-**[Prism v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1)可在 Ubuntu 上部署。** 工程版本为 [`0.9.1`](package.json)，与 `/health` 返回值一致，沿用 Schema 16。[0.9.1 修正与验收](docs/PLAN-0.9.1.md)涵盖 Docker 本机阅读链接、MCP 历史快照续读和备份恢复权限。
+**[Prism v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1)可在 Ubuntu 上部署。** 工程版本为 [`0.9.1`](package.json)，与 `/health` 返回值一致，沿用 Schema 16。[0.9.1 修正与验收](docs/PLAN-0.9.1.md)涵盖 Docker 本机阅读链接、MCP 历史快照续读、备份恢复和安装重试。
 
 [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已完成。[1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)仍在进行，个人电脑关机后不同厂商的云端 Agent 能否接续工作，尚待真实客户端验收。
 
@@ -167,7 +167,7 @@ pnpm licenses:check
 
 [本机专项验收](docs/RELEASE-ACCEPTANCE.md)覆盖浏览器、数据恢复、容器和持续读写。双 Node 回归、Chromium、数据库升级与回退、隔离 HTTPS 和容器演练的结果按构建分别记录在[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。[容量基线](docs/PLAN-1.0.0.md#本机容量基线)给出合成数据、复验命令和测量范围。
 
-上一版的 [v0.9.0 CI](https://github.com/zhengwn/prism/actions/runs/52255522044) 已通过。[发布后复审](docs/PLAN-0.9.0.md#发布后复审)记录了当时发现的问题。本版请查阅 [v0.9.1 验收记录](docs/PLAN-0.9.1.md)，并按对应提交核对 [GitHub Actions](https://github.com/zhengwn/prism/actions)。工程版本按[版本规则](docs/ROADMAP.md#版本规则)单独调整。
+[v0.9.0 复审](docs/PLAN-0.9.0.md#发布后复审)中的修复已纳入 v0.9.1。[v0.9.1 重发版](docs/PLAN-0.9.1.md#发布后复审)进一步修复恢复中断和升级校验问题，采用本地双 Node、浏览器及隔离容器验收。请使用发布页同一批次的脚本、归档和校验文件。工程版本按[版本规则](docs/ROADMAP.md#版本规则)单独调整。
 
 ## 许可证
 

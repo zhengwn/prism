@@ -14,9 +14,9 @@
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-该命令始终获取 GitHub 最新版的安装脚本。本文记录 v0.9.1 的行为。要固定在此版本，请使用下方的[校验安装](#先校验再执行)。
+该命令始终获取 GitHub 最新版的安装脚本。本文记录 v0.9.1 重发版的行为。请从同一次发布获取脚本、归档和校验文件，旧缓存的摘要与本次不同。要固定在此版本，请使用下方的[校验安装](#先校验再执行)。
 
-1. **选入口**　输入 1 仅供本机使用，2 使用自动 HTTPS，3 使用自备证书，4 沿用宿主机代理。已有代理时选择 Nginx 或 Caddy。自动模式的域名和端口要求见下文。主机有 `ss` 时，首次确认安装后会先检查所选 IPv4 TCP 监听端口。发现占用可返回重选。已有代理模式只检查 Prism 上游端口。最终以容器实际启动和入口检查为准。
+1. **选入口**　输入 1 仅供本机使用，2 使用自动 HTTPS，3 使用自备证书，4 沿用宿主机代理。已有代理时选择 Nginx 或 Caddy。自动模式的域名和端口要求见下文。主机有 `ss` 时，首次确认安装后会先检查所选 IPv4 TCP 监听端口。端口占用时可重选入口，向导会保留已选快照。请在确认前核对“数据”一行。输入 `r` 可重新选择快照。已有代理模式只检查 Prism 上游端口。最终以容器实际启动和入口检查为准。
 2. **选 Agent 接入**　仅 HTTPS 模式显示这一步。默认关闭。选 2 按 Agent 分配独立 API Key，选 3 可额外预登记 OAuth 客户端。只需输入客户端 ID 和回调地址。按客户端登记的完整地址填写，非 ASCII 路径需使用 URL 编码。无需在终端粘贴密钥、口令或证书内容。
 3. **选数据来源**　已有旧库请先按[迁移步骤](#从旧版本迁移)备份并停止旧项目，在向导中选择恢复，填写快照目录绝对路径。新装默认建独立空库。中断的恢复须指定原快照继续。
 4. **核对后启动**　核对 Web、端口、数据来源及 MCP 地址。输入 `y` 确认，确认前可输入 `r` 重填，直接回车取消。已有配置只会提示按原配置继续。请勿同时在其他终端变更部署。等待确认期间若配置或恢复标记发生变化，向导会停止，请核对后重新运行。如需变更，按[换配置步骤](#日常管理换配置与回退)操作。
@@ -73,7 +73,7 @@ sh prism.sh doctor
 sh prism.sh setup
 ```
 
-已设主请直接登录。服务地址是 `https://prism.example.com`，Agent 使用 `https://prism.example.com/mcp`。使用自定义 HTTPS 端口时两个地址都要带端口。不需要让外部客户端访问 8787、18788 或 18789。
+已设主请直接登录。服务地址是 `https://prism.example.com`，Agent 使用 `https://prism.example.com/mcp`。使用自定义 HTTPS 端口时两个地址都要带端口。只向外部客户端提供所选 HTTPS 入口。
 
 **自备证书**　把实际的 `fullchain.pem` 和 `privkey.pem` 放到独立的绝对目录，私钥权限为 0400 或 0600。不要直接挂载包含外部符号链接的证书目录。若使用私有 CA，可提供 `ca.crt` 供本机检查，客户端也必须信任该 CA。容器只读挂载证书链和私钥这两个文件。自行续期后在安装目录执行 `sh prism.sh down`、`sh prism.sh up` 和 `sh prism.sh doctor`，使新容器挂载替换后的文件。以下示例使用已有下载的脚本。
 
@@ -85,7 +85,7 @@ sh install.sh --https prism.example.com --cert-dir /srv/prism-tls --port 8443 --
 
 ## 使用宿主机反向代理
 
-已有证书和代理时，在 Linux Docker 主机运行下面的命令。该模式使用宿主网络，Prism 只监听 `127.0.0.1:18789` 并校验代理凭据。使用 `--upstream 19789` 可以变更此回环端口。`--port` 指外部的 HTTPS 端口，默认 443。代理须与上游共享宿主机回环网络。普通桥接网络中的另一个容器无法通过它自己的 localhost 访问这个入口。
+已有证书和代理时，在 Linux Docker 主机运行下面的命令。该模式使用宿主网络，Prism 只监听回环地址，默认上游为 `127.0.0.1:18789`，并校验代理凭据。使用 `--upstream 19789` 可以变更此回环端口。`--port` 指外部的 HTTPS 端口，默认 443。若指定 `--port 18789` 且省略 `--upstream`，上游自动改用 18790。代理须与上游共享宿主机回环网络。普通桥接网络中的另一个容器无法通过它自己的 localhost 访问这个入口。
 
 ```sh
 curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh | sh -s -- --proxy prism.example.com --mcp
@@ -160,13 +160,14 @@ sh install.sh --non-interactive --restore "$snapshot" --https prism.example.com 
 
 ### 旧版备份路径含特殊字符
 
-如果 v0.9.0 由于目录含逗号或双引号而无法在卷外完成复验，请保持旧服务运行并停止写入。在旧安装目录用以下命令创建新的卷内备份、演练并复制到独立的私有目录。只在最后一步成功打印路径后继续迁移。新安装器会再核验卷外副本，源文件内容和权限不会被改写。
+如果 v0.9.0 由于目录含逗号或双引号而无法在卷外完成复验，请保持旧服务运行并停止写入。以下命令先检查运行中的旧实例，再创建新的卷内备份、演练并复制到独立的私有目录。若使用第三批验证包，请把示例中的安装目录名和 `-p` 后的项目名都换为 `prism-verify-20261228-3`。只在最后一步成功打印路径后继续迁移。新安装器会再核验卷外副本，源文件内容和权限不会被改写。
 
 ```sh
 (
   set -eu
   umask 077
   cd "$HOME/prism-v0.9.0"
+  sh prism.sh check
   old_compose() {
     docker compose --env-file /dev/null -p prism-v0-9-0 -f ./compose.yaml "$@"
   }
@@ -178,7 +179,7 @@ sh install.sh --non-interactive --restore "$snapshot" --https prism.example.com 
   find "$out" -type d -exec chmod 700 {} +
   find "$out" -type f -exec chmod 600 {} +
   test -s "$out/snapshot.sqlite" && test -s "$out/sha256" || exit 1
-  sha256sum "$out/snapshot.sqlite" | cut -d" " -f1 | cmp - "$out/sha256"
+  sha256sum < "$out/snapshot.sqlite" | cut -d" " -f1 | cmp - "$out/sha256"
   printf '%s\n' "$out"
 )
 ```
@@ -199,7 +200,7 @@ cd "$HOME/prism-verify-20261228-3" && sh prism.sh backup
 
 只接受经演练的 Schema 16 快照。更早的 Schema 须先在独立副本上显式升级。恢复保留原所有者密码和历史，撤销恢复副本中的旧连接、会话和验证码，恢复为本机文件存储。安装完成后在新目录运行 `sh prism.sh doctor` 和 `sh prism.sh check`。登录核对文档、历史引文和附件，重新给 A、B 签发授权。回退时停止新项目，恢复旧代理配置，再从原目录执行 `sh prism.sh up`。原库的旧授权未随新库撤销，请单独核对。旧实例不包含切换后写入的新数据，避免同时改写两套库。
 
-**恢复中断**　修正快照、参数或磁盘空间后，用相同的 `--restore` 请求重试。`.restore-pending` 存在时，向导会要求提供原快照，直接运行 `sh prism.sh up` 会停止，防止误建空库。只在明确放弃首次恢复且尚未创建卷和配置时，才可在新目录执行 `sh prism.sh cancel-restore`。如果恢复已成功，之后启动失败，请在新目录用 `sh prism.sh up` 重试。不要手动删除恢复标记或原卷。
+**恢复中断**　核对原始备份和剩余磁盘空间，用原快照或其完整副本重试。演练成功后，程序会在建卷前记录已验证副本的摘要。重试可以换用相同快照的完整副本，摘要不一致时会停止。`.restore-pending` 存在时，向导会要求提供原快照，直接运行 `sh prism.sh up` 会停止，防止误建空库。只在明确放弃首次恢复且尚未创建卷和配置时，才可在新目录执行 `sh prism.sh cancel-restore`。如果恢复已成功，之后启动失败，请在新目录用 `sh prism.sh up` 重试。不要手动删除恢复标记或原卷。
 
 ## 离线和故障排查
 
@@ -216,5 +217,7 @@ awk -v name="$archive" '$2 == name {print}' SHA256SUMS | sha256sum --strict -c -
 按需给最后的 `up` 命令附加部署参数。离线管理脚本不提供向导，无参数时按本机默认值或已有配置启动。请勿向它传递 `--interactive` 或 `--non-interactive`。压缩包已含 Prism 镜像，内置代理模式还需要 Docker Hub 的 Caddy 镜像。第一次获取公有证书需要网络。
 
 **本机链接与快照路径**　v0.9.1 使用实际映射到宿主机的端口生成阅读链接。v0.9.0 中已经写入正文的旧绝对链接不会被批量改写，请核对带有端口 8787 的旧链接。文档内优先使用 `#doc/…` 和 `#source/…` 相对路径。新版备份和恢复支持含空格、逗号、冒号和双引号的绝对路径。请使用真实快照目录和文件，避免符号链接。
+
+**路径与端口**　证书目录可以带尾斜杠。恢复请使用各级均无符号链接的规范绝对路径。向导会提示重选浏览器限制的端口。使用自动化参数时请选择[浏览器允许的 Web 端口](https://fetch.spec.whatwg.org/#port-blocking)。`curl` 检查通过后，还要从客户端实际打开网页。
 
 诊断失败时先看 `sh prism.sh status`，核对端口、证书、代理配置和客户端认证方式。证书尚未准备好时可稍后再跑 `sh prism.sh doctor`。服务器通过检查不意味着第三方客户端已兼容。向他人求助时不要粘贴凭据、完整代理配置或包含回调参数的日志。
