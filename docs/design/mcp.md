@@ -96,7 +96,7 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 在浏览器打开文档和快照时使用 `url` 和 `snapshotUrl`。写进 Prism Markdown 时优先使用 `referencePath` 和 `snapshotPath`，避免更换服务地址后引用失效。要把原文作为证据，提交结构化 `citation` 并注明快照和定位。可见引文、关联列表或确认状态在分段读取时发生变化，收到 `cursor_changed` 后应从头读取。
 
-可以用属性说明“用户复述”等出处。实际取得的独立材料通过 `prism_collect_source` 收录，文件通过 `prism_upload_attachment` 顺序分块上传。读取资料时，`url` 是外部原始链接，`snapshotUrl` 是当前读取的 Prism 固定快照链接。用 `prism_read_source` 分页读取历史原文时，将 `nextCursor` 作为下一次的 `cursor`。发布后修订的实现会沿用第一页的快照。兼容 v0.9.0 发布包时，请在每页请求中都传入相同的 `source_id` 和 `snapshot`。收到 `cursor_changed` 时从第一页重新核对，授权被收回后无法续读。
+可以用属性说明“用户复述”等出处。实际取得的独立材料通过 `prism_collect_source` 收录，文件通过 `prism_upload_attachment` 顺序分块上传。读取资料时，`url` 是外部原始链接，`snapshotUrl` 是当前读取的 Prism 固定快照链接。用 `prism_read_source` 分页读取历史原文时，将 `nextCursor` 作为下一次的 `cursor`。从 v0.9.1 起，续页会沿用第一页的快照。兼容 v0.9.0 发布包时，请在每页请求中都传入相同的 `source_id` 和 `snapshot`。收到 `cursor_changed` 时从第一页重新核对，授权被收回后无法续读。
 
 | 操作 | 请求者需要说明什么 | 服务端应保证什么 |
 | --- | --- | --- |

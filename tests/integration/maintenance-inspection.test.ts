@@ -6,6 +6,7 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 import { Agents, Documents } from '../../packages/core/src/index.js';
 import {
   backupStorage, createCheckedBackup, inspectStorage, InspectionError, openStorage, rehearseBackup, restoreStorage, storageFootprint,
+  upgradeStorage,
 } from '../../packages/database/src/index.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { schemaFifteen } from './storage-schema.js';
@@ -236,7 +237,7 @@ test.each([
   'DROP TRIGGER agent_root_permission',
   'ALTER TABLE tree_requests RENAME COLUMN result TO unusable',
 ])('a copy with valid SQLite pages but incomplete service schema cannot become a recovery point: %s', damage => {
-  const { data, archive, db, scratch } = fixture();
+  const { data, archive, db, scratch, root } = fixture();
   db.exec(damage);
   expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
   // The ordinary backup preserves the source. Its checksum alone cannot guarantee readiness.
@@ -244,8 +245,54 @@ test.each([
   failure('database', () => inspectStorage(data, scratch));
   failure('database', () => createCheckedBackup(data, archive));
   failure('database', () => rehearseBackup(saved, scratch));
+  const target = join(root, 'failed');
+  expect(() => restoreStorage(saved, target)).toThrow();
+  expect(fs.existsSync(join(target, 'prism.db'))).toBe(false);
+  expect(() => openStorage(target)).toThrow(/Incomplete restore/);
   expect(fs.readdirSync(archive)).toEqual([basename(saved)]);
   expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test('an upgrade rolls back if the result lacks a required object, preserving its pre-upgrade snapshot', () => {
+  const { data, db, scratch } = fixture();
+  schemaFifteen(db);
+  db.exec('DROP TABLE tree_requests');
+  expect(() => upgradeStorage(data)).toThrow();
+  expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
+  expect(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version).toBe(15);
+  const backups = join(data, 'backups');
+  const dirs = fs.readdirSync(backups);
+  expect(dirs).toHaveLength(1);
+  expect(rehearseBackup(join(backups, dirs[0]!), scratch).schema).toBe(15);
+});
+
+test('manual recovery keeps the snapshot tree read-only and requires a separate real directory', () => {
+  const { data, root, archive } = fixture();
+  const source = backupStorage(data, archive);
+  const before = fs.readdirSync(source);
+  const alias = join(root, 'alias');
+  fs.symlinkSync(archive, alias);
+  for (const target of [join(source, 'restore'), join(alias, basename(source), 'restore')]) {
+    expect(() => restoreStorage(source, target)).toThrow();
+  }
+  expect(() => restoreStorage(join(alias, basename(source)), join(root, 'other'))).toThrow();
+  expect(fs.readdirSync(source)).toEqual(before);
+  expect(fs.existsSync(join(root, 'other'))).toBe(false);
+  const sibling = source + '-restored';
+  restoreStorage(source, sibling);
+  expect(fs.existsSync(join(sibling, 'prism.db'))).toBe(true);
+});
+
+test('direct restore resolves the destination once, just like the maintenance CLI', () => {
+  const { data, root, archive } = fixture();
+  const source = backupStorage(data, archive);
+  fs.mkdirSync(join(source, 'sub'));
+  const alias = join(root, 'alias');
+  fs.symlinkSync(join(source, 'sub'), alias);
+  const before = fs.readdirSync(source);
+  restoreStorage(source, alias + '/../copy');
+  expect(fs.readdirSync(source)).toEqual(before);
+  expect(fs.existsSync(join(root, 'copy', 'prism.db'))).toBe(true);
 });
 
 test('failed checks report index and attachment failures without publishing snapshots', () => {

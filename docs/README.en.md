@@ -137,7 +137,7 @@ The [Core review](PLAN-1.0.0.md#core-拆分复审) covered permission filtering,
 
 The [local verification record](PLAN-1.0.0.md#本机评估记录) lists checks by build. The [local release checks](RELEASE-ACCEPTANCE.md) covered browser compatibility, recovery, containers and sustained writes. The [browser review](RELEASE-ACCEPTANCE.md#工程和浏览器) distinguishes Chromium, Firefox and WebKit tests from a six-step native Safari smoke test. The [performance baseline](PLAN-1.0.0.md#本机容量基线) describes the synthetic workload and how to repeat the measurements.
 
-The previous release passed its [v0.9.0 CI run](https://github.com/zhengwn/prism/actions/runs/52255522044). Its [post-release review](PLAN-0.9.0.md#发布后复审) documents the issues found in that build. For this release, see the [v0.9.1 verification record](PLAN-0.9.1.md) and check [GitHub Actions](https://github.com/zhengwn/prism/actions) for the corresponding commit. The [versioning rules](ROADMAP.md#版本规则) explain how package versions relate to milestones.
+The previous release passed its [v0.9.0 CI run](https://github.com/zhengwn/prism/actions/runs/52255522044). Its [post-release review](PLAN-0.9.0.md#发布后复审) documents the issues found in that build. The [v0.9.1 reissue](PLAN-0.9.1.md#发布后复审) improves restore retries and schema checks. Verification uses local tests on both Node versions, Chromium and isolated containers. Download the installer, archives and checksums from the same build. The [versioning rules](ROADMAP.md#版本规则) explain how package versions relate to milestones.
 
 ## License
 

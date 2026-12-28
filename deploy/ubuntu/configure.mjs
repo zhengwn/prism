@@ -33,19 +33,20 @@ export function parseOptions(args) {
   const external = options.has('--proxy');
   const domain = options.get('--https') ?? options.get('--proxy');
   const mcp = options.has('--mcp');
-  const certs = options.get('--cert-dir');
+  const certs = options.get('--cert-dir')?.replace(/\/+$/, '');
   const bind = options.get('--bind') ?? '0.0.0.0';
   if ((managed && external) || (domain && !dnsName.test(domain))) throw new Error('Invalid HTTPS domain');
   if (mcp && !domain) throw new Error('MCP requires an HTTPS origin');
   if (clients.length && !mcp) throw new Error('OAuth requires MCP');
   if (options.has('--upstream') && !external) throw new Error('Only the host proxy selects an upstream');
-  if (certs && (!managed || !/^\/[a-zA-Z0-9_./-]+$/.test(certs) || resolve(certs) !== certs || certs === '/')) {
+  if (certs !== undefined && (!managed || !/^\/[a-zA-Z0-9_./-]+$/.test(certs) || resolve(certs) !== certs)) {
     throw new Error('Use a dedicated absolute TLS directory');
   }
   if (options.has('--bind') && (!certs || !['127.0.0.1', '0.0.0.0'].includes(bind))) throw new Error('Invalid bind address');
   const publicPort = port(options.get('--port') ?? (domain ? '443' : '18788'));
   if (managed && !certs && publicPort !== 443) throw new Error('Automatic HTTPS requires ports 80 and 443');
-  const upstream = external ? port(options.get('--upstream') ?? '18789') : 8787;
+  const defaultUpstream = publicPort === 18789 ? '18790' : '18789';
+  const upstream = external ? port(options.get('--upstream') ?? defaultUpstream) : 8787;
   if (external && (upstream < 1024 || upstream === publicPort)) throw new Error('Invalid upstream port');
   const origin = domain ? 'https://' + domain + (publicPort === 443 ? '' : ':' + publicPort) : undefined;
   // Non-secret identifier for detecting an old proxy route with the same
