@@ -3,6 +3,8 @@ import type { DocumentRef, EffectiveAccess } from './tree.js';
 
 export type Attachment = { id: string; name: string; size: number; sha256: string };
 export type Citation = { sourceId: string; snapshot: number; locator: string; quote?: string };
+// Index within this reader's visible list at baseVersion, plus the exact value they reviewed.
+export type CitationRemoval = { index: number; expected: Citation; view?: string };
 export type SourceContent = { title: string; url: string; author: string; published: string; text: string };
 export type SourceSummary = Omit<SourceContent, 'text'> & {
   id: string;
@@ -25,6 +27,7 @@ export type SourceWrite = SourceContent & {
   documentId?: string;
   documentVersion?: number;
   uploadIds?: string[];
+  removeAttachmentIds?: string[];
 };
 export type SourceReceipt = { id: string; version: number; duplicate: boolean };
 export type SourcePermissions = {
@@ -45,5 +48,6 @@ export type UploadStatus = { id: string; offset: number; complete: boolean };
 export const sourceLimits = {
   title: 200, url: 2048, author: 200, published: 80, textBytes: 512 * 1024,
   locator: 300, quote: 2000, citations: 100, attachmentName: 200,
-  fileBytes: 64 * 1024 * 1024, chunkBytes: 512 * 1024, files: 16,
+  fileBytes: 64 * 1024 * 1024, chunkBytes: 512 * 1024, chunks: 8192, files: 16,
 } as const;
+export const maxUploadBytes = sourceLimits.chunkBytes * sourceLimits.chunks;

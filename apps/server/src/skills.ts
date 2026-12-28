@@ -1,4 +1,4 @@
-import { PageError, type Documents } from '@prism/core';
+import { PageError, type LibraryServices } from '@prism/core';
 import type { FastifyInstance } from 'fastify';
 import { owner } from './documents.js';
 
@@ -16,8 +16,9 @@ function positive(query: Query['Querystring'], field: 'version' | 'release') {
   return Number(value);
 }
 
-export function registerSkills(app: FastifyInstance, docs: Documents) {
-  const { skills } = docs;
+type SkillRoutes = Pick<LibraryServices['skills'], 'list' | 'detail' | 'connections' | 'write' | 'export'>;
+
+export function registerSkills(app: FastifyInstance, skills: SkillRoutes) {
   const path = '/api/v1/skills';
   app.get<Query>(path, async request => skills.list(owner(request), request.query));
   app.get<Query>(path + '/agents', async request => {

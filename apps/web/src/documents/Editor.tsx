@@ -32,14 +32,19 @@ function Rebase({ draft, latest, busy, change }: Pick<Props, 'draft' | 'busy' | 
   const merged = metadataFields(draft);
   let conflict = false;
   for (const key of ['tags', 'properties', 'template'] as const) {
-    const local = JSON.stringify(draft[key]);
-    const remote = JSON.stringify(latest[key]);
+    // Saved versions omit empty collections and trim property names and values.
+    const local = JSON.stringify(key === 'properties' ? draft.properties?.map(item => ({
+      ...item, name: item.name.trim(), ...(item.state === 'value' && { value: item.value.trim() }),
+    })) ?? [] : draft[key] ?? []);
+    const remote = JSON.stringify(latest[key] ?? []);
     if (!base || local === remote) continue;
-    const was = JSON.stringify(base[key]);
+    const was = JSON.stringify(base[key] ?? []);
     if (was !== local && was !== remote) conflict = true;
     if (was === local || (was !== remote && choice === 'latest')) {
       delete merged[key];
       if (latest[key]) Object.assign(merged, { [key]: latest[key] });
+      // Omitting cleared properties would reapply defaults when the local template changed.
+      else if (key === 'properties') merged.properties = [];
     }
   }
   return <>
@@ -51,7 +56,7 @@ function Rebase({ draft, latest, busy, change }: Pick<Props, 'draft' | 'busy' | 
       </label>)}
     </fieldset>}
     <button disabled={busy || (conflict && !choice)} className="text-accent disabled:opacity-50" onClick={() => change({
-      ...merged, title: draft.title === base?.title ? latest.title : draft.title,
+      ...merged, title: draft.title.trim() === base?.title ? latest.title : draft.title,
       markdown: draft.markdown === base?.markdown ? latest.markdown : draft.markdown,
       base: latest, requestId: crypto.randomUUID(), baseVersion: latest.version,
     })}>{t('pages.rebase')}</button>

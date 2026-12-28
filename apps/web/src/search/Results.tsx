@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, FileText, Library, MapPin } from 'lucide-react';
-import { snapshotPath, type SearchHit, type SearchRequest, type SearchResults } from '@prism/contracts';
+import { searchHighlights, snapshotPath, type SearchHit, type SearchRequest, type SearchResults } from '@prism/contracts';
 import { referencePath } from '@/documents/referencePath';
 import { useLanguage } from '@/hooks/useLanguage';
+import { apiFetch } from '@/lib/request';
 
 type Props = {
   request: SearchRequest;
@@ -12,11 +13,28 @@ type Props = {
 
 type Failure = 'failed' | 'missing' | 'invalid' | 'cursor_changed' | 'limited';
 
-function Snippet({ text, query }: { text: string; query: string }) {
-  const words = query.split(/\s+/u).filter(Boolean).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!words.length) return text;
-  const parts = text.split(new RegExp('(' + words.join('|') + ')', 'iu'));
-  return parts.map((part, i) => i % 2 ? <mark key={i} className="rounded-sm bg-selected font-medium text-accent">{part}</mark> : part);
+function Snippet({ hit, query }: { hit: SearchHit; query: string }) {
+  const { snippet: text, matchedTerms } = hit;
+  // An empty list on an approximate result means no safe highlight is available.
+  const terms = matchedTerms === undefined
+    ? searchHighlights(text, query.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean)) : matchedTerms;
+  if (!Array.isArray(terms) || !terms.length) return text;
+  // Adjacent Chinese pairs can overlap. Collect the union before splitting
+  // the original excerpt so “服务” and “务端” highlight all of “服务端”.
+  const marked = new Uint8Array(text.length);
+  for (const term of new Set(terms)) {
+    if (typeof term !== 'string' || !term) continue;
+    for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) marked.fill(1, i, i + term.length);
+  }
+  const parts = [];
+  for (let i = 0; i < text.length;) {
+    const next = marked.indexOf(marked[i] ? 0 : 1, i);
+    const end = next < 0 ? text.length : next;
+    const part = text.slice(i, end);
+    parts.push(marked[i] ? <mark key={i} className="rounded-sm bg-selected font-medium text-accent">{part}</mark> : part);
+    i = end;
+  }
+  return parts;
 }
 
 function Result({ hit, query, choose }: { hit: SearchHit; query: string; choose: Props['choose'] }) {
@@ -27,6 +45,7 @@ function Result({ hit, query, choose }: { hit: SearchHit; query: string; choose:
   const Icon = document ? FileText : Library;
   const context = <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted">
     <Icon size={14} className="shrink-0" />{t('search.' + hit.kind)}
+    {hit.historical === true && <span className="rounded-md bg-sidebar px-2 py-0.5 text-warning">{t('search.historical')}</span>}
     {path && <bdi className="min-w-0 wrap-anywhere">{path}</bdi>}
     <bdi className="font-mono" title={hit.id}>{hit.id.slice(0, 8)}</bdi>
   </span>;
@@ -42,10 +61,11 @@ function Result({ hit, query, choose }: { hit: SearchHit; query: string; choose:
         <bdi>{hit.title}</bdi><ArrowUpRight className="ml-1 inline text-muted" size={15} />
       </h2>
       {hit.snippet && <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-6">
-        <Snippet text={hit.snippet} query={query} />
+        <Snippet hit={hit} query={query} />
       </p>}
     </a>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted">
+      {hit.matchedTerms && <span className="rounded-md bg-selected px-2 py-1 text-accent">{t('search.approximate')}</span>}
       <span className="rounded-md bg-sidebar px-2 py-1">{t('search.field.' + hit.field)}</span>
       <a href={link} className="inline-flex items-center gap-1 hover:text-accent">
         {t(document ? 'history.version' : 'sources.snapshot', { version: hit.version })}
@@ -68,12 +88,7 @@ export function Results({ request, expired, choose }: Props) {
     const controller = new AbortController();
     async function run() {
       try {
-        const response = await fetch('/api/v1/search', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
-          cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
-          body: JSON.stringify({ ...request, ...load }),
-        });
+        const response = await apiFetch('/search', { signal: controller.signal, timeoutMs: 60_000, body: { ...request, ...load } });
         if (controller.signal.aborted) return;
         if (response.status === 401) {
           expired();
@@ -91,7 +106,9 @@ export function Results({ request, expired, choose }: Props) {
         }
         const batch: SearchResults = await response.json();
         if (controller.signal.aborted) return;
-        setData(previous => load.cursor && previous ? { ...batch, items: [...previous.items, ...batch.items] } : batch);
+        setData(previous => load.cursor && previous ? {
+          ...batch, ...(previous.expanded && { expanded: true }), items: [...previous.items, ...batch.items],
+        } : batch);
       } catch {
         if (!controller.signal.aborted) setFailure('failed');
       }
@@ -107,6 +124,7 @@ export function Results({ request, expired, choose }: Props) {
     {data && <>
       {!choose && <div className="space-y-3 border-b border-line pb-3" role="status">
         <p className="font-medium text-ink">{t('search.count', { total: data.total })}</p>
+        {data.expanded && <p className="rounded-lg bg-sidebar p-3 text-xs leading-5 text-body">{t('search.expanded')}</p>}
         {data.semantic !== 'off' && <p className="rounded-lg bg-sidebar p-3 text-xs leading-5 text-muted">
           {t('search.semantic.' + data.semantic)}
         </p>}

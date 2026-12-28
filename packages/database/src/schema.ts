@@ -10,7 +10,7 @@ import { createTemplateTables } from './templates.js';
 import { createTreeTables } from './tree.js';
 import { createReferenceTables } from './references.js';
 import { createSourceTables } from './sources.js';
-import { createAttachmentTables } from './attachments.js';
+import { createAttachmentRemovals, createAttachmentTables } from './attachments.js';
 import { createTrashTables } from './trash.js';
 import { createSearchTables } from './search.js';
 import { createSkillTables } from './skills.js';
@@ -18,7 +18,7 @@ import { createDeliveryTables } from './delivery.js';
 import { createReviewTables } from './reviews.js';
 
 const applicationId = 0x5052534d; // PRSM
-export const schemaVersion = 15;
+export const schemaVersion = 16;
 
 // A restore reserves the name before it can create a marker inside the destination.
 // Use a bounded sibling name, including on case-insensitive and normalizing volumes.
@@ -49,7 +49,8 @@ export function databaseFile(directory: string, required = true) {
   if (required && !entry) throw new Error('Service database does not exist.');
   if (entry?.size === 0) throw new Error('Existing service database is empty. Check the data directory before continuing.');
   if (!entry && ['snapshot.sqlite', 'sha256', 'incoming.sqlite', 'prism.db-wal', 'prism.db-shm', 'prism.db-journal',
-    'attachments', 'backups'].some(name => lstatSync(join(directory, name), { throwIfNoEntry: false }))) {
+    'attachments', 'backups', 'automatic-backups', 'maintenance.sqlite', 'maintenance.sqlite-journal',
+    'maintenance.sqlite-wal', 'maintenance.sqlite-shm'].some(name => lstatSync(join(directory, name), { throwIfNoEntry: false }))) {
     throw new Error('Backup or incomplete Prism instance. Restore to a new directory before starting.');
   }
   return file;
@@ -137,6 +138,10 @@ export function migrate(db: Database, from: number) {
   if (from < 15) {
     createReviewTables(db);
     db.exec('INSERT INTO schema_migrations(version) VALUES (15)');
+  }
+  if (from < 16) {
+    createAttachmentRemovals(db);
+    db.exec('INSERT INTO schema_migrations(version) VALUES (16)');
   }
   db.exec(`PRAGMA user_version = ${schemaVersion}`);
 }

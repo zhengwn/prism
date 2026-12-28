@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import type { TrashEntry, TrashPreview, TrashRequest } from '@prism/contracts';
 import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
+import { apiFetch, requireSuccess } from '@/lib/request';
 import { RequestError } from './api';
 import type { Draft } from './Editor';
 import { Metadata } from './Metadata';
@@ -11,18 +12,9 @@ type Action = Pick<TrashPreview, 'id' | 'operation'>;
 type Session = { expired: () => void };
 
 async function request<T>(path: string, signal: AbortSignal, input?: TrashRequest): Promise<T> {
-  const result = await fetch('/api/v1/' + path, {
-    cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    ...(input && {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
-      body: JSON.stringify(input),
-    }),
-  });
-  if (result.status === 401) throw new RequestError('expired');
-  const data = await result.json();
-  if (!result.ok) throw new RequestError(data.error);
-  return data;
+  const response = await apiFetch('/' + path, { signal, body: input });
+  await requireSuccess(response, RequestError);
+  return response.json();
 }
 
 export function Trash({ expired, refresh, restore }: Session & { refresh: number; restore: (id: string) => void }) {
@@ -120,13 +112,14 @@ function Impact({ preview }: { preview: TrashPreview }) {
 
 type DialogProps = Session & {
   action: Action;
+  navigationGuardRef: RefObject<(() => boolean) | undefined>;
   drafts: Record<string, Draft>;
   close: () => void;
   saved: () => void;
   refresh: () => void;
 };
 
-export function TrashDialog({ action, drafts, expired, close, saved, refresh }: DialogProps) {
+export function TrashDialog({ action, drafts, expired, close, saved, refresh, navigationGuardRef }: DialogProps) {
   const { t } = useLanguage();
   const modal = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
@@ -141,6 +134,24 @@ export function TrashDialog({ action, drafts, expired, close, saved, refresh }: 
   const ids = new Set(preview?.documentIds);
   const affected = removing ? Object.entries(drafts).filter(([key]) => ids.has(key.split('/')[1] ?? '')) : [];
   const blocked = affected.length > 0;
+
+  const canLeave = useCallback(() => {
+    if (pending.current || (retry && !window.confirm(t('trash.leave')))) return false;
+    if (retry || problem === 'missing' || problem === 'parent_trashed') refresh();
+    return true;
+  }, [retry, problem, refresh, t]);
+
+  useEffect(() => {
+    navigationGuardRef.current = canLeave;
+    return () => { navigationGuardRef.current = undefined; };
+  }, [navigationGuardRef, canLeave]);
+
+  useEffect(() => {
+    if (!saving && !retry) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saving, retry]);
 
   useEffect(() => {
     const dialog = modal.current!;
@@ -179,6 +190,7 @@ export function TrashDialog({ action, drafts, expired, close, saved, refresh }: 
       const result = await request<Action>(path, controller.signal, input);
       if (controller.signal.aborted) return;
       if (result.id !== action.id || result.operation !== operation) throw new Error('Invalid trash response');
+      navigationGuardRef.current = undefined;
       saved();
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -199,9 +211,7 @@ export function TrashDialog({ action, drafts, expired, close, saved, refresh }: 
   }
 
   function cancel() {
-    if (saving || (retry && !window.confirm(t('trash.leave')))) return;
-    if (retry || problem === 'missing' || problem === 'parent_trashed') refresh();
-    close();
+    if (canLeave()) close();
   }
 
   const Icon = removing ? Trash2 : RotateCcw;

@@ -240,7 +240,7 @@ test('suggest-only API keys show their distinct capability and a retry accepts a
   await page.goto(url + '/#doc/' + root.id);
   await button(page, '授权 Agent').click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('radio', { name: /精确替换当前版的段落/ })).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /精确替换当前版的段落.*移除可读引文.*替换附件.*资料修订权/ })).toBeVisible();
   await dialog.getByLabel('连接名称').fill('计划助手');
   await dialog.getByRole('radio', { name: /仅建议/ }).check();
   const created = page.waitForResponse(response => response.url().endsWith('/agents') && response.request().method() === 'POST');

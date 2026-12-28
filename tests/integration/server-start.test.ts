@@ -1,11 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import type { MaintenanceStatus } from '../../packages/contracts/src/index.js';
+import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
+import { backupStorage, openStorage, rehearseBackup } from '../../packages/database/src/index.js';
 
 const entry = resolve('apps/server/dist/main.js');
 const resourceMetadata = '/.well-known/oauth-protected-resource/mcp';
@@ -85,6 +88,82 @@ test('the persistent entry point defaults to loopback without MCP or data downlo
     expect((await fetch(origin + '/mcp', { method: 'POST' })).status).toBe(404);
   });
 });
+
+test('the persistent service runs maintenance for its owner and resumes the schedule after a clean restart',
+  { timeout: 25_000 }, async () => {
+    const top = fixture();
+    const archive = join(top.directory, 'automatic');
+    const local = { ...top, directory: join(top.directory, 'live') };
+    const storage = openStorage(local.directory);
+    const setup = async () => {
+      const auth = new OwnerAuth(storage.auth);
+      const result = await auth.authenticate('setup', {
+        username: 'tester', password: randomBytes(32).toString('hex'), code: auth.issueCode('setup'),
+      });
+      if (typeof result === 'string') throw new Error('Owner setup failed.');
+      const owner = storage.auth.owner()!.id;
+      const docs = new Documents(storage.documents);
+      const content = Buffer.from(top.marker);
+      const upload = docs.attachments.upload(owner, { id: 'sample', size: content.length, offset: 0, name: 'sample.dat' }, content);
+      const page = docs.write(owner, null, { requestId: 'create', baseVersion: 0, title: top.marker, uploadIds: [upload.id] });
+      const { apiKey } = new Agents(storage.agents).create(owner, { rootId: page.id, access: 'write', name: 'Writer' });
+      return { owner, id: page.id, bytes: content.length, apiKey, token: result.token };
+    };
+    const { id, bytes, owner, apiKey, token } = await setup().finally(() => storage.close());
+    const config = { PRISM_LOCAL_MCP: '1', PRISM_BACKUP_DIR: archive, PRISM_MIN_FREE_BYTES: '0' };
+    const checkRedaction = (text: string) => {
+      top.checkRedaction(text);
+      expect(text.includes(apiKey) || text.includes(token)).toBe(false);
+    };
+    const result = { schema: 16, files: 1, bytes };
+    let first: MaintenanceStatus | undefined;
+    for (const restart of [false, true]) {
+      await run({ ...local, checkRedaction }, config, async origin => {
+        const health = await fetch(origin + '/health');
+        const body = await health.text();
+        checkRedaction(body);
+        expect(JSON.parse(body)).toEqual({ service: 'prism', version: expect.any(String), status: 'ok' });
+        const path = origin + '/api/v1/maintenance';
+        for (const headers of [new Headers(), new Headers({ authorization: 'Bearer ' + apiKey })]) {
+          const response = await fetch(path, { headers });
+          expect(response.status).toBe(401);
+          checkRedaction(await response.text());
+        }
+        const status = await vi.waitFor(async () => {
+          const response = await fetch(path, { headers: { cookie: 'prism_session=' + token } });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toContain('no-store');
+          const text = await response.text();
+          checkRedaction(text);
+          const current = JSON.parse(text) as MaintenanceStatus;
+          expect(current.state).toBe('idle');
+          expect(current.latest).toMatchObject(result);
+          return current;
+        }, { interval: 50, timeout: 6_000 });
+        expect(status.inspection).toEqual(result);
+        expect(status.retention).toMatchObject({ count: 1, prune: false, excess: 0, invalid: 0 });
+        expect(status.disk.minimum).toBe(0);
+        for (const job of [status.check, status.backup]) {
+          expect(job.error).toBeNull();
+          expect(job.lastSuccess).toBeGreaterThan(0);
+          expect(job.nextAt).toBeGreaterThan(job.lastSuccess!);
+        }
+        if (!restart) first = status;
+        else expect(status).toMatchObject({ latest: first!.latest, check: first!.check, backup: first!.backup });
+      });
+      expect(readdirSync(archive)).toEqual([first!.latest!.name]);
+    }
+    const reopened = openStorage(local.directory, { create: false });
+    try {
+      expect(new Documents(reopened.documents).read(owner, id).title === top.marker).toBe(true);
+      expect(new Agents(reopened.agents).authenticate(apiKey).authorize().owner).toBe(owner);
+      expect(new OwnerAuth(reopened.auth).current(token)?.id).toBe(owner);
+      expect(rehearseBackup(backupStorage(local.directory))).toEqual(result);
+      expect(rehearseBackup(join(archive, first!.latest!.name))).toEqual(result);
+    } finally {
+      reopened.close();
+    }
+  });
 
 test('opt-in local OAuth discovery and malformed requests keep credentials out of errors and process logs', async () => {
   const local = fixture();

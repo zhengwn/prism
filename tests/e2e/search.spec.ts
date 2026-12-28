@@ -44,6 +44,115 @@ const query = (page: Page) => page.getByRole('searchbox', { name: '搜索关键�
 const results = (page: Page) => page.getByRole('region', { name: '搜索结果' });
 const rows = (page: Page) => results(page).getByRole('listitem');
 
+test('Chinese fallback explains approximate results, respects filters and lets the reader switch to strict text', async ({ page, library }) => {
+  const { add, url } = library;
+  const question = '上次安装完打开不了，最后怎么解决的？';
+  const body = '新机安装后无法启动，重新打包解决。';
+  for (let i = 0; i < 21; i++) add('交付记录 ' + i, body, undefined, { tags: ['复盘'] });
+  add('排除记录', body);
+  await page.goto(url + '/#search');
+  await query(page).fill(question);
+  await button(page, '筛选条件').click();
+  await page.getByLabel('标签', { exact: true }).fill('复盘');
+  await button(page, '搜索').click();
+  await expect(rows(page)).toHaveCount(20);
+  await expect(results(page)).toContainText('没有找到完整匹配');
+  await expect(rows(page).first().locator('mark').first()).toBeVisible();
+  await results(page).getByRole('button', { name: '加载更多' }).click();
+  await expect(rows(page)).toHaveCount(21);
+  await expect(results(page).getByText('近似匹配', { exact: true })).toHaveCount(21);
+  await expect(results(page)).not.toContainText('排除记录');
+  const hybrid = page.getByLabel('结合本机语义搜索');
+  await hybrid.check();
+  await page.getByLabel('严格匹配', { exact: true }).check();
+  await expect(hybrid).toBeDisabled();
+  await expect(hybrid).not.toBeChecked();
+  await expect(page.getByRole('search')).toContainText('不使用近似匹配');
+  const strict = page.waitForRequest('**/api/v1/search');
+  await button(page, '搜索').click();
+  expect((await strict).postDataJSON()).toMatchObject({ query: question, tag: '复盘', strict: true, mode: 'text' });
+  await expect(results(page)).toContainText('没有匹配的结果');
+  await button(page, '重置').click();
+  await expect(page.getByLabel('严格匹配', { exact: true })).not.toBeChecked();
+  await query(page).fill(question);
+  await expect(hybrid).toBeEnabled();
+  await button(page, '搜索').click();
+  await expect(results(page)).toContainText('找到 22 条结果');
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await expect(page.getByText('Approximate match', { exact: true })).toHaveCount(20);
+  await expect(page.getByRole('region', { name: 'Search results' })).toContainText('No full match');
+  await page.getByLabel('Strict matching', { exact: true }).check();
+  await expect(page.getByLabel('Include local semantic search')).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('a literal match keeps a document marked old after the current one without implying it is an earlier revision', async ({ page, library }) => {
+  const { add, url } = library;
+  const old = add('参观规则（旧版）', '提前一周预约。');
+  const current = add('参观规则（现行）', '提前三天预约。');
+  await page.goto(url + '/#search');
+  await expect(page.getByRole('article')).toContainText('仅当中文查询');
+  await query(page).fill('参观规则');
+  await button(page, '搜索').click();
+  await expect(rows(page).getByRole('heading')).toHaveText([current.title, old.title]);
+  await expect(rows(page).first()).not.toContainText('标有旧版或已废弃');
+  await expect(rows(page).last()).toContainText('标有旧版或已废弃');
+  await expect(rows(page).last().getByRole('link', { name: '打开最新版' })).toHaveAttribute('href', '#doc/' + old.id);
+  await expect(results(page)).not.toContainText('近似匹配');
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await expect(page.getByText('Marked old or retired', { exact: true })).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('overlapping Chinese matches and normalized strict matches highlight the complete original text', async ({ page, library }) => {
+  const { add, url } = library;
+  add('网络服务端');
+  const text = 'ＡＰＩ、api、API 与 ﬃ 模块';
+  add('排查资料', text);
+  await page.goto(url + '/#search');
+  await query(page).fill('服务端怎么处理');
+  await button(page, '搜索').click();
+  await expect(rows(page)).toContainText('近似匹配');
+  await expect(rows(page).locator('mark')).toHaveText(['服务端']);
+  await page.getByLabel('严格匹配', { exact: true }).check();
+  await expect(results(page)).toHaveCount(0);
+  await query(page).fill('API ffi');
+  await button(page, '搜索').click();
+  await expect(rows(page).locator('mark')).toHaveText(['ＡＰＩ', 'api', 'API', 'ﬃ']);
+  await expect(rows(page).locator('p')).toHaveText(text);
+  await expect(rows(page)).not.toContainText('近似匹配');
+});
+
+test('approximate snippets only highlight the original literal matches and render markup as text', async ({ page, library }) => {
+  const { url } = library;
+  const snippet = '<img src="/not-an-image"> C++ [内存] .*';
+  const item = { kind: 'document', title: '引用', snippet, field: 'body', version: 1 };
+  await page.route('**/api/v1/search', route => route.fulfill({ json: {
+    expanded: true, next: null, total: 3, semantic: 'ready',
+    items: [
+      { ...item, id: 'a', matchedTerms: ['C', 'C++', '[内存]', '.*', 'C++', ''] },
+      { ...item, id: 'b', matchedTerms: [] },
+      { ...item, id: 'c', field: 'semantic' },
+    ],
+  } }));
+  await page.goto(url + '/#search');
+  await query(page).fill('内存');
+  await page.getByLabel('结合本机语义搜索').check();
+  await button(page, '搜索').click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).first().locator('mark')).toHaveText(['C++', '[内存]', '.*']);
+  await expect(rows(page).first().locator('p')).toHaveText(snippet);
+  await expect(rows(page).nth(1).locator('mark')).toHaveCount(0);
+  await expect(rows(page).nth(1)).toContainText('近似匹配');
+  await expect(rows(page).last()).not.toContainText('近似匹配');
+  await expect(rows(page).last()).toContainText('语义匹配');
+  await expect(results(page).locator('img')).toHaveCount(0);
+});
+
 test('same-title results preserve path, revision and paragraph without using the URL for keywords', async ({ page, library }) => {
   const { add, docs, owner, url } = library;
   const text = '首次离线启动 AtlasFix 成功。';
@@ -98,7 +207,10 @@ test('document scope, tag and exact properties distinguish states and pause for 
   await button(page, '筛选条件').click();
   await button(page, '选择文档范围').click();
   const picker = page.getByRole('dialog', { name: '选择文档范围' });
+  const scopeRequest = page.waitForRequest(request =>
+    request.url().endsWith('/api/v1/search') && request.postDataJSON().query === root.title);
   await picker.getByLabel('按关键词查找条目').fill(root.title);
+  expect((await scopeRequest).postDataJSON()).toMatchObject({ strict: true, mode: 'text' });
   await picker.getByRole('button', { name: /开发机/ }).click();
   await page.getByLabel('标签', { exact: true }).fill('复核');
   await page.getByLabel('属性名称').fill('平台');
@@ -154,7 +266,9 @@ test('document and source shortcuts follow both link directions and pin the matc
   await expect(rows(page)).toContainText(note.title);
   await button(page, '重置').click();
   await button(page, '筛选条件').click();
+  const relatedRequest = page.waitForRequest('**/api/v1/search');
   await button(page, '选择关联对象').click();
+  expect((await relatedRequest).postDataJSON()).toMatchObject({ strict: true, mode: 'text' });
   const picker = page.getByRole('dialog', { name: '选择关联对象' });
   await picker.getByRole('button', { name: /数据手册/ }).click();
   await button(page, '搜索').click();

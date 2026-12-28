@@ -2,6 +2,7 @@ import type {
   Attachment, LibraryPage, SourceList, SourcePermissionChange, SourcePermissions, SourceReceipt, SourceView,
   SourceWrite, UploadStatus,
 } from '@prism/contracts';
+import { apiFetch, matchesRevision, requireSuccess } from '@/lib/request';
 
 export class SourceError extends Error {
   constructor(readonly reason: string) {
@@ -9,24 +10,11 @@ export class SourceError extends Error {
   }
 }
 
-async function request<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
-  const response = await fetch('/api/v1/' + path, {
-    cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    ...(body && {
-      method: 'POST',
-      headers: {
-        'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json',
-        'X-Prism-Request': 'web',
-      },
-      body: body instanceof Blob ? body : JSON.stringify(body),
-    }),
-  });
-  if (response.status === 401) throw new SourceError('expired');
+export async function request<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
+  const response = await apiFetch('/' + path, { signal, body, timeoutMs: 30_000 });
   if (response.status === 413) throw new SourceError('too_large');
-  const data = await response.json();
-  if (!response.ok) throw new SourceError(data.error);
-  return data;
+  await requireSuccess(response, SourceError);
+  return response.json();
 }
 
 export function listSources(query: string, after: string | null, signal: AbortSignal) {
@@ -45,8 +33,14 @@ export function readOrigin(id: string, signal: AbortSignal) {
   return request<LibraryPage>('documents/' + encodeURIComponent(id), signal);
 }
 
-export function saveSource(id: string | undefined, input: SourceWrite, signal: AbortSignal) {
-  return request<SourceReceipt>(id ? path(id) + '/snapshots' : 'sources', signal, input);
+export async function saveSource(id: string | undefined, input: SourceWrite, signal: AbortSignal) {
+  const result = await request<SourceReceipt>(id ? path(id) + '/snapshots' : 'sources', signal, input);
+  // Initial deduplication may point at any visible version. An unchanged
+  // append keeps its base version; a committed snapshot advances it by one.
+  if (!matchesRevision(result, id) || typeof result.duplicate !== 'boolean'
+      || (result.duplicate ? id !== undefined && result.version !== input.baseVersion
+        : result.version !== input.baseVersion + 1)) throw new SourceError('unavailable');
+  return result;
 }
 
 export function sourcePermissions(id: string, signal: AbortSignal) {

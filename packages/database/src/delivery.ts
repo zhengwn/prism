@@ -6,6 +6,10 @@ type FileInfo = { size: number; sha256: string };
 type ExportFile = { path: string; sha256: string };
 const digest = /^[0-9a-f]{64}$/;
 
+// A newer edit superseded the prepared snapshot before any file could be
+// installed. Workers may retry after a successful rollback and cleanup.
+export class ExportGenerationChanged extends Error {}
+
 export function createDeliveryTables(db: Database) {
   db.exec(`
     CREATE TABLE delivery_state (
@@ -88,7 +92,7 @@ function reader(db: Database) {
       return { path: String(row.path), sha256: String(row.sha256) };
     });
     if (manifest(files) !== header.manifest) throw new Error('Invalid export manifest.');
-    return { generation: Number(header.generation), completedAt: Number(header.completed_at), files };
+    return { generation: Number(header.generation), completedAt: Number(header.completed_at), manifest: header.manifest, files };
   }
   return { current, ledger };
 }
@@ -111,19 +115,72 @@ export function resetDelivery(db: Database) {
 export function deliveryStore(db: Database, read: (file: FileInfo, offset: number, length: number) => Uint8Array) {
   const { current, ledger } = reader(db);
   const transaction = writer(db);
+  // Scan just the owner-visible heads in sibling order. Mutable tree, links
+  // and confirmations must be read again even when a revision is cached.
+  const documents = db.prepare(`SELECT d.id, d.parent_id, d.current_version, c.confirmed_at, r.source_version, r.reason,
+      (SELECT json_group_array(s.source_id ORDER BY s.source_id) FROM document_sources s
+        WHERE s.library_id=d.library_id AND s.document_id=d.id) source_ids,
+      EXISTS(SELECT 1 FROM revision_citations q WHERE q.library_id=d.library_id
+        AND q.document_id=d.id AND q.version=d.current_version) has_citations,
+      EXISTS(SELECT 1 FROM attachment_bindings b WHERE b.library_id=d.library_id
+        AND b.kind='document' AND b.target_id=d.id AND b.version=d.current_version) has_attachments
+    FROM live_documents d
+    LEFT JOIN revision_confirmations c ON c.library_id=d.library_id AND c.document_id=d.id AND c.version=d.current_version
+    LEFT JOIN revision_restores r ON r.library_id=d.library_id AND r.document_id=d.id AND r.version=d.current_version
+    WHERE d.library_id=? ORDER BY d.parent_id,d.seq`);
+  const sources = db.prepare(`SELECT s.id, s.current_version, p.title,
+      EXISTS(SELECT 1 FROM attachment_bindings b WHERE b.library_id=s.library_id
+        AND b.kind='source' AND b.target_id=s.id AND b.version=s.current_version) has_attachments
+    FROM sources s CROSS JOIN source_snapshots p
+      ON p.library_id=s.library_id AND p.source_id=s.id AND p.version=s.current_version
+    WHERE s.library_id=? ORDER BY s.id`);
   const history = db.prepare('SELECT DISTINCT sha256,size FROM attachments ORDER BY sha256');
   const setTarget = db.prepare('UPDATE delivery_state SET target=? WHERE slot=1');
   const remove = db.prepare('DELETE FROM export_ledgers WHERE destination=?');
   const insert = db.prepare('INSERT INTO export_ledgers(destination,generation,completed_at,manifest) VALUES(?,?,?,?)');
+  const head = db.prepare('SELECT manifest FROM export_ledgers WHERE destination=?');
+  // This token belongs to this connection only. data_version tracks commits on
+  // other connections and total_changes() covers writes on this one.
+  const version = db.prepare("SELECT data_version || ':' || total_changes() AS stamp FROM pragma_data_version");
+  let verified: { destination: string; stamp: string } | undefined;
+  const update = db.prepare('UPDATE export_ledgers SET generation=?,completed_at=?,manifest=? WHERE destination=?');
+  const removeFile = db.prepare('DELETE FROM export_files WHERE destination=? AND ordinal=?');
   const file = db.prepare('INSERT INTO export_files(destination,ordinal,path,sha256) VALUES(?,?,?,?)');
 
   function files(): FileInfo[] {
     return history.all().map(row => ({ size: Number(row.size), sha256: String(row.sha256) }));
   }
   return {
+    *documentHeads(library: string) {
+      for (const row of documents.iterate(library)) yield {
+        id: String(row.id), parentId: row.parent_id === null ? null : String(row.parent_id),
+        version: Number(row.current_version), hasAttachments: Boolean(row.has_attachments),
+        sourceIds: JSON.parse(String(row.source_ids)) as string[], hasCitations: Boolean(row.has_citations),
+        ...(row.confirmed_at !== null && { confirmedAt: Number(row.confirmed_at) }),
+        ...(row.source_version !== null && { restoredFrom: Number(row.source_version) }),
+        ...(row.reason && { restoreReason: String(row.reason) }),
+      };
+    },
+    *sourceHeads(library: string) {
+      for (const row of sources.iterate(library)) yield {
+        id: String(row.id), title: String(row.title), version: Number(row.current_version),
+        hasAttachments: Boolean(row.has_attachments),
+      };
+    },
     target: () => current().target,
     generation: () => current().generation,
-    ledger,
+    manifest(destination: string) {
+      if (!digest.test(destination)) throw new Error('Invalid export destination.');
+      const row = head.get(destination);
+      return row && String(row.manifest);
+    },
+    ledger(destination: string) {
+      // Sample before reading so a concurrent write can only force another check.
+      const stamp = db.isTransaction ? undefined : String(version.get()!.stamp);
+      const result = ledger(destination);
+      if (stamp !== undefined && result) verified = { destination, stamp };
+      return result;
+    },
     read,
     files,
     switchTarget(expected: string | null, target: string | null, copied: FileInfo[]) {
@@ -138,19 +195,40 @@ export function deliveryStore(db: Database, read: (file: FileInfo, offset: numbe
         setTarget.run(target);
       });
     },
-    commit(destination: string, generation: number, files: ExportFile[], publish?: () => void) {
+    commit(destination: string, generation: number, files: ExportFile[], publish?: () => void, previous?: ExportFile[] | null) {
       if (!digest.test(destination)) throw new Error('Invalid export destination.');
       const entries = files.map(({ path, sha256 }) => ({ path, sha256 }));
       const hash = manifest(entries);
+      const base = previous && manifest(previous);
+      // Diff by ordinal outside the lock. Remove all displaced rows first so
+      // exchanging two paths never violates either unique constraint.
+      const removeOrdinals: number[] = [];
+      const insertOrdinals: number[] = [];
+      for (let i = 0; i < Math.max(entries.length, previous?.length ?? 0); i++) {
+        const before = previous?.[i];
+        const after = entries[i];
+        if (before && after && before.path === after.path && before.sha256 === after.sha256) continue;
+        if (before) removeOrdinals.push(i);
+        if (after) insertOrdinals.push(i);
+      }
       transaction(() => {
-        if (current().generation !== generation) throw new Error('Export generation changed.');
+        if (current().generation !== generation) throw new ExportGenerationChanged('Export generation changed.');
+        if (base !== undefined && (head.get(destination)?.manifest ?? null) !== base) throw new Error('Export manifest changed.');
+        // The header alone cannot attest to rows that the diff will leave in place.
+        if (base && (verified?.destination !== destination || verified.stamp !== version.get()!.stamp)) ledger(destination);
         // Preparation happens beforehand. Only the synchronous publication and
         // its completion record share this short lock with content mutations.
         publish?.();
-        remove.run(destination);
-        insert.run(destination, generation, Date.now(), hash);
-        for (const [i, item] of entries.entries()) file.run(destination, i, item.path, item.sha256);
+        if (base) {
+          update.run(generation, Date.now(), hash, destination);
+          for (const i of removeOrdinals) removeFile.run(destination, i);
+        } else {
+          if (base === undefined) remove.run(destination);
+          insert.run(destination, generation, Date.now(), hash);
+        }
+        for (const i of insertOrdinals) file.run(destination, i, entries[i]!.path, entries[i]!.sha256);
       });
+      return hash;
     },
   };
 }

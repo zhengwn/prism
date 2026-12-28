@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs, { constants } from 'node:fs';
 import { join } from 'node:path';
 import type { SQLOutputValue } from 'node:sqlite';
-import type { Attachment } from '@prism/contracts';
+import { sourceLimits, type Attachment } from '@prism/contracts';
 import type { Database } from './sqlite.js';
 
 type Kind = 'source' | 'document';
@@ -48,9 +48,64 @@ export function createAttachmentTables(db: Database) {
   `);
 }
 
-// Each version contains exactly its new files plus those of its predecessor.
-// A restore inherits the earlier revision's complete set without creating any files.
-export function verifyAttachments(db: Database) {
+export function createAttachmentRemovals(db: Database) {
+  db.exec(`
+    CREATE INDEX attachments_by_content ON attachments(library_id,sha256,id);
+    CREATE INDEX bindings_by_attachment ON attachment_bindings(library_id,attachment_id,seq);
+    CREATE TABLE attachment_removals (
+      library_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('document', 'source')),
+      target_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 1),
+      attachment_id TEXT NOT NULL,
+      prior_version INTEGER AS (version-1),
+      document_id TEXT AS (CASE WHEN kind='document' THEN target_id END),
+      source_id TEXT AS (CASE WHEN kind='source' THEN target_id END),
+      PRIMARY KEY (library_id, kind, target_id, version, attachment_id),
+      FOREIGN KEY (library_id, kind, target_id, prior_version, attachment_id)
+        REFERENCES attachment_bindings(library_id, kind, target_id, version, attachment_id),
+      FOREIGN KEY (library_id, document_id, version)
+        REFERENCES revisions(library_id, document_id, version),
+      FOREIGN KEY (library_id, source_id, version)
+        REFERENCES source_snapshots(library_id, source_id, version)
+    ) STRICT;
+  `);
+}
+
+// For each ID, the prior binding plus any new file must equal the current
+// binding plus any explicit removal. Restores copy the chosen revision exactly.
+export function verifyAttachments(db: Database, version: number) {
+  // Use the same whitespace as String.trim() in the writer. SQLite's default
+  // trim only removes ASCII spaces, so tabs or line breaks could hide an empty snapshot.
+  const whitespace = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a'
+    + '\u2028\u2029\u202f\u205f\u3000\ufeff';
+  if (db.prepare(`
+    SELECT 1 FROM source_snapshots p
+    WHERE trim(p.url,$whitespace)='' AND trim(p.text,$whitespace)='' AND NOT EXISTS (
+      SELECT 1 FROM attachment_bindings b WHERE b.library_id=p.library_id AND b.kind='source'
+        AND b.target_id=p.source_id AND b.version=p.version
+    ) LIMIT 1
+  `).get({ whitespace })) throw new Error('Invalid attachment history.');
+  // Since schema 11, every revision preserves the original binding order and
+  // appends new IDs last. Restores preserve that order even across removals.
+  if (db.prepare(`
+    SELECT 1 FROM (
+      SELECT b.seq, origin.seq AS initial, lag(origin.seq) OVER revision AS prior, row_number() OVER revision AS ordinal
+      FROM attachment_bindings b
+      JOIN attachments a ON a.library_id=b.library_id AND a.id=b.attachment_id
+      JOIN attachment_bindings origin ON origin.library_id=a.library_id AND origin.kind=a.kind
+        AND origin.target_id=a.target_id AND origin.version=a.version AND origin.attachment_id=a.id
+      WINDOW revision AS (PARTITION BY b.library_id,b.kind,b.target_id,b.version ORDER BY b.seq)
+    ) WHERE ordinal>? OR seq NOT BETWEEN 1 AND ? OR initial>seq OR initial<prior LIMIT 1
+  `).get(sourceLimits.files, Number.MAX_SAFE_INTEGER)) throw new Error('Invalid attachment history.');
+  if (version >= 16 && db.prepare(`
+    SELECT 1 FROM attachment_removals a JOIN revision_restores h
+      ON a.library_id=h.library_id AND a.target_id=h.document_id AND a.version=h.version
+    WHERE a.kind='document' LIMIT 1
+  `).get()) throw new Error('Invalid attachment history.');
+  const removals = version >= 16 ? `
+      UNION ALL
+      SELECT library_id, kind, target_id, version, attachment_id, -1 FROM attachment_removals` : '';
   const mismatch = db.prepare(`
     WITH history(library_id, kind, target_id, version, prior) AS (
       SELECT r.library_id, 'document', r.document_id, r.version, coalesce(h.source_version, r.version-1)
@@ -60,6 +115,7 @@ export function verifyAttachments(db: Database) {
       SELECT library_id, 'source', source_id, version, version-1 FROM source_snapshots
     ), balance(library_id, kind, target_id, version, attachment_id, delta) AS (
       SELECT library_id, kind, target_id, version, attachment_id, -1 FROM attachment_bindings
+      ${removals}
       UNION ALL
       SELECT a.library_id, a.kind, a.target_id, a.version, a.id, 1 FROM attachments a
       WHERE a.kind='source' OR NOT EXISTS (
@@ -82,9 +138,13 @@ const exclusive = constants.O_CREAT | constants.O_EXCL | constants.O_RDWR;
 function safe<T>(work: () => T): T {
   try {
     return work();
-  } catch {
+  } catch (error) {
     // Filesystem errors may contain private storage paths.
-    throw new Error('Attachment storage unavailable.');
+    const unavailable = new Error('Attachment storage unavailable.');
+    if (error instanceof Error && 'code' in error && (error.code === 'ENOSPC' || error.code === 'EDQUOT')) {
+      throw Object.assign(unavailable, { code: error.code });
+    }
+    throw unavailable;
   }
 }
 
@@ -184,21 +244,29 @@ function recoverPublication(root: string, file: BlobInfo, bound: (digest: string
 
 // Use the snapshot's rows, never a live directory walk. This includes historical
 // objects but excludes interrupted uploads and unreferenced objects.
-export function copyAttachments(db: Database, source: string, destination: string) {
-  safe(() => {
-    let copied = false;
+export function checkAttachments(db: Database, source: string, destination?: string) {
+  return safe(() => {
+    let files = 0;
+    let bytes = 0;
     for (const row of db.prepare('SELECT DISTINCT sha256, size FROM attachments').iterate()) {
       const file = { sha256: String(row.sha256), size: Number(row.size) };
       withFile(object(source, file), constants.O_RDONLY, input => {
+        if (destination === undefined) {
+          verify(input, file);
+          return;
+        }
         withFile(object(destination, file, true), exclusive, output => {
           verify(input, file, output);
           fs.fsyncSync(output);
           verify(output, file);
         });
       });
-      copied = true;
+      files++;
+      bytes += file.size;
+      if (!Number.isSafeInteger(bytes)) throw new Error('Invalid total attachment size.');
     }
-    if (copied) syncFolder(folder(destination));
+    if (files && destination !== undefined) syncFolder(folder(destination));
+    return { files, bytes };
   });
 }
 
@@ -299,17 +367,31 @@ export function attachmentStore(db: Database, directory?: string) {
     ON a.library_id=b.library_id AND a.id=b.attachment_id AND a.kind=b.kind
       AND a.target_id=b.target_id AND a.version<=b.version
     WHERE b.library_id=? AND b.kind=? AND b.target_id=? AND b.version=? AND ${visible} ORDER BY b.seq`);
+  const restore = db.prepare(`SELECT source_version FROM revision_restores
+    WHERE library_id=? AND document_id=? AND version=?`);
+  const remove = db.prepare(`INSERT INTO attachment_removals(library_id,kind,target_id,version,attachment_id)
+    VALUES (?,?,?,?,?)`);
   const inherit = db.prepare(`INSERT INTO attachment_bindings(library_id,kind,target_id,version,attachment_id)
-    SELECT library_id,kind,target_id,?,attachment_id FROM attachment_bindings
-    WHERE library_id=? AND kind=? AND target_id=? AND version=? ORDER BY seq`);
+    SELECT b.library_id,b.kind,b.target_id,?,b.attachment_id FROM attachment_bindings b
+    WHERE b.library_id=? AND b.kind=? AND b.target_id=? AND b.version=?
+      AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.library_id=b.library_id
+        AND r.kind=b.kind AND r.target_id=b.target_id AND r.version=? AND r.attachment_id=b.attachment_id)
+    ORDER BY b.seq`);
   const add = db.prepare(`INSERT INTO attachments(library_id,id,kind,target_id,version,name,size,sha256)
     VALUES (?,?,?,?,?,?,?,?)`);
   return {
     ...files,
-    bind(library: string, kind: Kind, id: string, version: number, copyFrom: number | null, additions: Attachment[]) {
+    bind(library: string, kind: Kind, id: string, version: number, copyFrom: number | null,
+        additions: Attachment[], removedIds: string[] = []) {
+      const restoredFrom = kind === 'document' && version > 1
+        ? restore.get(library, id, version)?.source_version : undefined;
+      const expected = restoredFrom ?? (version === 1 ? null : version - 1);
+      if (!Number.isSafeInteger(version) || version < 1 || copyFrom !== expected
+          || (restoredFrom !== undefined && (additions.length || removedIds.length))
+          || (copyFrom === null && removedIds.length)) throw new Error('Invalid attachment source');
       if (copyFrom !== null) {
-        if (copyFrom < 1 || copyFrom >= version) throw new Error('Invalid attachment source');
-        inherit.run(version, library, kind, id, copyFrom);
+        for (const fileId of removedIds) remove.run(library, kind, id, version, fileId);
+        inherit.run(version, library, kind, id, copyFrom, version);
       }
       for (const file of additions) {
         files.read(file, 0, 0);

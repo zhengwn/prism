@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, FilePlus2, LockKeyhole } from 'lucide-react';
+import { Check, FilePlus2, LockKeyhole, RotateCcw, X } from 'lucide-react';
 import {
   sourceLimits as limits, type LibraryPage, type SourceContent, type SourceView, type SourceWrite,
 } from '@prism/contracts';
@@ -9,11 +9,13 @@ import { Attachments, FilePicker } from './Attachments';
 import { readOrigin, readSource, saveSource, uploadFile, uploadLimits } from './api';
 import { useSourceData, writeProblem } from './useSourceData';
 
+export type SourceFormState = boolean | 'sending' | 'unknown';
+
 type Props = {
   id?: string;
   documentId?: string;
   expired: () => void;
-  onDirty: (dirty: boolean) => void;
+  onDirty: (dirty: SourceFormState) => void;
 };
 type Base = { source?: SourceView; document?: LibraryPage };
 const field = 'mt-1.5 block w-full min-w-0 rounded-lg border border-line bg-paper px-3 py-2 font-normal text-ink';
@@ -43,6 +45,7 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
     return { title, url, author, published, text };
   });
   const [files, setFiles] = useState<File[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
   const uploaded = useRef(new WeakMap<File, string>());
   const pending = useRef<AbortController | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -54,8 +57,9 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
   const [review, setReview] = useState<Base>();
   const { source, document } = base;
   const large = new TextEncoder().encode(draft.text).length > limits.textBytes;
-  const empty = !draft.url.trim() && !draft.text.trim() && !files.length && !source?.attachments.length;
-  const tooMany = files.length + (source?.attachments.length ?? 0) > limits.files;
+  const retained = (source?.attachments.length ?? 0) - removed.length;
+  const empty = !draft.url.trim() && !draft.text.trim() && !files.length && !retained;
+  const tooMany = files.length + retained > limits.files;
   const changed = problem === 'conflict' || problem === 'reviewFailed';
   const canSave = Boolean(draft.title.trim()) && !large && !tooMany && !empty && !busy && !changed;
 
@@ -70,6 +74,11 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
     setDraft(old => ({ ...old, ...patch }));
     setDuplicate(undefined);
     if (!changed) setProblem(undefined);
+  }
+
+  function toggleRemoval(id: string) {
+    setRemoved(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]);
+    change({});
   }
 
   const body = useSourceText(draft.text, text => change({ text }));
@@ -108,7 +117,7 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    onDirty(true);
+    onDirty('sending');
     setProblem(undefined);
     setDuplicate(undefined);
     let input = repeat;
@@ -130,19 +139,24 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
         setProgress(undefined);
         input = {
           ...draft, requestId: crypto.randomUUID(), baseVersion: source?.version ?? 0, uploadIds,
+          ...(source && removed.length > 0 && { removeAttachmentIds: removed }),
           ...(document && { documentId: document.id, documentVersion: document.version }),
         };
       }
       const receipt = await saveSource(source?.id, input, controller.signal);
       if (controller.signal.aborted) return;
       setRepeat(undefined);
-      if (receipt.duplicate) setDuplicate(receipt.id);
-      else leave('source/' + receipt.id);
+      if (receipt.duplicate) {
+        onDirty(true);
+        setDuplicate(receipt.id);
+      } else leave('source/' + receipt.id);
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = writeProblem(error, expired);
       if (reason === 'missing') uploaded.current = new WeakMap();
-      setRepeat(input && reason === 'unknown' ? input : undefined);
+      const uncertain = input && reason === 'unknown' ? input : undefined;
+      onDirty(uncertain ? 'unknown' : true);
+      setRepeat(uncertain);
       setProblem(!input && reason === 'unknown' ? 'uploadFailed' : reason);
       if (reason === 'conflict') await reviewLatest();
     } finally {
@@ -160,6 +174,8 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
         if (next[key] === source[key]) next[key] = current.source[key];
       }
       setDraft(next);
+      // Each removal was chosen against the previous snapshot's attachment list.
+      setRemoved([]);
     }
     setBase(current);
     setReview(undefined);
@@ -199,10 +215,21 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
         <textarea rows={9} className={field + ' resize-y leading-6'} {...body} />
       </label>
       {source && source.attachments.length > 0 && <div className="rounded-lg bg-sidebar px-3 pt-3">
-        <p className="text-xs text-muted">{t('sources.carried')}</p>
-        <Attachments items={source.attachments} expired={expired} />
+        <p className="text-xs leading-5 text-muted">{t('sources.carried')}</p>
+        <Attachments items={source.attachments} expired={expired} actions={(file, name) => {
+          const marked = removed.includes(file.id);
+          return <span className="inline-flex items-center gap-2">
+            {marked && <span role="status" className="text-xs font-medium text-warning">{t('sources.marked')}</span>}
+            <button type="button" disabled={changed} onClick={() => toggleRemoval(file.id)}
+              aria-label={t(marked ? 'sources.undoRemovalName' : 'sources.removeFromSnapshotName', { name })}
+              className="inline-flex items-center gap-1 text-accent hover:underline disabled:opacity-60">
+              {marked ? <RotateCcw size={15} /> : <X size={15} />}
+              {t(marked ? 'sources.undoRemoval' : 'sources.removeFromSnapshot')}
+            </button>
+          </span>;
+        }} />
       </div>}
-      <FilePicker files={files} existing={source?.attachments.length ?? 0}
+      <FilePicker files={files} existing={retained}
         onChange={next => { setFiles(next); change({}); }} expired={expired} />
     </fieldset>
     {(empty || !draft.title.trim()) && <p className="text-xs leading-5 text-muted">{t('sources.minimum')}</p>}
@@ -224,6 +251,7 @@ function SourceForm({ initial, load, expired, onDirty }: Pick<Props, 'expired' |
         <p>{[review.source.title, review.source.author, review.source.published, review.source.url].filter(Boolean).join(' · ')}</p>
         <pre className="max-h-52 overflow-auto whitespace-pre-wrap text-xs leading-6">{review.source.text}</pre>
         <Attachments items={review.source.attachments} expired={expired} />
+        {removed.length > 0 && <p className="text-warning">{t('sources.recheckRemovals')}</p>}
       </>}
       {review.document && <p>{t('sources.copyHint', { title: review.document.title })}</p>}
       <button type="button" className="text-accent underline" onClick={() => rebase(review)}>{t('sources.rebase')}</button>

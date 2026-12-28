@@ -144,7 +144,7 @@ test('a draft survives a failed refresh and shows the agent revision before savi
   const body = page.getByLabel('文档正文');
   await body.fill('草稿第一句');
   const endpoint = url + '/api/v1/documents/' + root.id;
-  await page.route(endpoint, route => route.abort(), { times: 1 });
+  await page.route(endpoint + '?ancestors=1', route => route.abort(), { times: 1 });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('alert')).toContainText('刷新失败');
   await expect(body).toBeFocused();
@@ -193,7 +193,7 @@ test('retrying a lost save response keeps a newer revision seen in the backgroun
   });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('main').getByRole('link', { name: '新标题' })).toBeVisible();
-  await page.route(endpoint, route => route.request().method() === 'GET' ? route.abort() : route.continue());
+  await page.route(endpoint + '?ancestors=1', route => route.abort());
   await save.click();
   await expect(page.getByRole('alert')).toContainText('刷新失败');
   await expect(page.getByText(/Agent · Atlas bot.*第 3 版/)).toBeVisible();

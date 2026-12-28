@@ -1,6 +1,6 @@
 import type { DocumentAnchor, DocumentLink, DocumentMatches, PageReferences } from '@prism/contracts';
-import type { TreeStore, Visibility } from './tree.js';
-import { identifier, PageError } from './page-input.js';
+import type { TreeStore, Visibility } from './visibility.js';
+import { fields, identifier, pageLimit, PageError } from './page-input.js';
 
 export interface ReferenceStore {
   index(library: string, id: string, version: number, sourceVersion?: number): void;
@@ -14,11 +14,10 @@ export interface ReferenceStore {
   } | undefined;
 }
 
-export function lookup(tree: TreeStore, library: string, query: Record<string, unknown>): DocumentMatches {
-  const { query: phrase = '', after, limit = '30' } = query;
-  if (Object.keys(query).some(key => !['query', 'after', 'limit'].includes(key))
-      || typeof phrase !== 'string' || phrase.length > 200 || typeof limit !== 'string'
-      || !/^([1-9]\d?|100)$/.test(limit)) throw new PageError('invalid');
+export function lookup(tree: Pick<TreeStore, 'snapshot'>, library: string, query: Record<string, unknown>): DocumentMatches {
+  const { query: phrase = '', after, limit } = fields(query, ['query', 'after', 'limit']);
+  const size = pageLimit(limit);
+  if (typeof phrase !== 'string' || phrase.length > 200) throw new PageError('invalid');
   const { nodes } = tree.snapshot(library);
   const index = new Map(nodes.map(node => [node.id, node]));
   const needle = phrase.trim().toLowerCase();
@@ -26,7 +25,7 @@ export function lookup(tree: TreeStore, library: string, query: Record<string, u
   const cursor = after === undefined ? null : identifier(after);
   const start = cursor === null ? 0 : matches.findIndex(node => node.id === cursor) + 1;
   if (cursor && !start) throw new PageError('missing');
-  const items = matches.slice(start, start + Number(limit)).map(({ id, title, version, parentId }) => {
+  const items = matches.slice(start, start + size).map(({ id, title, version, parentId }) => {
     const path = [];
     while (parentId) {
       const parent = index.get(parentId);
@@ -39,7 +38,7 @@ export function lookup(tree: TreeStore, library: string, query: Record<string, u
   return { items, next: start + items.length < matches.length ? items.at(-1)!.id : null };
 }
 
-export function references(store: ReferenceStore, library: string, id: string, revision: number,
+export function references(store: Omit<ReferenceStore, 'index'>, library: string, id: string, revision: number,
     currentRevision: number, visibility?: Visibility, origin?: string): PageReferences {
   const anchors = store.anchors(library, id, revision);
   const links: DocumentLink[] = [];
@@ -59,12 +58,14 @@ export function references(store: ReferenceStore, library: string, id: string, r
   }
   const backlinks = store.backlinks(library, id, visibility?.candidates(undefined) ?? null, origin)
     .filter(link => !visibility || link.version === undefined || link.version === currentRevision);
-  if (visibility) {
-    for (const anchor of anchors) anchor.label = visibility.text(anchor.label);
-    for (const entry of [...links, ...backlinks]) {
-      entry.title = visibility.text(entry.title);
-      if (entry.anchorLabel) entry.anchorLabel = visibility.text(entry.anchorLabel);
-    }
-  }
-  return { documentId: id, revision, currentRevision, anchors, links, backlinks };
+  if (!visibility) return { documentId: id, revision, currentRevision, anchors, links, backlinks };
+  const project = (entry: DocumentLink) => ({
+    ...entry, title: visibility.text(entry.title),
+    ...(entry.anchorLabel && { anchorLabel: visibility.text(entry.anchorLabel) }),
+  });
+  return {
+    documentId: id, revision, currentRevision,
+    anchors: anchors.map(anchor => ({ ...anchor, label: visibility.text(anchor.label) })),
+    links: links.map(project), backlinks: backlinks.map(project),
+  };
 }

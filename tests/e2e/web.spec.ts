@@ -282,6 +282,40 @@ test('two tabs reconcile a conflict without dropping drafts or submitting twice'
   await expect(second.getByText('合并后的内容')).toBeVisible();
 });
 
+test('wrong write receipts and unrelated conflicts keep a draft and its original request retryable', async ({ page }) => {
+  await createOwner(page);
+  await createDocument(page, 'Atlas', '初稿', true);
+  const current = page.url();
+  const requests: unknown[] = [];
+  await page.route('**/api/v1/documents/*', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    requests.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    const saved = await response.json();
+    const unrelated = { ...saved, id: 'another', title: '其他文档' };
+    if (requests.length === 1) return route.fulfill({ json: unrelated });
+    if (requests.length === 2) return route.fulfill({ status: 409, json: { error: 'conflict', latest: unrelated } });
+    if (requests.length === 3) return route.fulfill({ json: { ...saved, version: saved.version + 1 } });
+    return route.fulfill({ response });
+  });
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await sourceMode(page);
+  const draft = page.getByLabel('文档正文');
+  await draft.fill('改动后');
+  const save = page.getByRole('button', { name: '保存', exact: true });
+  for (let n = 0; n < 3; n++) {
+    await save.click();
+    await expect(save).toBeEnabled();
+    await expect(page.getByRole('alert')).toContainText('重新保存');
+    await expect(draft).toHaveValue('改动后');
+    await expect(page).toHaveURL(current);
+  }
+  await save.click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(requests).toHaveLength(4);
+  expect(requests).toEqual(Array(4).fill(requests[0]));
+});
+
 test('switching pages and a failed focus refresh preserve the current tab draft', async ({ page }) => {
   await createOwner(page);
   await createDocument(page, '首页', '开始', true);

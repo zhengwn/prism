@@ -1,14 +1,171 @@
 import { randomUUID } from 'node:crypto';
-import { expect, onTestFinished, test } from 'vitest';
+import { mkdtempDisposableSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { Agents, Documents } from '../../packages/core/src/index.js';
 import type { Property, SourceContent } from '../../packages/contracts/src/index.js';
-import { openMemoryStorage } from '../../packages/database/src/index.js';
+import { openMemoryStorage, openStorage } from '../../packages/database/src/index.js';
 
 const read = 'prism_read_document';
 const references = 'prism_list_references';
 const changed = { code: 'cursor_changed' };
 type Cursor = { nextCursor: string };
+
+function parallelLibrary() {
+  const temp = mkdtempDisposableSync(join(tmpdir(), 'prism-read-snapshot-'));
+  const primary = openStorage(temp.path);
+  const secondary = openStorage(temp.path, { create: false });
+  onTestFinished(() => { secondary.close(); primary.close(); temp.remove(); });
+  const owner = 'owner';
+  primary.auth.createOwner(owner, 'Tester', 'disabled');
+  const store = primary.documents;
+  const docs = new Documents(store);
+  const create = (id: string) => store.transaction(() => {
+    const page = { id, title: id, version: 1, parentId: null, authorId: owner, markdown: '', createdAt: 1, updatedAt: 1 };
+    store.append(store.library(owner)!, page, id, 'sample', owner, null);
+    return page;
+  });
+  const a = create('First');
+  const b = create('Second');
+  const agents = new Agents(primary.agents);
+  const { connection, apiKey } = agents.create(owner, { name: 'Reader', rootId: a.id });
+  const actor = agents.authenticate(apiKey);
+  return { docs, store, agents, owner, actor, a, b, connection, other: secondary.documents };
+}
+
+test('a citation replacement cannot pair the old permission impact with the new source version', () => {
+  const { docs, store, owner, a, connection, other } = parallelLibrary();
+  function pin(title: string) {
+    const source = docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0, title, text: title });
+    const { sourceVersion, baseVersion } = docs.sources.permissions(owner, source.id);
+    docs.sources.grant(owner, source.id, { requestId: randomUUID(), sourceVersion, baseVersion, access: 'read', agentId: connection.id });
+    return { sourceId: source.id, snapshot: 1, locator: title };
+  }
+  const before = pin('Original');
+  const after = pin('Replacement');
+  const child = docs.write(owner, null, { requestId: randomUUID(), baseVersion: 0,
+    title: 'Child', parentId: a.id, citation: before });
+  const original = docs.tree.permissions(owner, a.id);
+  const snapshot = store.tree.snapshot;
+  vi.spyOn(store.tree, 'snapshot').mockImplementationOnce(library => {
+    const state = snapshot(library);
+    new Documents(other).write(owner, child.id, { requestId: randomUUID(), baseVersion: 1,
+      removeCitation: { index: 0, expected: before }, citation: after });
+    return state;
+  });
+  const pending = docs.tree.permissions(owner, a.id);
+  expect(pending).toEqual(original);
+  expect(docs.tree.permissions(owner, a.id).items[0]?.retainedSources).toMatchObject([{ id: after.sourceId }]);
+  expect(() => docs.tree.apply(owner, a.id, 'permissions', {
+    requestId: randomUUID(), treeVersion: pending.treeVersion, baseVersion: pending.baseVersion,
+    sourceVersion: pending.sourceVersion, syncSourceIds: [], agentId: connection.id, setting: 'none',
+  })).toThrow('stale_preview');
+});
+
+test.each(['move', 'source grants'])('%s preview keeps its original snapshot during a file removal', kind => {
+  const { docs, store, owner, a, b, other } = parallelLibrary();
+  const upload = docs.attachments.upload(owner, { id: randomUUID(), name: 'A', offset: 0, size: 1 }, Buffer.from('A'));
+  const source = docs.sources.write(owner, null, { requestId: randomUUID(), baseVersion: 0,
+    documentId: a.id, documentVersion: 1, title: 'Paper', text: 'Evidence', uploadIds: [upload.id] });
+  const file = docs.sources.read(owner, source.id).attachments[0]!;
+  const preview = () => kind === 'move' ? docs.tree.preview(owner, a.id, { parentId: b.id })
+    : docs.sources.permissions(owner, source.id);
+  const original = preview();
+  const remove = () => new Documents(other).sources.write(owner, source.id, { requestId: randomUUID(), baseVersion: 1,
+    title: 'Changed', text: 'Evidence', removeAttachmentIds: [file.id] });
+  if (kind === 'move') {
+    const snapshot = store.tree.snapshot;
+    vi.spyOn(store.tree, 'snapshot').mockImplementationOnce(library => {
+      const state = snapshot(library);
+      remove();
+      return state;
+    });
+  } else {
+    const get = store.sources.get;
+    vi.spyOn(store.sources, 'get').mockImplementationOnce((...args) => {
+      const item = get(...args);
+      remove();
+      return item;
+    });
+  }
+  expect(preview()).toEqual(original);
+  expect(preview()).not.toEqual(original);
+});
+
+test('a concurrent attachment edit cannot produce a historical version ahead of its own head', () => {
+  const { docs, store, owner, a, other } = parallelLibrary();
+  const upload = docs.attachments.upload(owner, { id: randomUUID(), name: 'A', offset: 0, size: 1 }, Buffer.from('A'));
+  const v2 = docs.write(owner, a.id, { requestId: randomUUID(), baseVersion: 1, uploadIds: [upload.id] });
+  const read = store.read;
+  vi.spyOn(store, 'read').mockImplementationOnce((...args) => {
+    const page = read(...args);
+    new Documents(other).write(owner, a.id, { requestId: randomUUID(), baseVersion: 2,
+      removeAttachmentIds: [v2.attachments![0]!.id] });
+    return page;
+  });
+  expect(() => docs.revision(owner, a.id, '3')).toThrow('missing');
+  expect(docs.revision(owner, a.id, '3')).toMatchObject({ version: 3, currentVersion: 3 });
+  expect(docs.revision(owner, a.id, '2').attachments).toEqual(v2.attachments);
+});
+
+test('proposals on a single page use the same document revision while an edit commits', () => {
+  const { docs, store, agents, owner, a, other } = parallelLibrary();
+  const author = agents.authenticate(agents.create(owner, { name: 'Reviewer', rootId: a.id, access: 'suggest' }).apiKey);
+  for (const title of ['Alpha', 'Beta']) docs.reviews.submit(author, {
+    requestId: title, baseVersion: 1, documentId: a.id, kind: 'child', title, markdown: 'Draft',
+  });
+  const read = store.read;
+  vi.spyOn(store, 'read').mockImplementationOnce((...args) => {
+    const page = read(...args);
+    new Documents(other).write(owner, a.id, { requestId: 'edit', baseVersion: 1, title: 'Latest' });
+    return page;
+  });
+  const versions = () => docs.reviews.list(owner).items.map(item => [item.currentVersion, item.canAccept]);
+  expect(versions()).toEqual([[1, true], [1, true]]);
+  expect(versions()).toEqual([[2, false], [2, false]]);
+});
+
+test.each(['template', 'template list', 'skill', 'skill list', 'source', 'source list', 'linked sources'])(
+  '%s resolves both document references in a single read snapshot', kind => {
+    const { docs, store, owner, actor, a, b, connection, other } = parallelLibrary();
+    const first = '#doc/' + a.id;
+    const second = '#doc/' + b.id;
+    const name = first + ' and ' + second;
+    const shared = { name, description: 'test', agentIds: [connection.id], baseVersion: 0 };
+    const template = docs.templates.write(owner, null, { ...shared, requestId: 'template', markdown: '' });
+    const rule = docs.skills.write(owner, null, { ...shared, requestId: 'rule', action: 'publish', body: 'test' });
+    const source = docs.sources.write(owner, null, { title: name, requestId: 'source', text: 'test', baseVersion: 0,
+      documentId: a.id, documentVersion: 1 });
+    const get = () => {
+      switch (kind) {
+        case 'template': return docs.templates.get(actor, template.id).name;
+        case 'template list': return docs.templates.list(actor).items[0]!.name;
+        case 'skill': return docs.skills.get(actor, rule.id).name;
+        case 'skill list': return docs.skills.list(actor).items[0]!.name;
+        case 'source': return docs.sources.read(actor, source.id).title;
+        case 'source list': return docs.sources.list(actor).items[0]!.title;
+        case 'linked sources': return docs.sources.linked(actor, a.id).items[0]!.title;
+        default: throw new Error('Unknown read');
+      }
+    };
+    const lineage = store.tree.lineage;
+    const switchRoots = vi.spyOn(store.tree, 'lineage').mockImplementationOnce((...args) => {
+      const rows = lineage(...args);
+      other.transaction(() => {
+        const library = other.library(owner)!;
+        other.tree.setPermission(library, a.id, connection.id, 'none');
+        other.tree.setPermission(library, b.id, connection.id, 'read');
+      });
+      return rows;
+    });
+    expect(get()).toBe(first + ' and #unavailable');
+    expect(switchRoots).toHaveBeenCalled();
+    if (kind === 'linked sources') expect(get).toThrow('missing');
+    else expect(get()).toBe('#unavailable and ' + second);
+  },
+);
 
 function fixture() {
   const storage = openMemoryStorage();

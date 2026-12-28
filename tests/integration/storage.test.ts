@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
+import { writer } from '../../packages/database/src/transaction.js';
 import { restoreReservation, schemaVersion } from '../../packages/database/src/schema.js';
 import { backupStorage, openStorage, upgradeStorage } from '../../packages/database/src/index.js';
 
@@ -15,6 +16,72 @@ function tempDir() {
 
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+test('automatic rollback on SQLITE_FULL preserves the first error and leaves the writer usable', () => {
+  const db = new Database(':memory:');
+  try {
+    const write = writer(db);
+    db.exec('CREATE TABLE sample(value BLOB); PRAGMA max_page_count=2');
+    const count = () => db.prepare('SELECT count(*) AS n FROM sample').get()?.n;
+    expect(() => write(() => {
+      db.exec('INSERT INTO sample VALUES(zeroblob(10))');
+      db.exec('INSERT INTO sample VALUES(zeroblob(131072))');
+    })).toThrow(expect.objectContaining({ errcode: 13 }));
+    expect(db.isTransaction).toBe(false);
+    expect(count()).toBe(0);
+    write(() => db.exec('INSERT INTO sample VALUES(zeroblob(10))'));
+    expect(count()).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+test('a second failure during rollback preserves both exceptions in operation order', () => {
+  const db = new Database(':memory:');
+  const first = new Error('write failed');
+  const second = new Error('rollback failed');
+  const execute = db.exec.bind(db);
+  const spy = vi.spyOn(db, 'exec').mockImplementation(sql => {
+    if (sql === 'ROLLBACK') throw second;
+    execute(sql);
+  });
+  try {
+    expect(() => writer(db)(() => { throw first; })).toThrow(expect.objectContaining({ errors: [first, second] }));
+    expect(db.isOpen).toBe(false);
+  } finally {
+    spy.mockRestore();
+    if (db.isOpen) db.close();
+  }
+});
+
+test('a failed rollback retires the service connection and releases its write lock without publishing partial rows', () => {
+  const dir = tempDir();
+  const storage = openStorage(dir);
+  const execute = Database.prototype.exec;
+  const spy = vi.spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql) {
+    if (sql === 'ROLLBACK') throw new Error('injected rollback failure');
+    execute.call(this, sql);
+  });
+  try {
+    expect(() => storage.auth.transaction(() => {
+      storage.auth.createOwner('partial', 'Incomplete', 'disabled');
+      throw new Error('injected write failure');
+    })).toThrow(AggregateError);
+    expect(storage.check()).toBe(false);
+    expect(() => storage.auth.owner()).toThrow();
+    const reopened = openStorage(dir, { create: false });
+    try {
+      expect(reopened.auth.owner()).toBeUndefined();
+      reopened.auth.transaction(() => reopened.auth.createOwner('committed', 'Saved', 'disabled'));
+      expect(reopened.auth.owner()?.id).toBe('committed');
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    spy.mockRestore();
+    storage.close();
+  }
 });
 
 test('initialization is persistent, restart-safe, and closes the connection', () => {
@@ -47,7 +114,8 @@ test('startup never initializes a backup, a partial instance or an existing empt
   expect(readdirSync(backup)).toEqual(files);
   expect(readFileSync(join(backup, 'snapshot.sqlite'))).toEqual(snapshot);
   for (const name of ['snapshot.sqlite', 'sha256', 'incoming.sqlite', 'prism.db-wal', 'prism.db-shm', 'prism.db-journal',
-    'attachments', 'backups']) {
+    'attachments', 'backups', 'automatic-backups', 'maintenance.sqlite', 'maintenance.sqlite-journal',
+    'maintenance.sqlite-wal', 'maintenance.sqlite-shm']) {
     const dir = tempDir();
     if (name === 'attachments' || name === 'backups') mkdirSync(join(dir, name));
     else writeFileSync(join(dir, name), 'preserve');

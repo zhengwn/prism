@@ -1,6 +1,12 @@
 import type { Database } from '../../packages/database/src/sqlite.js';
 
+export function schemaFifteen(db: Database) {
+  db.exec(`DROP INDEX bindings_by_attachment; DROP INDEX attachments_by_content; DROP TABLE attachment_removals;
+    DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15;`);
+}
+
 export function schemaFourteen(db: Database) {
+  schemaFifteen(db);
   db.exec(`DROP TABLE review_proposals; DROP TABLE revision_confirmations; DROP INDEX revisions_by_time;
     ALTER TABLE agent_connections DROP COLUMN suggest_only;
     DELETE FROM schema_migrations WHERE version=15; PRAGMA user_version=14;`);

@@ -169,7 +169,7 @@ export function reviewStore(db: Database) {
   const confirmation = db.prepare(`SELECT confirmed_at FROM revision_confirmations
     WHERE library_id=? AND document_id=? AND version=?`);
   const authors = db.prepare('SELECT id,name FROM agent_connections WHERE library_id=? ORDER BY name,id');
-  const revisions = `SELECT r.document_id, d.current_version, r.version, r.title, r.updated_at,
+  const revisions = `SELECT r.document_id, d.parent_id, d.current_version, r.version, r.title, r.updated_at,
       r.author_id, r.agent_id, a.name AS agent_name, s.source_version, s.reason, c.confirmed_at, a.suggest_only
     FROM revisions r JOIN live_documents d ON d.library_id=r.library_id AND d.id=r.document_id
     LEFT JOIN agent_connections a ON a.library_id=r.library_id AND a.id=r.agent_id
@@ -178,20 +178,33 @@ export function reviewStore(db: Database) {
     WHERE r.library_id=$library`;
   const history = db.prepare(revisions + ` AND d.id=$id AND r.version<=coalesce($before-1, d.current_version)
     ORDER BY r.version DESC LIMIT $limit`);
-  const changes = db.prepare(`WITH RECURSIVE branch(id) AS (
+  // Drive each recursive step from its parent so children(library_id,parent_id,seq)
+  // can perform a range lookup. Reject unrelated revision IDs before joining heads.
+  const branch = `branch(id) AS (
       SELECT id FROM live_documents WHERE library_id=$library AND id=$root
       UNION
-      SELECT d.id FROM live_documents d JOIN branch b ON b.id=d.parent_id WHERE d.library_id=$library
-    ), visible AS NOT MATERIALIZED (
+      SELECT d.id FROM branch b CROSS JOIN live_documents d ON d.library_id=$library AND d.parent_id=b.id
+    ),`;
+  // For a leaf with at most one maximum-sized history page, materialize its
+  // own revisions. The time index can otherwise visit the whole library to
+  // prove that a short result has no next page.
+  const shortLeaf = db.prepare(`SELECT 1 FROM live_documents d
+    WHERE d.library_id=? AND d.id=? AND d.current_version<=100
+    AND NOT EXISTS (SELECT 1 FROM live_documents c WHERE c.library_id=d.library_id AND c.parent_id=d.id)`);
+  const changeQuery = (leaf: boolean) => db.prepare(`WITH RECURSIVE ${leaf ? '' : branch}
+    visible AS ${leaf ? '' : 'NOT'} MATERIALIZED (
       ${revisions}
       AND ($latest=0 OR r.version=d.current_version)
       AND ($author IS NULL OR coalesce(r.agent_id,r.author_id)=$author)
-      AND ($root IS NULL OR d.id IN (SELECT id FROM branch))
+      AND ${leaf ? 'r.document_id=$root' : '($root IS NULL OR r.document_id IN (SELECT id FROM branch))'}
     )
-    SELECT * FROM visible WHERE $time IS NULL OR (
+    SELECT * FROM visible WHERE ($time IS NULL OR (
       (updated_at,document_id,version)<($time,$id,$version) AND
-      EXISTS (SELECT 1 FROM visible WHERE updated_at=$time AND document_id=$id AND version=$version))
+      EXISTS (SELECT 1 FROM visible WHERE updated_at=$time AND document_id=$id AND version=$version)))
+      AND updated_at<=coalesce($time,9223372036854775807)
     ORDER BY updated_at DESC,document_id DESC,version DESC LIMIT $limit`);
+  const changes = changeQuery(false);
+  const leafChanges = changeQuery(true);
   return {
     save(library: string, item: Proposal) {
       if (item.status !== 'pending' || item.result || item.decidedAt !== undefined
@@ -229,8 +242,10 @@ export function reviewStore(db: Database) {
     changes(library: string, root: string | null, author: string | null, latest: boolean, after: string | null, limit: number) {
       const key = after === null ? { time: null, id: null, version: null } : cursor(after);
       if (!key) return [];
-      return changes.all({ library, root, author, latest: Number(latest), ...key, limit }).map(row => ({
-        ...summary(row), documentId: String(row.document_id), currentVersion: Number(row.current_version),
+      const query = root !== null && shortLeaf.get(library, root) ? leafChanges : changes;
+      return query.all({ library, root, author, latest: Number(latest), ...key, limit }).map(row => ({
+        ...summary(row), documentId: String(row.document_id), parentId: row.parent_id === null ? null : String(row.parent_id),
+        currentVersion: Number(row.current_version),
         cursor: Buffer.from(JSON.stringify([row.updated_at, row.document_id, row.version])).toString('base64url'),
         ...(row.suggest_only === 1 && { suggested: true as const }),
       }));

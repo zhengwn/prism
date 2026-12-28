@@ -6,11 +6,15 @@ Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, 
 
 | Self-hosted service | Current status |
 | --- | --- |
-| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local tests for multi-agent collaboration, revision confirmation and proposal review. After [13 fixes](PLAN-1.0.0.md#第二轮代码审查与回归), a [follow-up review](PLAN-1.0.0.md#复审修复与联合回归) led to six more fixes covering undo and redo, metadata updates, links, search excerpts and backup performance. |
-| Release | **No official release yet.** Local checks for [1.0.0](PLAN-1.0.0.md) passed. We still need to verify that cloud agents from different vendors can hand off work while the owner's computer is offline. |
+| Development | The [0.9.0 milestone](PLAN-0.9.0.md) passed local collaboration tests. The [Core review](PLAN-1.0.0.md#core-拆分复审) covered permission filtering, write receipts, worker recovery and automated dependency checks. Phase 6 introduced a [128-query benchmark](SEARCH-QUALITY.md) for Chinese retrieval. The [phase 6.3 review](SEARCH-QUALITY.md#交接复审) checked passage location, citation budgets and revoked access across local MCP connections. The [follow-up scale review](PERFORMANCE.md#复审后的测量) covered concurrent reads, rollbacks, deep paths and filtered change history using synthetic libraries of up to 50,000 documents, 100,000 sources and 500,000 revisions. |
+| Release | **No official release yet.** The [local release checks](RELEASE-ACCEPTANCE.md) for [1.0.0](PLAN-1.0.0.md) covered browser compatibility, recovery, containers and sustained writes. Cross-vendor handoff with the owner's computer offline and remote CI are still pending. |
 | Engineering version | The packages and `/health` report [`0.1.0`](../package.json). Completing a [roadmap milestone](ROADMAP.md#版本规则) does not automatically change this version. |
 
+For Ubuntu Docker, use the [private verification release](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1) and the [deployment guide](DEPLOY-VERIFY.md). The verification package uses a dedicated volume and loopback port 18787. The standard Compose project below still uses port 8787.
+
 **For local testing only. Keep the service off the public internet.** MCP is disabled by default. The desktop edition is archived separately. The service does not automatically import desktop data.
+
+Follow the [project review tutorial](USER-GUIDE.md) or try the [MCP examples for collecting, linking and citing sources](design/mcp.md#资料收录与引文示例). Both guides are in Chinese.
 
 ## Run from source
 
@@ -24,7 +28,7 @@ pnpm start
 
 Open [Prism](http://127.0.0.1:8787) or [health](http://127.0.0.1:8787/health). Use `pnpm dev` for [Vite](http://127.0.0.1:5173) with the API running alongside it. Development reading links point to Vite on port 5173. MCP and OAuth continue to use the API port. The default database is `data/server/prism.db`. Override the directory with `PRISM_SERVER_DATA_DIR` and the port with `PRISM_SERVER_PORT`. Never point the service at desktop data.
 
-The Compose configuration publishes port 8787 on loopback and mounts a named volume. Use `docker compose up --build --wait` to start it and `docker compose down` to stop it while keeping data. Restart and volume reuse were verified on Linux ARM64. New installations create schema 15. Startup stops on earlier service schemas. Stop the service and run `pnpm db:upgrade` to create a verified backup and upgrade explicitly. Older builds cannot open the upgraded database.
+The Compose configuration publishes port 8787 on loopback and mounts a named volume. Use `docker compose up --build --wait` to start it and `docker compose down` to stop it while keeping data. Restart and volume reuse were verified on Linux ARM64. New installations create schema 16. Review existing write grants before upgrading. Agents with direct edit rights can now remove or replace files on the corresponding documents or sources, and revise or remove readable citations. Startup stops on earlier service schemas. Stop the service and run `pnpm db:upgrade` to create a verified backup and upgrade explicitly. Older builds cannot open the upgraded database. To roll back, restore the complete pre-upgrade backup into a separate directory and use the matching older build.
 
 ## Local test account
 
@@ -36,7 +40,9 @@ MCP is disabled by default. On the same machine, start an isolated test instance
 
 For persistent storage use `PRISM_LOCAL_MCP=1 pnpm start` after explicit upgrade. The preview is loopback-only. The container does not enable MCP. For a separate in-memory OAuth rehearsal, pre-register an exact client callback with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 PRISM_OAUTH_REDIRECT_URI=http://127.0.0.1:8999/callback pnpm dev:admin`. The port and callback must match the trusted local client. Use client ID `prism-local`, authorization code with S256 PKCE and resource `http://127.0.0.1:8789/mcp`. The owner selects the document and may narrow the requested access. The in-memory instance clears its data on shutdown. With the same callback setting on `pnpm start`, a persistent instance retains granted access and refresh tokens across restarts under the original issuer and registration. Unfinished browser approvals and codes expire on restart. A restored copy revokes old credentials. Only an isolated loopback HTTPS proxy has been verified. Do not deploy publicly. See the [0.2.0 plan](PLAN-0.2.0.md).
 
-For a handoff, pass the expected revision from search or a write receipt to `prism_read_document`. A changed page returns `revision_conflict`. A successful read provides a pinned Web link in `url`. For source snapshots use `snapshotUrl` instead of the external source address. The links require a signed-in owner and grant no additional access. Use `referencePath` and `snapshotPath` inside Prism Markdown. Restart a paged read on `cursor_changed` so the evidence stays consistent across chunks.
+For a handoff, try `prism_search` with `context_chars: 512` and `limit: 1`. This adds an excerpt, pinned links and up to two visible citations per document. The page budget counts text and complete quotes in Unicode code points. Check the project, revision and scope of each claim. If the excerpt omits necessary evidence, conflicts with other findings or leaves the scope unclear, read the original using the pinned version. See the [MCP example](design/mcp.md#搜索时取回交接依据).
+
+To verify a document, pass the expected revision from search or a write receipt to `prism_read_document`. A changed page returns `revision_conflict`. A successful read provides a pinned Web link in `url`. For source snapshots use `snapshotUrl` instead of the external source address. The links require a signed-in owner and grant no additional access. Use `referencePath` and `snapshotPath` inside Prism Markdown. Restart a paged read on `cursor_changed` so the evidence stays consistent across chunks.
 
 ## Owner access
 
@@ -69,7 +75,13 @@ Open **Sources** and choose **Add source**. Enter a title and at least one URL, 
 
 Use **Source permissions** to control access to all snapshots and attachments of a source. When restricting document access, review the sources the connection can still read and select any you also want to restrict. Choose **Add snapshot** when the original changes. For file-only sources, duplicate detection checks all files in each snapshot, including retained files. Ordinary links follow the latest snapshot. Citations keep their original snapshot and location. Removing a link preserves the source and its history. Multiline quotations prefer a verbatim match and otherwise recover the original line endings from the snapshot.
 
-Files are stored under `attachments/` in the service data directory. The default limit per uploaded file is 64 MiB. Set `PRISM_MAX_ATTACHMENT_BYTES` to adjust it in bytes. Each document revision or source snapshot can carry up to 16 files, including retained files.
+On the current document, edit or remove one citation at a time, or remove or replace an attachment. In **Add snapshot**, mark files for removal and choose replacements before saving. Earlier versions keep their citations and files. When names repeat, check the position shown next to the filename before removing or replacing it. The owner can trace each file across versions by content and open **Attachment storage** to review usage. The cleanup preview counts unbound and staged files without deleting anything.
+
+Files are stored under `attachments/` in the service data directory. The default limit per uploaded file is 64 MiB. Set `PRISM_MAX_ATTACHMENT_BYTES` to adjust it in bytes. The effective limit is capped at 4 GiB, with at most 8,192 chunks of up to 512 KiB each. Each document revision or source snapshot can carry up to 16 files, including retained files. The reading view shows how many of the 100 citations per revision are in use. You can still link more sources at the limit. If the document and its links changed during loading, click **Retry** and review the updated content.
+
+Open **Backups and checks** to see the latest automatic backup that passed a test restore, its approximate recovery point, free disk space and any failures. Scheduling is off by default. Set `PRISM_BACKUP_DIR` to a private absolute local path separate from data, Web and export directories. A persistent service with an owner then runs backups and checks every 24 hours by default.
+
+The retention preview defaults to seven automatic backups. Only `PRISM_BACKUP_PRUNE=1` enables removal of verified surplus copies created by this service. Manual and pre-upgrade copies stay outside that policy. If the configured backup directory goes missing or changes identity after use, automatic backups to that location stop. Check the mount before resuming. Run `pnpm db:check` to inspect the service database, search index and historical attachments. Run `pnpm db:rehearse <snapshot-folder>` to restore a backup in isolation, check it and discard the temporary copy. Keep a separate protected copy on independent media. See the [scheduling and retention settings](OPERATIONS.md#自动备份与巡检).
 
 Run `pnpm db:backup ./backups` and keep the entire snapshot folder private, including `snapshot.sqlite`, `sha256` and the `attachments/` directory when present. Prism refuses to initialize a new instance in a backup folder or over an existing empty database. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory on a filesystem that supports hard links. Preserve any failed restore directory and retry in a different location. Restored copies require a fresh login and new agent authorizations. Never serve data or backups as static files. See the [operations guide](OPERATIONS.md).
 
@@ -81,7 +93,9 @@ Existing and new write connections with effective edit access can replace one pa
 
 ## Search
 
-Use **Global search** for current documents and sources, including short Chinese phrases and mixed scripts. Space-separated terms must all match. Narrow the results by visible subtree, tag, property or related item. A result links to the matching revision or snapshot and offers a separate link to the latest version.
+Use **Global search** for current documents and sources, including short Chinese phrases and mixed scripts. Prism first looks for all space-separated terms. Narrow the results by visible subtree, tag, property or related item. A result links to the matching revision or snapshot and offers a separate link to the latest version.
+
+If no literal result matches your filters, a Chinese query may return items labeled **Approximate match**. Check the original text. Enable **Strict matching** or pass `strict: true` to `prism_search` to require literal matches and turn off hybrid search.
 
 Text search runs offline. Hybrid search requires both `PRISM_EMBEDDING_URL` and `PRISM_EMBEDDING_MODEL` on the server and an explicit hybrid request. Only a loopback HTTP endpoint at `/v1/embeddings` with a literal IPv4 or IPv6 loopback address and an explicit port is accepted. Prism never downloads a model or falls back to an external provider. When semantic coverage is partial, paging uses the existing index. Run a fresh search to index more passages. See [operations](OPERATIONS.md#检索和本机向量化) for cache and rebuild details.
 
@@ -101,7 +115,7 @@ Attachments default to local storage. An explicit offline migration can switch t
 
 Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [Architecture](ARCHITECTURE.md).
 
-Local regression and Chromium tests passed on Node 26 and 24. [Local verification](PLAN-1.0.0.md#本机评估记录) also covered database upgrades and rollback, isolated HTTPS handoffs, and container restarts and re-creation on Linux ARM64. Check [GitHub Actions](https://github.com/zhengwn/prism/actions) separately for remote CI results.
+The [local verification record](PLAN-1.0.0.md#本机评估记录) lists checks by build. The [browser review](RELEASE-ACCEPTANCE.md#工程和浏览器) distinguishes Chromium, Firefox and WebKit tests from a six-step native Safari smoke test. The [performance baseline](PLAN-1.0.0.md#本机容量基线) describes the synthetic workload and how to repeat the measurements. Check [GitHub Actions](https://github.com/zhengwn/prism/actions) separately for remote CI results.
 
 ## License
 

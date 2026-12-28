@@ -292,6 +292,37 @@ test('document associations can change independently of source permissions and p
   expect(() => sources.grant(library, id, agent, 'write')).toThrow(/inactive/);
 });
 
+test('source ranges and both association directions stay scoped across sparse grants and trash', () => {
+  const { sources, store, library, other, connection, db } = fixture();
+  const ids = Array.from({ length: 205 }, (_, i) => 'item-' + String(i).padStart(3, '0'));
+  const visible = ids.filter((_, i) => i % 3 === 0);
+  store.transaction(() => {
+    for (const id of ids) sources.append(library, snapshot(id), id, 'owner', null);
+    for (const id of visible) sources.grant(library, id, connection.id, 'read');
+    sources.append(other, snapshot(ids[0]!), 'other', 'other', null);
+    sources.associate(other, ids[0]!, 'foreign', true);
+    for (const document of ['B', 'A']) sources.associate(library, ids[0]!, document, true);
+  });
+  for (const [actor, expected] of [[null, ids], [connection.id, visible]] as const) {
+    const found: string[] = [];
+    for (;;) {
+      const page = sources.list(library, actor, '', found.at(-1) ?? null, 17);
+      found.push(...page.map(item => item.id));
+      if (page.length < 17) break;
+    }
+    expect(found).toEqual(expected);
+  }
+  db.prepare("INSERT INTO trash_batches(library_id,root_id,deleted_at) VALUES(?,'A',1)").run(library);
+  expect(sources.documentIds(library, ids[0]!)).toEqual(['B']);
+  expect(sources.documentIds(other, ids[0]!)).toEqual(['foreign']);
+  expect(sources.sourceIds(library, 'A')).toEqual([]);
+  expect([...store.delivery.documentHeads(library)]).toMatchObject([{ id: 'B', sourceIds: [ids[0]] }]);
+  expect([...store.delivery.sourceHeads(other)]).toMatchObject([{ id: ids[0] }]);
+  db.prepare("DELETE FROM trash_batches WHERE library_id=? AND root_id='A'").run(library);
+  expect(sources.documentIds(library, ids[0]!)).toEqual(['A', 'B']);
+  expect(sources.sourceIds(library, 'A')).toEqual([ids[0]]);
+});
+
 test('snapshot sequencing, collectors and relation keys enforce library boundaries and atomic failure', () => {
   const { db, sources, store, library, other, otherAgent, add, document } = fixture();
   const page = snapshot('paper');

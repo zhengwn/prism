@@ -206,10 +206,12 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
       SELECT 1 ${readers} WHERE g.library_id=s.library_id AND g.source_id=s.id AND g.agent_id=$agent
     ))
   )`;
+  // Valid identifiers are nonempty. Keep a range constraint on the source
+  // primary key even on the first page, before checking grants or loading text.
   const list = db.prepare(`${visible} SELECT ${fields}, CASE WHEN $search THEN p.text END AS body FROM visible v
     CROSS JOIN source_snapshots p ON p.library_id=$library AND p.source_id=v.id AND p.version=v.current_version
     ${collector}
-    WHERE $after IS NULL OR v.id>$after ORDER BY v.id`);
+    WHERE v.id>coalesce($after,'') ORDER BY v.id`);
   const duplicate = db.prepare(`${visible} SELECT v.id FROM visible v
     WHERE EXISTS (SELECT 1 FROM source_snapshots p
       WHERE p.library_id=$library AND p.source_id=v.id AND p.identity=$identity)
@@ -238,8 +240,13 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     VALUES (?, ?, ?, ?) ON CONFLICT(library_id, source_id, agent_id) DO UPDATE SET access=excluded.access`);
   const revoke = db.prepare('DELETE FROM source_permissions WHERE library_id=? AND source_id=? AND agent_id=?');
   const linked = 'FROM document_sources s JOIN live_documents d ON d.library_id=s.library_id AND d.id=s.document_id';
-  const documents = db.prepare(`SELECT s.document_id ${linked} WHERE s.library_id=? AND s.source_id=? ORDER BY s.document_id`);
-  const sources = db.prepare(`SELECT s.source_id ${linked} WHERE s.library_id=? AND s.document_id=? ORDER BY s.source_id`);
+  // The document foreign key guarantees existence. Test membership directly
+  // so both lookup directions can stay on their covering association indexes.
+  const live = `FROM document_sources s WHERE s.library_id=? AND NOT EXISTS (
+    SELECT 1 FROM trash_members t WHERE t.library_id=s.library_id AND t.document_id=s.document_id
+  )`;
+  const documents = db.prepare(`SELECT s.document_id ${live} AND s.source_id=? ORDER BY s.document_id`);
+  const sources = db.prepare(`SELECT s.source_id ${live} AND s.document_id=? ORDER BY s.source_id`);
   // Only the visible summaries contribute to the association version. SQLite can
   // obtain octet_length from the record header without loading the text payload.
   const linkedSummaries = db.prepare(`${visible} SELECT ${fields} ${linked}
@@ -339,11 +346,13 @@ export function sourceStore(db: Database, index: (library: string, page: SourceS
     citations(library: string, documentId: string, version: number) {
       return trashed.get(library, documentId) ? [] : citations(library, documentId, version);
     },
-    cite(library: string, documentId: string, version: number, items: Citation[]) {
+    cite(library: string, documentId: string, version: number, items: Citation[], dropped?: string) {
       if (trashed.get(library, documentId)) throw new Error('Missing document');
       for (const [ordinal, item] of items.entries()) {
         cite.run(library, documentId, version, ordinal, item.sourceId, item.snapshot, item.locator, item.quote ?? null);
       }
+      // No insert trigger can observe a source disappearing from the new revision.
+      if (dropped) db.prepare('UPDATE libraries SET source_version=source_version+1 WHERE id=?').run(library);
     },
   };
 }

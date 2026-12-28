@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import type { PageMetadata } from '../../packages/contracts/src/index.js';
+import { Documents } from '../../packages/core/src/index.js';
 import {
   backupStorage, openStorage, rebuildSearchIndex, restoreStorage, upgradeStorage,
 } from '../../packages/database/src/index.js';
+import { searchIndex } from '../../packages/database/src/search.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { schemaThirteen } from './storage-schema.js';
 
@@ -62,6 +64,29 @@ test('FTS matches normalized literal phrases including one or two characters, pu
     const expected = ids.filter(id => normalized(rows[Number(id)]!).includes(normalized(query))).sort();
     expect(index.candidates(library, ids, [], [query]).map(item => item.id), query).toEqual(expected);
   }
+});
+
+test('search folds combining marks once across the detail and streamed candidate paths', async () => {
+  const { document, source, store, index, library } = fixture();
+  const { discovery } = new Documents(store);
+  // NFKC before lowercasing keeps J + caron in two code points. A second
+  // NFKC would combine the resulting lowercase j + caron into a different token.
+  const query = 'J\u030c';
+  const tag = 'T\u0308';
+  for (let i = 0; i < 50; i++) document('report-' + i, '记录', query, { tags: [tag] });
+  document('other', '记录', 'ǰ', { tags: ['ẗ'] });
+  expect(index.candidates(library, ['other', 'report-0'], [], [query])).toEqual([{ kind: 'document', id: 'report-0' }]);
+  const first = await discovery.run('owner', { query, tag, limit: 50 });
+  expect(first.total).toBe(50);
+  expect(first.items[0]).toMatchObject({ snippet: query, anchorId: expect.any(String) });
+  expect((await discovery.run('owner', { query, rootId: 'report-0' })).total).toBe(1);
+  source('report-0', query);
+  const mixed = await discovery.run('owner', { query, limit: 50 });
+  expect(mixed.total).toBe(51);
+  expect(mixed.items).toEqual(first.items);
+  expect(await discovery.run('owner', { query, cursor: mixed.next })).toMatchObject({
+    items: [{ kind: 'source', id: 'report-0', snippet: query }],
+  });
 });
 
 test('phrases can match distinct authorized fields without exposing internal routes or crossing field boundaries', () => {
@@ -127,6 +152,102 @@ test('a visible ID projection excludes other libraries, revoked sources and tras
   expect(index.candidates(library, [], [], [])).toEqual([]);
 });
 
+test('whole-kind owner searches distinguish an empty selection from all live heads in this library', () => {
+  const { document, source, store, library, index } = fixture();
+  document('same', '离线 ＡＩ');
+  source('same', 'AI 离线');
+  document('removed', '离线 AI');
+  source('later', '离线 AI');
+  document('same', '离线 AI 另一库', '', {}, 1, undefined, 'other');
+  source('foreign', '离线 AI 另一库', 1, 'other');
+  store.trash.move(library, 'removed', 1);
+  const page = { kind: 'document', id: 'same' };
+  const first = { kind: 'source', id: 'later' };
+  const second = { kind: 'source', id: 'same' };
+  for (const terms of [[], ['离线', 'ai']]) {
+    expect(index.candidates(library, null, null, terms)).toEqual([page, first, second]);
+    expect(index.candidates(library, null, [], terms)).toEqual([page]);
+    expect(index.candidates(library, [], null, terms)).toEqual([first, second]);
+    expect(index.candidates(library, null, ['same', 'same'], terms)).toEqual([page, second]);
+    expect(index.candidates(library, ['removed'], null, terms)).toEqual([first, second]);
+  }
+  expect(index.candidates(library, null, null, ['另一库'])).toEqual([]);
+});
+
+test('owner FTS checks only matching current versions for rare or absent terms', () => {
+  const { db, document, source, library } = fixture();
+  for (let i = 0; i < 20; i++) {
+    document('page-' + i, '记录');
+    source('paper-' + i, '记录');
+  }
+  document('same', '记录', '唯一');
+  source('same', '记录 唯一');
+  // Observe head reads in this connection only, without timing the query.
+  let reads = 0;
+  db.function('observe', version => { reads++; return version; });
+  db.exec(`CREATE TEMP VIEW live_documents AS
+      SELECT library_id,id,parent_id,observe(current_version) AS current_version FROM main.live_documents;
+    CREATE TEMP VIEW sources AS
+      SELECT library_id,id,observe(current_version) AS current_version FROM main.sources;`);
+  const index = searchIndex(db);
+  expect(index.candidates(library, null, null, ['未收录'])).toEqual([]);
+  expect(reads).toBe(0);
+  expect(index.candidates(library, null, null, ['唯一'])).toEqual([
+    { kind: 'document', id: 'same' }, { kind: 'source', id: 'same' },
+  ]);
+  expect(reads).toBe(2);
+  expect(index.candidates(library, null, null, ['记录'])).toHaveLength(42);
+});
+
+test('FTS scans separate consecutive grants at gaps and skip stale postings in either scope', () => {
+  const { db, document, source, library, index } = fixture();
+  document('z', '记录');
+  source('z', '记录');
+  document('hidden', '记录');
+  source('a', '记录');
+  document('a', '记录');
+  source('stale', '记录');
+  document('stale', '记录');
+  document('m', '记录');
+  db.prepare("UPDATE search_rows SET version=2 WHERE library_id=? AND target_id='stale'").run(library);
+  const documents = ['m', 'z', 'm', 'a', 'stale'];
+  const sources = ['z', 'stale', 'a', 'z'];
+  const expected = [
+    { kind: 'document', id: 'a' }, { kind: 'document', id: 'm' }, { kind: 'document', id: 'z' },
+    { kind: 'source', id: 'a' }, { kind: 'source', id: 'z' },
+  ];
+  expect(index.candidates(library, documents, sources, ['记录'])).toEqual(expected);
+  expect(index.candidates(library, documents, null, ['记录'])).toEqual(expected);
+  expect(index.candidates(library, [], [], ['记录'])).toEqual([]);
+});
+
+test('owner field candidates use masked metadata and retain exact comparison and original snippets', async () => {
+  const { document, store, index } = fixture();
+  const { discovery } = new Documents(store);
+  // Lowercasing a truncated prefix would produce a final sigma at the boundary.
+  const prefix = '🍃' + 'Ａ'.repeat(62) + 'ΣB';
+  const value = prefix + ' ㍿🍃 "OR"';
+  for (const [id, suffix] of [['selected', ''], ['longer', '!']] as const) {
+    document(id, '记录', '原文', {
+      tags: ['#doc/hidden'], properties: [{ name: 'Ｃ＋＋', state: 'value', value: value + suffix }],
+    });
+  }
+  document('body', '记录', '#unavailable C++ ' + value);
+  document('shorter', '记录', '', {
+    tags: ['#doc/hidden'], properties: [{ name: 'Ｃ＋＋', state: 'value', value: '🍃' + 'Ａ'.repeat(62) }],
+  });
+  const metadata = vi.spyOn(index, 'metadata');
+  const filters = { tag: '#unavailable', property: { name: 'C++', value: value.normalize('NFKC') } };
+  expect(await discovery.run('owner', filters)).toMatchObject({
+    total: 1, items: [{ id: 'selected', field: 'property', snippet: value }],
+  });
+  expect(metadata.mock.calls[0]![1]).toEqual(['longer', 'selected']);
+  expect(await discovery.run('owner', { ...filters, query: '原文' })).toMatchObject({
+    total: 1, items: [{ id: 'selected', field: 'body', snippet: '原文' }],
+  });
+  expect((await discovery.run('owner', { tag: '#doc/hidden' })).total).toBe(0);
+});
+
 test('head changes, clears and restores replace matches atomically, preserving older revision contents', () => {
   const { document, source, store, library, index, db } = fixture();
   document('atlas', '旧标题', '首版', { tags: ['首发'] });
@@ -148,6 +269,51 @@ test('head changes, clears and restores replace matches atomically, preserving o
   expect(find('第二版')).toEqual([]);
   expect(find('首发')).toEqual([{ kind: 'document', id: 'atlas' }]);
   expect(store.read(library, 'atlas', 2)?.markdown).toBe('第二版');
+});
+
+test('a metadata-only search uses the same revision for titles, filters and the continuation', async () => {
+  const { dir, document } = fixture();
+  document('atlas', 'First', '', { tags: ['Draft'] });
+  document('beta', 'Other', '', { tags: ['Draft'] });
+  const reader = openStorage(dir, { create: false });
+  onTestFinished(() => reader.close());
+  const { discovery } = new Documents(reader.documents);
+  const index = reader.documents.searchIndex;
+  const metadata = index.metadata;
+  vi.spyOn(index, 'metadata').mockImplementationOnce((...args) => {
+    document('atlas', 'Second', '', { tags: ['DRAFT', 'Released'] }, 2);
+    return metadata(...args);
+  });
+  const request = { tag: 'Draft', limit: 1 };
+  const first = await discovery.run('owner', request);
+  expect(first).toMatchObject({ total: 2, items: [{ title: 'First', version: 1, snippet: 'Draft' }] });
+  await expect(discovery.run('owner', { ...request, cursor: first.next })).rejects.toThrow('cursor_changed');
+  expect(await discovery.run('owner', { tag: 'Released' })).toMatchObject({
+    items: [{ title: 'Second', version: 2, snippet: 'Released' }],
+  });
+});
+
+test('a filtered body match keeps its original snippet and anchor across a parallel edit and removal', async () => {
+  const { dir, document, store, library } = fixture();
+  document('atlas', 'Report', 'Original text', { tags: ['Draft'] });
+  const reader = openStorage(dir, { create: false });
+  onTestFinished(() => reader.close());
+  const { discovery } = new Documents(reader.documents);
+  const { read, references } = reader.documents;
+  vi.spyOn(reader.documents, 'read').mockImplementationOnce((...args) => {
+    document('atlas', 'Report', 'Updated text', {}, 2);
+    return read(...args);
+  });
+  const anchors = references.anchors;
+  vi.spyOn(references, 'anchors').mockImplementationOnce((...args) => {
+    store.trash.move(library, 'atlas', 1);
+    return anchors(...args);
+  });
+  const request = { query: 'text', tag: 'Draft' };
+  expect(await discovery.run('owner', request)).toMatchObject({
+    items: [{ version: 1, snippet: 'Original text', anchorId: expect.any(String) }],
+  });
+  expect((await discovery.run('owner', request)).total).toBe(0);
 });
 
 test('vector cache is immutable per library, model and digest, with no source text column', () => {

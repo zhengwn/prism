@@ -1,23 +1,29 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
-import { sourceLimits, type Attachment, type UploadStatus } from '@prism/contracts';
-import type { AgentSession } from './agents.js';
+import {
+  maxUploadBytes, sourceLimits, type Attachment, type AttachmentInventory, type AttachmentUse, type AttachmentUses, type UploadStatus,
+} from '@prism/contracts';
+import { ownerLibrary, type Actor } from './access.js';
 import { AgentError } from './agents.js';
-import { checked, type ObjectBackend } from './delivery.js';
-import type { DocumentStore } from './documents.js';
-import { identifier, PageError } from './page-input.js';
-import { Visibility } from './tree.js';
+import { checked, type DeliveryStore, type ObjectBackend } from './delivery.js';
+import type { PageStore } from './page-store.js';
+import { fields, identifier, identifiers, pageLimit, positiveParam, PageError } from './page-input.js';
+import { Visibility, type VisibilityStore } from './visibility.js';
 
 type Kind = 'source' | 'document';
-type Actor = string | AgentSession;
 type Target = { kind: Kind; targetId: string; version: number; file: Attachment };
 export interface AttachmentStore {
-  bind(library: string, kind: Kind, id: string, version: number, copyFrom: number | null, files: Attachment[]): void;
+  bind(library: string, kind: Kind, id: string, version: number, copyFrom: number | null, files: Attachment[], removedIds?: string[]): void;
   list(library: string, kind: Kind, id: string, version: number): Attachment[];
   get(library: string, id: string): Target | undefined;
   writeChunk(key: string, offset: number, bytes: Uint8Array): void;
   finish(key: string, size: number, sha256: string): void;
   discard(key: string): void;
   read(file: Attachment, offset: number, length: number): Uint8Array;
+}
+
+export interface InventoryStore {
+  scan(library: string): Promise<AttachmentInventory>;
+  uses(library: string, attachmentId: string, after: number, limit: number): AttachmentUse[] | undefined;
 }
 
 type Upload = {
@@ -35,17 +41,25 @@ function badge(actor: Actor) {
 }
 
 export function uploadIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > sourceLimits.files || new Set(value).size !== value.length) {
-    throw new PageError('invalid');
-  }
-  return value.map(identifier);
+  return value === undefined ? [] : identifiers(value, sourceLimits.files);
+}
+
+export function removalIds(value: unknown) {
+  const ids = uploadIds(value);
+  if (value !== undefined && !ids.length) throw new PageError('invalid');
+  return ids;
 }
 
 function checkRange(file: Attachment, offset: number, length: number) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size
       || !Number.isSafeInteger(length) || length < 1 || length > sourceLimits.chunkBytes) throw new PageError('invalid');
 }
+
+type AttachmentDependencies = VisibilityStore & Pick<PageStore, 'transaction' | 'snapshot' | 'library' | 'summaries'> & {
+  attachments: AttachmentStore;
+  inventory: InventoryStore;
+  delivery: Pick<DeliveryStore, 'read' | 'generation' | 'target'>;
+};
 
 export class Attachments {
   // Retain at most one verified object for a sequential MCP transfer. Every chunk still checks live access.
@@ -54,9 +68,14 @@ export class Attachments {
   private readonly receipts = new Map<string, Receipt>();
   private committing: Set<string> | undefined;
 
-  constructor(private readonly store: DocumentStore, readonly maxBytes: number = sourceLimits.fileBytes,
+  readonly maxBytes: number;
+
+  constructor(private readonly store: AttachmentDependencies,
+      maxBytes: number = sourceLimits.fileBytes,
       private readonly backend?: ObjectBackend) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid maximum attachment size.');
+    // Existing deployments may have a higher configured ceiling. Advertise and enforce the same effective limit.
+    this.maxBytes = Math.min(maxBytes, maxUploadBytes);
   }
 
   private discard(id: string, upload: Upload) {
@@ -136,14 +155,18 @@ export class Attachments {
         throw new PageError('limited');
       }
       upload = { name, size, key: randomUUID(), offset: 0, hash: createHash('sha256'), chunks: new Map(), touched: now };
-      this.pending.set(key, upload);
     }
     if (upload.name !== name || upload.size !== size) throw new PageError('request_reused');
     const checksum = createHash('sha256').update(bytes).digest('hex');
     if (upload.chunks.has(offset)) {
       if (upload.chunks.get(offset) !== checksum) throw new PageError('request_reused');
     } else {
-      if (offset !== upload.offset || upload.sha256 || upload.chunks.size >= 8192) throw new PageError('invalid');
+      if (offset !== upload.offset || upload.sha256) throw new PageError('invalid');
+      // Reject a short chunk before it makes completion impossible. The caller
+      // can retry at the same offset with enough bytes to fit the remaining slots.
+      const slots = sourceLimits.chunks - upload.chunks.size - 1;
+      if (size - offset - bytes.length > slots * sourceLimits.chunkBytes) throw new PageError('too_large');
+      if (!upload.chunks.size) this.pending.set(key, upload);
       try {
         this.store.attachments.writeChunk(upload.key, offset, bytes);
         upload.hash.update(bytes);
@@ -208,19 +231,57 @@ export class Attachments {
     });
   }
 
-  bind(actor: Actor, library: string, kind: Kind, target: string, version: number, from: number | null, ids: string[]) {
+  retained(library: string, kind: Kind, target: string, from: number, removed: string[]) {
+    const previous = this.store.attachments.list(library, kind, target, from);
+    const retained = previous.filter(file => !removed.includes(file.id));
+    if (previous.length - retained.length !== removed.length) throw new PageError('invalid');
+    return retained;
+  }
+
+  bind(actor: Actor, library: string, kind: Kind, target: string, version: number, from: number | null, ids: string[],
+      removed: string[] = []) {
     const files = this.prepared(actor, ids);
-    if (from && files.length && this.store.attachments.list(library, kind, target, from).length + files.length > sourceLimits.files) {
-      throw new PageError('too_large');
+    if (from && (files.length || removed.length)) {
+      const retained = this.retained(library, kind, target, from, removed);
+      if (retained.length + files.length > sourceLimits.files) throw new PageError('too_large');
     }
     try {
-      this.store.attachments.bind(library, kind, target, version, from, files);
+      this.store.attachments.bind(library, kind, target, version, from, files, removed);
     } catch {
       throw new PageError('attachment_unavailable');
     }
   }
 
+  async inventory(actor: Actor): Promise<AttachmentInventory> {
+    const library = ownerLibrary(this.store, actor);
+    try {
+      return await this.store.inventory.scan(library);
+    } catch {
+      throw new PageError('attachment_unavailable');
+    }
+  }
+
+  uses(actor: Actor, id: string, query: Record<string, unknown> = {}): AttachmentUses {
+    const library = ownerLibrary(this.store, actor);
+    const { limit, after } = fields(query, ['after', 'limit']);
+    const count = pageLimit(limit);
+    const cursor = after === undefined ? 0 : positiveParam(after);
+    const { generation, items } = this.store.snapshot(() => ({
+      generation: this.store.delivery.generation(),
+      items: this.store.inventory.uses(library, identifier(id), cursor, count + 1),
+    }));
+    if (!items) throw new PageError('missing');
+    const more = items.length > count;
+    if (more) items.pop();
+    return { generation, items, next: more ? items.at(-1)!.seq : null };
+  }
+
   file(actor: Actor, id: string) {
+    // Resolve the path and current revision binding together. File I/O stays outside this snapshot.
+    return this.store.snapshot(() => this.resolveFile(actor, id));
+  }
+
+  private resolveFile(actor: Actor, id: string) {
     const identity = typeof actor === 'string' ? { owner: actor } : actor.authorize();
     const library = this.store.library(identity.owner);
     if (!library) throw new PageError('missing');
@@ -230,9 +291,9 @@ export class Attachments {
       if (target.kind === 'source') {
         if (this.store.sources.access(library, target.targetId, identity.id) === 'none') throw new PageError('missing');
       } else {
-        const visibility = new Visibility(this.store.tree.topology(library, identity.id), identity.access);
+        const visibility = Visibility.forAgent(this.store, library, identity.id, identity.access);
         visibility.access(target.targetId);
-        const page = this.store.read(library, target.targetId);
+        const [page] = this.store.summaries(library, [target.targetId]);
         if (!page || !this.store.attachments.list(library, 'document', page.id, page.version).some(a => a.id === id)) {
           throw new PageError('missing');
         }
@@ -253,14 +314,14 @@ export class Attachments {
         remote = undefined;
       }
     }
-    return (offset: number, length: number) => this.slice(actor, id, offset, length, remote);
+    return (offset: number, length: number) => this.slice(this.file(actor, id), offset, length, remote);
   }
 
   async range(actor: Actor, id: string, offset: number, length: number) {
     const target = this.file(actor, id);
     checkRange(target, offset, length);
     const backend = this.activeBackend();
-    if (!backend) return this.read(actor, id, offset, length);
+    if (!backend) return this.slice(target, offset, length);
     const previous = this.transfer;
     let bytes: Uint8Array;
     if (offset > 0 && previous?.id === id && previous.digest === target.sha256 && previous.until > Date.now()) {
@@ -269,17 +330,16 @@ export class Attachments {
       try { bytes = checked(target, await backend.get(target)); }
       catch { return this.read(actor, id, offset, length); }
     }
-    const result = this.slice(actor, id, offset, length, bytes);
+    const result = this.slice(this.file(actor, id), offset, length, bytes);
     this.transfer = result.next === null ? undefined : { id, digest: target.sha256, until: Date.now() + 30_000, bytes };
     return result;
   }
 
   read(actor: Actor, id: string, offset: number, length: number) {
-    return this.slice(actor, id, offset, length);
+    return this.slice(this.file(actor, id), offset, length);
   }
 
-  private slice(actor: Actor, id: string, offset: number, length: number, remote?: Uint8Array) {
-    const file = this.file(actor, id);
+  private slice(file: Attachment, offset: number, length: number, remote?: Uint8Array) {
     checkRange(file, offset, length);
     try {
       const bytes = remote ? remote.subarray(offset, offset + length)

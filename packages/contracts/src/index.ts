@@ -42,6 +42,8 @@ export * from './references.js';
 export * from './templates.js';
 
 export * from './sources.js';
+export * from './attachment-inventory.js';
+export * from './maintenance.js';
 
 export * from './search.js';
 

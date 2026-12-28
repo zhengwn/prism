@@ -401,6 +401,65 @@ test('editing after a lost creation response reconciles the existing page instea
   await expect(page.getByRole('navigation').getByText('只创建一篇', { exact: true })).toHaveCount(1);
 });
 
+for (const clash of [false, true]) {
+  test('a lost creation reconciles with a later revision when local tags ' + (clash ? 'also changed' : 'are unchanged'),
+    async ({ page, library, context }) => {
+      await page.goto(library.url + '/#new');
+      await page.getByLabel('文档标题').fill(' 初稿 ');
+      await page.getByText('属性与标签', { exact: true }).click();
+      const tags = page.getByLabel('标签', { exact: true });
+      await tags.fill('初始标签');
+      await button(page, '添加属性').click();
+      await page.getByLabel('属性名称 1').fill(' 平台 ');
+      await button(page, 'Markdown 源码').click();
+      const body = page.getByLabel('文档正文');
+      await body.fill('初始正文');
+      const requests: string[] = [];
+      let created = '';
+      await page.route(library.url + '/api/v1/documents', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        requests.push(route.request().postDataJSON().requestId);
+        if (requests.length > 1) return route.continue();
+        created = (await (await route.fetch()).json()).id;
+        await route.abort();
+      });
+      await button(page, '保存').click();
+      await expect(page.getByRole('alert')).toContainText('重新保存');
+      const other = await context.newPage();
+      await edit(other, library, library.read(created));
+      await other.getByLabel('文档标题').fill('新版标题');
+      await other.getByText('属性与标签', { exact: true }).click();
+      await other.getByLabel('标签', { exact: true }).fill('新版标签');
+      await other.getByLabel('属性状态 1').selectOption('unverified');
+      await button(other, '保存').click();
+      await expect(other.getByText(/更新 · 第 2 版$/)).toBeVisible();
+
+      if (clash) await tags.fill('本地标签');
+      await body.fill('本地修正');
+      if (clash) {
+        await page.route(library.url + '/api/v1/documents/' + created + '/revisions/1', route => route.abort(), { times: 1 });
+        await button(page, '保存').click();
+        await expect(page.getByRole('alert')).toContainText('重新保存');
+        await expect(body).toHaveValue('本地修正');
+      }
+      await button(page, '保存').click();
+      await expect(page.getByRole('alert')).toContainText('上次新建已成功');
+      expect(new Set(requests).size).toBe(1);
+      const rebase = button(page, '基于最新版继续编辑');
+      if (clash) {
+        await expect(rebase).toBeDisabled();
+        await page.getByRole('radio', { name: '我的草稿' }).check();
+      }
+      await rebase.click();
+      await button(page, '保存').click();
+      await expect(page.getByText(/更新 · 第 3 版$/)).toBeVisible();
+      expect(library.read(created)).toMatchObject({
+        version: 3, title: '新版标题', tags: [clash ? '本地标签' : '新版标签'], markdown: '本地修正',
+        properties: [{ name: '平台', state: 'unverified' }],
+      });
+    });
+}
+
 test('merging body-only edits keeps remote metadata and a tags collision needs an explicit choice', async ({ page, library, context }) => {
   const doc = library.add('并发修订', '初稿。');
   const other = await context.newPage();

@@ -228,6 +228,29 @@ test('concurrent edits require a fresh review and an uncertain response retries 
   expect(skills.list(a.session).items).toEqual([]);
 });
 
+test('a mismatched skill receipt cannot discard a draft or cause a second write', async ({ page, library }) => {
+  const { docs: { skills }, owner, url } = library;
+  const { id } = skills.write(owner, null, { ...entry(), action: 'draft' });
+  await page.goto(url + '/#skills/' + id);
+  await button(page, '编辑规则').click();
+  await field(page, '规则正文').fill('新草稿');
+  const sent: (string | null)[] = [];
+  await page.route('**/api/v1/skills/' + id, async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    sent.push(route.request().postData());
+    if (sent.length > 1) return route.continue();
+    const saved = await route.fetch();
+    await route.fulfill({ status: 200, json: { ...await saved.json(), version: 1 } });
+  });
+  await button(page, '保存草稿').click();
+  await expect(page.getByRole('alert')).toContainText('未能确认提交结果');
+  await expect(field(page, '规则正文')).toHaveValue('新草稿');
+  await button(page, '重试提交').click();
+  await expect(revision(page)).toHaveValue('2');
+  expect(sent).toEqual([sent[0], sent[0]]);
+  expect(skills.detail(owner, id).versions).toHaveLength(2);
+});
+
 test('stale downloads fail closed after replacement or disable', async ({ page, library }) => {
   const { docs: { skills }, owner, a, url } = library;
   const { id } = skills.write(owner, null, { ...entry(), action: 'publish', agentIds: [a.id] });

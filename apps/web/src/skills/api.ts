@@ -1,4 +1,5 @@
 import type { SkillChange, SkillDetail, SkillEntry, SkillList } from '@prism/contracts';
+import { apiFetch, matchesRevision, requireSuccess } from '@/lib/request';
 
 export type Agent = { id: string; name: string };
 export class SkillError extends Error {
@@ -6,17 +7,8 @@ export class SkillError extends Error {
 }
 
 async function request(path: string, signal: AbortSignal, change?: SkillChange) {
-  const response = await fetch('/api/v1/skills' + path, {
-    cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    ...(change && {
-      method: path ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
-      body: JSON.stringify(change),
-    }),
-  });
-  if (response.status === 401) throw new SkillError('expired');
-  if (!response.ok) throw new SkillError((await response.json()).error);
+  const response = await apiFetch('/skills' + path, { signal, body: change, method: path ? 'PATCH' : 'POST' });
+  await requireSuccess(response, SkillError);
   return response;
 }
 
@@ -40,7 +32,9 @@ export async function skillAgents(signal: AbortSignal): Promise<Agent[]> {
 }
 
 export async function saveSkill(id: string | undefined, input: SkillChange, signal: AbortSignal): Promise<SkillEntry> {
-  return (await request(id ? path(id) : '', signal, input)).json();
+  const saved: SkillEntry = await (await request(id ? path(id) : '', signal, input)).json();
+  if (!matchesRevision(saved, id, input.baseVersion + 1) || saved.action !== input.action) throw new SkillError('unavailable');
+  return saved;
 }
 
 export async function downloadSkill(id: string, release: number, signal: AbortSignal) {

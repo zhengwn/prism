@@ -1,130 +1,20 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { ownerLibrary, type Actor } from './access.js';
+import { createHmac, randomBytes } from 'node:crypto';
 import {
-  pageSettings, filterDocumentTargets, type AgentAccess, type AgentScope, type DocumentRef, type EffectiveAccess, type MovePreview, type PagePermissions,
-  type PageSetting, type TreeResult,
+  pageSettings, type AgentAccess, type AgentScope, type DocumentRef, type EffectiveAccess, type MovePreview, type PagePermissions,
+  type TreeResult,
 } from '@prism/contracts';
-import { AgentError, cappedAccess, type AgentSession } from './agents.js';
-import type { DocumentStore } from './documents.js';
-import { identifier, PageError } from './page-input.js';
+import { AgentError, cappedAccess } from './agents.js';
+import type { PageStore } from './page-store.js';
+import type { AttachmentStore } from './attachments.js';
+import type { SourceStore } from './sources.js';
+import type { SkillStore } from './skills.js';
+import type { TemplateStore } from './templates.js';
+import { Hierarchy, privatePage, resolve, type TreeStore, type Permission, type NamedNode, type Rule, type Snapshot } from './visibility.js';
+import { fields, identifier, identifiers, listInput, PageError, positive } from './page-input.js';
+import { once, type WriteStore } from './requests.js';
 
-type Node = { id: string; parentId: string | null };
-type NamedNode = Node & { title: string; version: number };
-type Rule = Exclude<PageSetting, 'inherit'>;
-type Assignment = { documentId: string; agentId: string; setting: Rule };
-type Snapshot = {
-  treeVersion: number;
-  nodes: NamedNode[];
-  agents: { id: string; name: string; access: AgentAccess; suggestOnly?: true }[];
-  rules: Assignment[];
-};
-export interface TreeStore {
-  topology(library: string, agentId: string): (Node & { setting: Rule | null })[];
-  snapshot(library: string): Snapshot;
-  version(library: string): number;
-  setPermission(library: string, id: string, agentId: string, setting: PageSetting): void;
-  move(library: string, id: string, parentId: string | null): void;
-  replay(library: string, request: string): { fingerprint: string; result: string } | undefined;
-  record(library: string, request: string, fingerprint: string, result: string): void;
-}
-
-type Permission = { source: string | null; access: EffectiveAccess };
-const privatePage: Permission = { source: null, access: 'none' };
 const rank = { none: 0, read: 1, create: 2, write: 3 };
-
-function resolve(inherited: Permission, cap: AgentAccess, id: string, rule?: Rule | null): Permission {
-  if (!rule) return inherited;
-  return { source: id, access: rule === 'write' ? cap : rule };
-}
-
-function addChild(children: Map<string | null, string[]>, parent: string | null, id: string) {
-  const siblings = children.get(parent);
-  if (siblings) siblings.push(id);
-  else children.set(parent, [id]);
-}
-
-class Hierarchy<T extends Node> {
-  readonly nodes = new Map<string, T>();
-  readonly children = new Map<string | null, string[]>();
-
-  constructor(rows: T[]) {
-    for (const node of rows) {
-      this.nodes.set(node.id, node);
-      addChild(this.children, node.parentId, node.id);
-    }
-  }
-
-  // Parent-first even after moving an older document under a newer one.
-  branch(root: string | null) {
-    const order = root === null ? [...this.children.get(null) ?? []] : [root];
-    for (const id of order) {
-      for (const child of this.children.get(id) ?? []) order.push(child);
-      if (order.length > this.nodes.size) throw new Error('Invalid document hierarchy');
-    }
-    return order;
-  }
-}
-
-// Build a projection from IDs and rules only. Fetch titles and content only for permitted IDs.
-export class Visibility {
-  private readonly visible = new Map<string, AgentAccess>();
-  private readonly children = new Map<string | null, string[]>();
-
-  // Independent source grants are checked only for routes encountered in this operation.
-  static forAgent(store: DocumentStore, library: string, agent: string, cap: AgentAccess) {
-    const readable = new Map<string, boolean>();
-    return new Visibility(store.tree.topology(library, agent), cap, id => {
-      if (!readable.has(id)) readable.set(id, store.sources.access(library, id, agent) !== 'none');
-      return readable.get(id)!;
-    });
-  }
-
-  constructor(rows: ReturnType<TreeStore['topology']>, cap: AgentAccess, private readonly sourceAllowed?: (id: string) => boolean) {
-    const tree = new Hierarchy(rows);
-    for (const id of tree.branch(null)) {
-      const node = tree.nodes.get(id)!;
-      const parent = node.parentId && this.visible.get(node.parentId);
-      const inherited = parent ? { source: node.parentId, access: parent } : privatePage;
-      const { access } = resolve(inherited, cap, id, node.setting);
-      if (access !== 'none') this.visible.set(id, access);
-    }
-    // Preserve creation order. An explicitly reopened branch has no visible parent.
-    for (const { id, parentId } of rows) {
-      if (this.visible.has(id)) addChild(this.children, this.parent(parentId), id);
-    }
-  }
-
-  access(id: string) {
-    const access = this.visible.get(id);
-    if (!access) throw new PageError('missing');
-    return access;
-  }
-
-  parent(id: string | null) {
-    return id !== null && this.visible.has(id) ? id : null;
-  }
-
-  text(value: string) {
-    return filterDocumentTargets(value, id => this.visible.has(id), this.sourceAllowed);
-  }
-
-  hasChildren(id: string) { return this.children.has(id); }
-
-  list(parent: string | null, cursor: string | null, limit: number) {
-    if (parent !== null) this.access(parent);
-    const ids = this.children.get(parent) ?? [];
-    const start = cursor === null ? 0 : ids.indexOf(cursor) + 1;
-    if (cursor && !start) throw new PageError('missing');
-    return ids.slice(start, start + limit);
-  }
-
-  candidates(root: string | undefined) {
-    if (root === undefined) return [...this.visible.keys()];
-    this.access(root);
-    const ids = [root];
-    for (const id of ids) for (const child of this.children.get(id) ?? []) ids.push(child);
-    return ids;
-  }
-}
 
 function ref(node: NamedNode): DocumentRef {
   return { id: node.id, title: node.title };
@@ -223,26 +113,21 @@ class OwnerTree extends Hierarchy<NamedNode> {
   }
 }
 
-function input(body: unknown, keys: string[]) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)
-      || Object.keys(body).some(k => !keys.includes(k))) throw new PageError('invalid');
-  return body as Record<string, unknown>;
-}
-
 function parent(value: unknown) {
   return value === null ? null : identifier(value);
 }
 
+type TreeDependencies = WriteStore & Pick<PageStore, 'snapshot'> & {
+  tree: Pick<TreeStore, 'snapshot' | 'version' | 'move' | 'scope' | 'setPermission'>;
+  sources: Pick<SourceStore, 'head' | 'sourceIds' | 'citations' | 'access' | 'grantsFor' | 'grants' | 'version' | 'grant'>;
+  attachments: Pick<AttachmentStore, 'list'>;
+  templates: Pick<TemplateStore, 'list'>;
+  skills: Pick<SkillStore, 'list'>;
+};
+
 export class DocumentTree {
   private readonly signingKey = randomBytes(32);
-  constructor(private readonly store: DocumentStore) {}
-
-  private library(actor: string | AgentSession) {
-    if (typeof actor !== 'string') throw new AgentError('forbidden');
-    const library = this.store.library(actor);
-    if (!library) throw new PageError('missing');
-    return library;
-  }
+  constructor(private readonly store: TreeDependencies) {}
 
   private withSources(library: string, tree: OwnerTree): PagePermissions {
     const sources = this.store.sources;
@@ -262,35 +147,42 @@ export class DocumentTree {
     return result;
   }
 
-  permissions(actor: string | AgentSession, id: string, includeSources = true) {
-    const library = this.library(actor);
-    const tree = new OwnerTree(this.store.tree.snapshot(library), identifier(id));
-    return includeSources ? this.withSources(library, tree) : tree.permissions();
+  permissions(actor: Actor, id: string, includeSources = true) {
+    // A descendant can change its cited sources without changing this page or the tree version.
+    return this.store.snapshot(() => {
+      const library = ownerLibrary(this.store, actor);
+      const tree = new OwnerTree(this.store.tree.snapshot(library), identifier(id));
+      return includeSources ? this.withSources(library, tree) : tree.permissions();
+    });
   }
 
-  agentScope(actor: string | AgentSession, agentId: string): AgentScope {
-    const library = this.library(actor);
-    const state = this.store.tree.snapshot(library);
-    const agent = state.agents.find(item => item.id === agentId);
+  agentScope(actor: Actor, agentId: string): AgentScope {
+    return this.store.snapshot(() => this.scopeSnapshot(ownerLibrary(this.store, actor), agentId));
+  }
+
+  private scopeSnapshot(library: string, agentId: string): AgentScope {
+    const agent = this.store.tree.scope(library, agentId);
     if (!agent) throw new AgentError('missing');
 
     // Each explicit rule starts a group. Count inherited pages only up to the next
     // exception, including branches reopened below a hidden parent.
-    const rules = new Map(state.rules.filter(rule => rule.agentId === agentId).map(rule => [rule.documentId, rule.setting]));
-    const tree = new Hierarchy(state.nodes);
+    const tree = new Hierarchy(agent.nodes);
     const levels = new Map<string, Permission>();
     const groups = new Map<string, AgentScope['documents'][number]>();
     let visibleDocuments = 0;
     for (const id of tree.branch(null)) {
       const node = tree.nodes.get(id)!;
       const parent = node.parentId === null ? privatePage : levels.get(node.parentId)!;
-      const level = resolve(parent, agent.access, id, rules.get(id));
+      const { rule } = node;
+      // Every omitted child is a leaf inheriting this node's effective level.
+      const leaves = node.children - (tree.children.get(id)?.length ?? 0);
+      const level = resolve(parent, agent.access, id, rule?.setting);
       levels.set(id, level);
-      if (level.access !== 'none') visibleDocuments++;
-      if (level.source === id) {
-        groups.set(id, { ...ref(node), access: level.access, following: 0,
+      if (level.access !== 'none') visibleDocuments += leaves + 1;
+      if (rule) {
+        groups.set(id, { id, title: rule.title, access: level.access, following: leaves,
           entry: parent.access === 'none' && level.access !== 'none' });
-      } else if (level.source) groups.get(level.source)!.following++;
+      } else if (level.source) groups.get(level.source)!.following += leaves + 1;
     }
     return {
       agentId, visibleDocuments, documents: [...groups.values()],
@@ -347,46 +239,38 @@ export class DocumentTree {
     return { ...preview, previewToken };
   }
 
-  preview(actor: string | AgentSession, id: string, body: unknown) {
-    const library = this.library(actor);
-    const { parentId } = input(body, ['parentId']);
-    return this.signedPreview(library, new OwnerTree(this.store.tree.snapshot(library), identifier(id)), parent(parentId));
+  preview(actor: Actor, id: string, body: unknown) {
+    return this.store.snapshot(() => {
+      const library = ownerLibrary(this.store, actor);
+      const { parentId } = fields(body, ['parentId']);
+      return this.signedPreview(library, new OwnerTree(this.store.tree.snapshot(library), identifier(id)), parent(parentId));
+    });
   }
 
-  apply(actor: string | AgentSession, id: string, action: 'permissions' | 'move', body: unknown): TreeResult {
-    const library = this.library(actor);
+  apply(actor: Actor, id: string, action: 'permissions' | 'move', body: unknown): TreeResult {
+    const library = ownerLibrary(this.store, actor);
     identifier(id);
     const moving = action === 'move';
-    const fields = moving ? ['parentId', 'previewToken', 'acceptExpansion'] : ['agentId', 'setting'];
-    const data = input(body, ['requestId', 'treeVersion', 'baseVersion', ...fields,
+    const changeFields = moving ? ['parentId', 'previewToken', 'acceptExpansion'] : ['agentId', 'setting'];
+    const data = fields(body, ['requestId', 'treeVersion', 'baseVersion', ...changeFields,
       ...(!moving ? ['sourceVersion', 'syncSourceIds'] : [])]);
     if (data.sourceVersion !== undefined || data.syncSourceIds !== undefined) {
-      if (!Array.isArray(data.syncSourceIds) || !Number.isSafeInteger(data.sourceVersion)) throw new PageError('invalid');
-      fields.push('sourceVersion', 'syncSourceIds');
+      if (!Number.isSafeInteger(data.sourceVersion)) throw new PageError('invalid');
+      // Preserve submitted order in the receipt. Check ID semantics after replay.
+      data.syncSourceIds = listInput(data.syncSourceIds, value => value);
+      changeFields.push('sourceVersion', 'syncSourceIds');
     }
     const request = identifier(data.requestId);
-    const { treeVersion, baseVersion } = data;
-    if (typeof treeVersion !== 'number' || !Number.isSafeInteger(treeVersion) || treeVersion < 1
-        || typeof baseVersion !== 'number' || !Number.isSafeInteger(baseVersion) || baseVersion < 1) {
-      throw new PageError('invalid');
-    }
+    const treeVersion = positive(data.treeVersion);
+    const baseVersion = positive(data.baseVersion);
     const target = moving ? parent(data.parentId) : null;
     const agentId = moving ? null : identifier(data.agentId);
     const setting = pageSettings.find(value => value === data.setting);
     if (moving ? typeof data.previewToken !== 'string' || typeof data.acceptExpansion !== 'boolean' : !setting) {
       throw new PageError('invalid');
     }
-    const fingerprint = createHash('sha256').update(JSON.stringify([
-      action, id, treeVersion, baseVersion, ...fields.map(field => data[field]),
-    ])).digest('hex');
-
-    return this.store.transaction(() => {
-      const previous = this.store.tree.replay(library, request);
-      if (previous) {
-        if (previous.fingerprint !== fingerprint) throw new PageError('request_reused');
-        return JSON.parse(previous.result) as TreeResult;
-      }
-      if (this.store.replay(library, request)) throw new PageError('request_reused');
+    const payload = [action, id, treeVersion, baseVersion, ...changeFields.map(field => data[field])];
+    return this.store.transaction(() => once(this.store, library, request, payload, () => {
       const tree = new OwnerTree(this.store.tree.snapshot(library), id);
       if (treeVersion !== tree.state.treeVersion || baseVersion !== tree.document.version) {
         throw new PageError('stale_preview');
@@ -398,13 +282,12 @@ export class DocumentTree {
         this.store.tree.move(library, id, target);
       } else {
         if (!tree.state.agents.some(item => item.id === agentId)) throw new PageError('missing');
-        if (Array.isArray(data.syncSourceIds)) {
+        if (data.syncSourceIds !== undefined) {
           const preview = this.withSources(library, tree);
           if (data.sourceVersion !== preview.sourceVersion) throw new PageError('stale_preview');
           const rule = preview.items.find(item => item.agentId === agentId)!;
           const after = setting === 'inherit' ? rule.inheritedAccess : setting === 'write' ? rule.access : setting!;
-          const selected = data.syncSourceIds.map(identifier);
-          if (new Set(selected).size !== selected.length) throw new PageError('invalid');
+          const selected = identifiers(data.syncSourceIds);
           for (const source of selected) {
             const retained = rule.retainedSources?.find(item => item.id === source);
             if (!retained || rank[after] >= rank[rule.effective] || rank[after] >= rank[retained.access]) {
@@ -415,12 +298,10 @@ export class DocumentTree {
         }
         this.store.tree.setPermission(library, id, agentId!, setting!);
       }
-      const result = {
+      return {
         documentId: id, parentId: moving ? target : tree.document.parentId,
         treeVersion: this.store.tree.version(library), baseVersion,
       };
-      this.store.tree.record(library, request, fingerprint, JSON.stringify(result));
-      return result;
-    });
+    }));
   }
 }

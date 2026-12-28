@@ -1,14 +1,18 @@
 import { fileURLToPath } from 'node:url';
 import { exportDirectory, publishMarkdown, ExportConflict } from './export-files.js';
 import { resolve } from 'node:path';
-import { backupStorage, rebuildSearchIndex, restoreStorage, upgradeStorage } from '@prism/database';
+import { backupStorage, inspectStorage, rehearseBackup, rebuildSearchIndex, restoreStorage, upgradeStorage } from '@prism/database';
 import { migrateAttachments } from '@prism/core';
 import { dataDirectory, serverStorage } from './storage.js';
 import { s3FromEnv } from './s3.js';
 import { readingOrigin } from './gateway.js';
 
 const [action, ...args] = process.argv.slice(2);
-if (action === 'backup' && args.length <= 1) {
+if (action === 'check' && !args.length) {
+  console.log(JSON.stringify(inspectStorage(dataDirectory())));
+} else if (action === 'rehearse' && args.length === 1 && args[0]) {
+  console.log(JSON.stringify(rehearseBackup(resolve(args[0]))));
+} else if (action === 'backup' && args.length <= 1) {
   console.log(backupStorage(dataDirectory(), args[0] ? resolve(args[0]) : undefined));
 } else if (action === 'restore' && args.length === 2 && args[0] && args[1]) {
   restoreStorage(resolve(args[0]), resolve(args[1]));
@@ -50,5 +54,5 @@ if (action === 'backup' && args.length <= 1) {
 } else if (action === 'upgrade' && !args.length) {
   console.log(upgradeStorage(dataDirectory()) ?? 'Schema is current.');
 } else {
-  throw new Error('Use backup [root], restore <backup> <new-directory>, upgrade, reindex, export [--vite], or attachments <s3|local|verify>.');
+  throw new Error('Use check, rehearse <backup>, backup [root], restore <backup> <new-directory>, upgrade, reindex, export [--vite], or attachments <s3|local|verify>.');
 }

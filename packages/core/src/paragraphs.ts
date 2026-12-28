@@ -1,29 +1,27 @@
 import { markdownBytes, type LibraryPage, type ParagraphChange } from '@prism/contracts';
 import { analyzeMarkdown } from '@prism/markdown';
-import type { DocumentStore } from './documents.js';
-import { identifier, PageError } from './page-input.js';
-import type { Visibility } from './tree.js';
+import type { ReferenceStore } from './references.js';
+import { bodyText, fields, identifier, PageError } from './page-input.js';
+import type { Visibility } from './visibility.js';
 
 export function validMarkdown(input: unknown) {
-  if (typeof input !== 'string' || input.includes('\0') || /\p{Cs}/u.test(input)
-      || Buffer.byteLength(input) > markdownBytes) throw new PageError('invalid');
-  return input;
+  return bodyText(input, markdownBytes);
 }
 
 export function paragraphInput(input: unknown): ParagraphChange {
-  if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some(k => k !== 'anchorId' && k !== 'markdown')
-      || !('anchorId' in input) || !('markdown' in input)) throw new PageError('invalid');
-  const markdown = validMarkdown(input.markdown);
+  const data = fields(input, ['anchorId', 'markdown']);
+  const anchorId = identifier(data.anchorId);
+  const markdown = validMarkdown(data.markdown);
   const { anchors } = analyzeMarkdown(markdown);
   const [anchor] = anchors;
   if (anchors.length !== 1 || anchor?.kind !== 'paragraph' || anchor.start !== 0 || anchor.end !== markdown.length) {
     throw new PageError('invalid');
   }
-  return { anchorId: identifier(input.anchorId), markdown };
+  return { anchorId, markdown };
 }
 
-export function editParagraph(store: DocumentStore, library: string, page: LibraryPage, change: ParagraphChange, visible?: Visibility) {
+export function editParagraph(store: { references: Pick<ReferenceStore, 'anchors'> }, library: string, page: LibraryPage,
+    change: ParagraphChange, visible?: Visibility) {
   const anchors = store.references.anchors(library, page.id, page.version);
   const anchor = anchors.find(item => item.id === change.anchorId && item.kind === 'paragraph');
   if (!anchor) throw new PageError('anchor_missing');

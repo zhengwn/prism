@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Citation, SourceSummary } from '@prism/contracts';
+import type { Citation, CitationRemoval, SourceSummary } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import { SourceError, uploadFile } from '@/sources/api';
 import { addEvidence, linkedSources, RequestError } from './api';
 
-export type QuoteInput = { kind: 'quote'; source: SourceSummary; version: number; locator: string; quote: string };
-export type EvidenceInput = QuoteInput | { kind: 'upload'; files: File[] } | { kind: 'picker' } | { kind: 'unlink' };
-export type EvidenceChange = { citation: Citation } | { files: File[] } | { sourceId: string; linked: boolean };
+export type QuoteInput = {
+  kind: 'quote'; source: Pick<SourceSummary, 'id' | 'version' | 'title'>; version: number;
+  locator: string; quote: string; replace?: CitationRemoval;
+};
+export type EvidenceInput = QuoteInput | { kind: 'upload'; files: File[]; replace?: { id: string; name: string } }
+  | { kind: 'picker' } | { kind: 'unlink' } | { kind: 'remove' };
+export type EvidenceChange = { citation: Citation; removeCitation?: CitationRemoval } | { removeCitation: CitationRemoval }
+  | { files: File[]; removeAttachmentIds?: string[] } | { sourceId: string; linked: boolean };
 export type EvidenceDraft = {
   id: string;
   baseVersion: number;
@@ -55,8 +60,9 @@ export function useEvidenceDraft(expired: () => void, refresh: () => void) {
         } else {
           if ('files' in change) {
             for (const file of change.files.slice(uploadIds.length)) uploadIds.push(await uploadFile(file, signal));
-          }
-          await addEvidence(id, { ...stamp, ...('citation' in change ? change : { uploadIds }) }, signal);
+            await addEvidence(id, { ...stamp, uploadIds,
+              ...(change.removeAttachmentIds && { removeAttachmentIds: change.removeAttachmentIds }) }, signal);
+          } else await addEvidence(id, { ...stamp, ...change }, signal);
         }
         if (signal.aborted) return;
         cancel();

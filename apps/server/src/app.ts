@@ -1,6 +1,7 @@
-import type { ExportStatus } from '@prism/contracts';
+import type { ExportStatus, MaintenanceStatus } from '@prism/contracts';
+import { maintenanceStatus as disabledMaintenance } from './maintenance-config.js';
 import fastifyStatic from '@fastify/static';
-import { type ObjectBackend, type EmbeddingProvider, AgentError, Agents, Documents, OwnerAuth, PrismService, type AgentStore, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
+import { type ObjectBackend, type EmbeddingProvider, AgentError, Agents, createLibrary, OwnerAuth, PrismService, type AgentStore, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
 import { createProbe } from '@prism/mcp';
 import Fastify from 'fastify';
 import { createRequire } from 'node:module';
@@ -26,6 +27,7 @@ declare module 'fastify' {
 interface AppOptions {
   storage: Storage & { auth: AuthStore; documents: DocumentStore; agents: AgentStore; oauth: OAuthStore };
   exportStatus?: () => ExportStatus;
+  maintenanceStatus?: () => MaintenanceStatus;
   backend?: ObjectBackend | undefined;
   embedding?: EmbeddingProvider | undefined;
   maxAttachmentBytes?: number;
@@ -39,7 +41,7 @@ interface AppOptions {
   gatewayMcp?: boolean;
 }
 
-export function buildApp({ storage, exportStatus, backend, embedding, maxAttachmentBytes, webRoot, protocolProbe, localMcp = false, oauthRedirectUri,
+export function buildApp({ storage, exportStatus, maintenanceStatus, backend, embedding, maxAttachmentBytes, webRoot, protocolProbe, localMcp = false, oauthRedirectUri,
     oauthClients, gateway, gatewayMcp = false, vite = false }: AppOptions) {
   if ((protocolProbe && (localMcp || gateway)) || (gateway && (localMcp || storage.temporary)) || (gatewayMcp && !gateway)) {
     throw new Error('Incompatible local, test or gateway configuration.');
@@ -60,32 +62,38 @@ export function buildApp({ storage, exportStatus, backend, embedding, maxAttachm
     api: () => readingOrigin(port(), gateway?.origin),
     web: () => readingOrigin(port(), gateway?.origin, vite),
   };
-  const documents = new Documents(storage.documents, maxAttachmentBytes, embedding, backend, origins.web);
+  const library = createLibrary(storage.documents, {
+    maxAttachmentBytes, embedding, backend, readingOrigin: origins.web,
+  });
   const current = registerAuth(app, new OwnerAuth(storage.auth), storage.temporary, localMcp || gatewayMcp, gateway?.origin);
-  registerDocuments(app, documents);
+  registerDocuments(app, library);
   app.register(async routes => {
     documentErrors(routes);
-    registerSources(routes, documents, current);
-    registerSkills(routes, documents);
+    registerSources(routes, library, current);
+    registerSkills(routes, library.skills);
+    routes.get<{ Querystring: Record<string, unknown> }>('/api/v1/maintenance', async (request, reply) => {
+      if (Object.keys(request.query).length) return reply.code(400).send({ error: 'invalid' });
+      return maintenanceStatus?.() ?? disabledMaintenance();
+    });
     routes.get('/api/v1/exports', async (): Promise<ExportStatus> => exportStatus?.() ?? {
       state: 'disabled', generation: 0, completedGeneration: null, completedAt: null, files: 0,
     });
     routes.post('/api/v1/search', { bodyLimit: 16 * 1024 }, async (request, reply) => {
       const owner = request.ownerId;
       if (!owner) return reply.code(401).send({ error: 'unauthorized' });
-      return documents.discovery.run(owner, request.body, request.signal, () => {
+      return library.discovery.run(owner, request.body, request.signal, () => {
         if (!current(request)) throw new AgentError('unauthorized');
       });
     });
   });
-  registerTemplates(app, documents.templates);
+  registerTemplates(app, library.templates);
   if (localMcp || gatewayMcp) {
     const agents = new Agents(storage.agents);
     const oauth = clients && registerOAuth(app, agents, storage.auth, storage.oauth, clients, gateway?.origin);
-    registerAgents(app, agents, documents, version, origins, oauth, gateway?.origin);
+    registerAgents(app, agents, library, version, origins, oauth, gateway?.origin);
   }
   app.addHook('onClose', async () => {
-    try { documents.attachments.close(); } finally { service.close(); }
+    try { library.attachments.close(); } finally { service.close(); }
   });
   app.get('/health', async (_request, reply) => {
     const result = service.health();

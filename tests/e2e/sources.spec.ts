@@ -53,6 +53,16 @@ async function access(page: Page, current: string, next: string) {
   await page.keyboard.press('Escape');
 }
 
+function fileOnlySource({ docs, owner }: Library, names: string[]) {
+  const uploadIds = names.map((name, index) => docs.attachments.upload(owner, {
+    id: randomUUID(), name, size: 1, offset: 0,
+  }, Buffer.from([index])).id);
+  const { id } = docs.sources.write(owner, null, {
+    title: '附件资料', requestId: randomUUID(), baseVersion: 0, uploadIds,
+  });
+  return docs.sources.read(owner, id);
+}
+
 test('a standalone source begins private and keeps original files and text across snapshots', async ({ page, library }) => {
   const { url, docs, owner, reader } = library;
   const external: string[] = [];
@@ -103,6 +113,111 @@ test('a standalone source begins private and keeps original files and text acros
   await access(page, 'read', 'none');
   expect(() => docs.sources.read(reader, id, 1)).toThrow('missing');
   expect(external).toEqual([]);
+});
+
+test('a file-only snapshot supports undo and retries a replacement without changing the original', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const initial = fileOnlySource(library, ['原件.txt']);
+  await page.goto(url + '/#source/' + initial.id + '/new');
+  const remove = button(page, '从新快照移除「原件.txt」');
+  const undo = button(page, '撤销移除「原件.txt」');
+  const save = button(page, '保存快照');
+  await remove.click();
+  await expect(page.getByText('待移除', { exact: true })).toBeVisible();
+  await expect(page.getByText(/提供来源链接、正文或附件/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await undo.click();
+  await expect(save).toBeEnabled();
+  await remove.click();
+  await page.getByLabel('选择附件').setInputFiles(file('替换件.txt', Buffer.from('new')));
+  const attempts: SourceWrite[] = [];
+  await page.route(url + '/api/v1/sources/' + initial.id + '/snapshots', async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length !== 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('未能确认保存结果');
+  await expect(undo).toBeDisabled();
+  await button(page, '重试保存').click();
+  await expect(button(page, '下载「替换件.txt」')).toBeVisible();
+  await expect(button(page, '下载「原件.txt」')).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toMatchObject({ baseVersion: 1, removeAttachmentIds: [initial.attachments[0]!.id] });
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(docs.sources.read(owner, initial.id)).toMatchObject({ version: 2, attachments: [{ name: '替换件.txt' }] });
+  await link(page, '查看第 1 份快照').click();
+  await expect(button(page, '下载「原件.txt」')).toBeVisible();
+  await expect(button(page, '下载「替换件.txt」')).toHaveCount(0);
+  expect(docs.sources.read(owner, initial.id, 1).attachments).toEqual(initial.attachments);
+});
+
+test('a mismatched snapshot receipt keeps the draft and reuses the original request on retry', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const initial = fileOnlySource(library, ['one.txt']);
+  await page.goto(url + '/#source/' + initial.id + '/new');
+  await page.getByLabel('资料标题').fill('改名');
+  const requests: (string | null)[] = [];
+  await page.route(url + '/api/v1/sources/' + initial.id + '/snapshots', async route => {
+    requests.push(route.request().postData());
+    if (requests.length > 1) return route.continue();
+    const saved = await route.fetch();
+    await route.fulfill({ status: 201, json: { ...await saved.json(), id: randomUUID() } });
+  });
+  await button(page, '保存快照').click();
+  await expect(page.getByRole('alert')).toContainText('未能确认保存结果');
+  await expect(page.getByLabel('资料标题')).toHaveValue('改名');
+  await button(page, '重试保存').click();
+  await expect(page).toHaveURL(url + '/#source/' + initial.id);
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(docs.sources.read(owner, initial.id)).toMatchObject({ title: '改名', version: 2 });
+});
+
+test('removing one of two equally sized files with the same name keeps the intended copy', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const initial = fileOnlySource(library, ['copy.txt', 'copy.txt']);
+  await page.goto(url + '/#source/' + initial.id + '/new');
+  await page.getByLabel('语言').selectOption('en');
+  await button(page, 'Remove “copy.txt · #2” from the new snapshot').click();
+  await expect(button(page, 'Undo removal of “copy.txt · #2”')).toBeVisible();
+  await button(page, 'Save snapshot').click();
+  await expect(button(page, 'Download “copy.txt”')).toBeVisible();
+  expect(docs.sources.read(owner, initial.id).attachments).toEqual([initial.attachments[0]]);
+  expect(docs.sources.read(owner, initial.id, 1).attachments).toEqual(initial.attachments);
+});
+
+test('a conflict clears removal choices but keeps the replacement and checks the new attachment count', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const names = Array.from({ length: sourceLimits.files }, (_, index) => 'file-' + index + '.bin');
+  const initial = fileOnlySource(library, names);
+  await page.goto(url + '/#source/' + initial.id + '/new');
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const remove = button(page, 'Remove “file-0.bin” from the new snapshot');
+  const save = button(page, 'Save snapshot');
+  await remove.click();
+  await page.getByLabel('Choose attachments').setInputFiles(file('new.bin', Buffer.from('new')));
+  await expect(button(page, 'Remove “new.bin”')).toBeVisible();
+  await expect(save).toBeEnabled();
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  docs.sources.write(owner, initial.id, {
+    requestId: randomUUID(), baseVersion: 1, title: initial.title, author: 'Concurrent edit',
+  });
+  await save.click();
+  await expect(page.getByText(/clears your removal choices/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: /Continue from the latest version/ }).click();
+  await expect(remove).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText('up to ' + sourceLimits.files + ' attachments');
+  await expect(save).toBeDisabled();
+  await button(page, 'Remove “file-1.bin” from the new snapshot').click();
+  await save.click();
+  await expect(button(page, 'Download “new.bin”')).toBeVisible();
+  const latest = docs.sources.read(owner, initial.id);
+  expect(latest).toMatchObject({ version: 3, author: 'Concurrent edit' });
+  expect(latest.attachments.map(item => item.name)).toEqual([...names.filter(name => name !== 'file-1.bin'), 'new.bin']);
 });
 
 test('upload limits, a lost chunk and a lost collection response keep one attachment and one source', async ({ page, library }) => {
@@ -264,4 +379,46 @@ test('duplicate collection never changes independent access or links and dismiss
   page.once('dialog', dialog => dialog.accept());
   await button(page, '取消').click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('项目概览');
+});
+
+test('navigation during snapshot removal keeps the in-flight request and the exact retry after response loss', async ({ page, library }) => {
+  const { url, docs, owner } = library;
+  const source = fileOnlySource(library, ['first.txt', 'second.txt']);
+  const path = url + '/#source/' + source.id + '/new';
+  await page.goto(path);
+  await button(page, '从新快照移除「first.txt」').click();
+  const attempts: SourceWrite[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url + '/api/v1/sources/' + source.id + '/snapshots', async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length !== 1) return route.continue();
+    await route.fetch();
+    await gate;
+    await route.abort();
+  });
+  const warnings: string[] = [];
+  page.on('dialog', async dialog => {
+    warnings.push(dialog.message());
+    await dialog.dismiss();
+  });
+  try {
+    await button(page, '保存快照').click();
+    await expect.poll(() => docs.sources.read(owner, source.id).version).toBe(2);
+    await expect(button(page, '退出登录')).toBeDisabled();
+    await link(page, '附件存储').click();
+    await expect(page).toHaveURL(path);
+    expect(warnings).toEqual([]);
+  } finally {
+    release();
+  }
+  await expect(button(page, '重试保存')).toBeEnabled();
+  await link(page, '附件存储').click();
+  await expect(page).toHaveURL(path);
+  expect(warnings).toEqual([expect.stringContaining('离开不会撤销已提交的操作')]);
+  await button(page, '重试保存').click();
+  await expect(button(page, '下载「second.txt」')).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(docs.sources.read(owner, source.id)).toMatchObject({ version: 2, attachments: [source.attachments[1]] });
 });

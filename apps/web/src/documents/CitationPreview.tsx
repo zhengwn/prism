@@ -10,7 +10,7 @@ import { useSourceData } from '@/sources/useSourceData';
 
 type Props = { citation: Citation; expired: () => void };
 
-function Snapshot({ citation, expired, close }: Props & { close: () => void }) {
+function Snapshot({ citation, expired, close, changed }: Props & { close: () => void; changed: boolean }) {
   const { t, language } = useLanguage();
   const { snapshot, sourceId, locator, quote } = citation;
   const modal = useRef<HTMLDialogElement>(null);
@@ -39,6 +39,7 @@ function Snapshot({ citation, expired, close }: Props & { close: () => void }) {
         <button className="rounded-lg p-2 hover:bg-sidebar" aria-label={t('reading.close')} onClick={close}><X size={17} /></button>
       </header>
       <div className="min-h-0 space-y-4 overflow-auto p-5 wrap-anywhere">
+        {changed && <p role="alert" className="text-warning">{t('evidence.changedQuote')}</p>}
         <p className="text-accent">{t('evidence.pinned', { locator, snapshot })}</p>
         {quote && <blockquote className="border-l-2 border-line pl-3 whitespace-pre-wrap">{quote}</blockquote>}
         {error ? <p role="alert" className="text-warning">{t('reading.unavailable')}{' '}
@@ -69,16 +70,20 @@ function Snapshot({ citation, expired, close }: Props & { close: () => void }) {
   </dialog>;
 }
 
-export function CitationPreview(props: Props) {
+export function CitationPreview({ citation, expired }: Props) {
   const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
+  // A refresh may move another citation of the same snapshot into this slot.
+  const [reviewing, setReviewing] = useState<Citation>();
   const trigger = useRef<HTMLButtonElement>(null);
   return <>
     <button type="button" ref={trigger} aria-haspopup="dialog" className="ml-3 inline-flex items-center gap-1 text-accent hover:underline"
-      onClick={() => setOpen(true)}><BookOpen size={14} />{t('reading.preview')}</button>
-    {open && <Snapshot {...props} close={() => {
-      setOpen(false);
-      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
-    }} />}
+      onClick={() => setReviewing(citation)}><BookOpen size={14} />{t('reading.preview')}</button>
+    {reviewing && <Snapshot citation={reviewing} expired={expired}
+      changed={reviewing.sourceId !== citation.sourceId || reviewing.snapshot !== citation.snapshot ||
+        reviewing.locator !== citation.locator || reviewing.quote !== citation.quote}
+      close={() => {
+        setReviewing(undefined);
+        requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+      }} />}
   </>;
 }

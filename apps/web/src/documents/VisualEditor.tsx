@@ -232,10 +232,14 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         const input = event.nativeEvent;
         const range = selection.current;
         if (range?.atEnd && input instanceof InputEvent && (input.inputType === 'insertLineBreak' || input.inputType === 'insertParagraph')) {
-          // Chromium puts the caret before an extra LF at the end of a plaintext-only
-          // span. Keep it in the DOM for typing, never in the saved Markdown.
+          // A trailing LF can leave the caret before the break in Chromium,
+          // or at the span boundary in WebKit where typing moves before it.
+          // Anchor the caret to a filler LF, keeping Firefox's own BR intact.
           const expected = range.start + 1;
-          if (text.length === expected && text.endsWith('\n') && selectionOffsets(element)?.end === range.start) {
+          const caret = window.getSelection();
+          const afterBreak = caret?.isCollapsed && caret.anchorNode === element
+            && caret.anchorOffset === element.childNodes.length && element.lastChild instanceof Text;
+          if (text.length === expected && text.endsWith('\n') && (afterBreak || selectionOffsets(element)?.end === range.start)) {
             const line = document.createTextNode('\n');
             element.append(line);
             window.getSelection()?.collapse(line, 0);

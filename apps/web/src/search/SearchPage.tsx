@@ -11,6 +11,7 @@ type Session = { expired: () => void };
 export type SearchInput = {
   query: string;
   kind: 'all' | SearchTarget['kind'];
+  strict: boolean;
   hybrid: boolean;
   root: Target | null;
   related: Target | null;
@@ -21,7 +22,7 @@ export type SearchInput = {
 };
 
 const empty: SearchInput = {
-  query: '', kind: 'all', hybrid: false, root: null, related: null, tag: '', name: '', state: '', value: '',
+  query: '', kind: 'all', strict: false, hybrid: false, root: null, related: null, tag: '', name: '', state: '', value: '',
 };
 const states = ['value', 'unset', 'unverified', 'not_applicable'] as const;
 const field = 'mt-1 block min-w-0 w-full rounded-lg border border-line bg-paper px-3 py-2 text-ink disabled:opacity-60';
@@ -32,7 +33,8 @@ function parameters(input: SearchInput): SearchRequest {
   const name = input.name.trim();
   const value = input.value.trim();
   return {
-    ...(query && { query }), mode: input.hybrid && query ? 'hybrid' : 'text',
+    ...(query && { query }), mode: !input.strict && input.hybrid && query ? 'hybrid' : 'text',
+    ...(input.strict && { strict: true }),
     ...(input.kind !== 'all' && { kind: input.kind }),
     ...(input.related && { related: { kind: input.related.kind, id: input.related.id } }),
     ...(documents && input.root && { rootId: input.root.id }),
@@ -50,7 +52,7 @@ export function TargetPicker({ mode, expired, choose, close }: Session & {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const request = useMemo<SearchRequest>(() => ({
-    ...(mode === 'root' && { kind: 'document' }), query: query.trim(), mode: 'text',
+    ...(mode === 'root' && { kind: 'document' }), query: query.trim(), mode: 'text', strict: true,
   }), [mode, query]);
   useEffect(() => {
     const modal = dialog.current!;
@@ -128,7 +130,7 @@ export function SearchPage({ route, previous, remember, expired }: Props) {
   const [picker, setPicker] = useState<Picker>();
   const sources = input.kind === 'source';
   const documentFilters = Boolean(input.root || input.name.trim() || input.tag.trim());
-  const semantic = input.hybrid && Boolean(input.query.trim());
+  const semantic = !input.strict && input.hybrid && Boolean(input.query.trim());
 
   function change(patch: Partial<SearchInput>) {
     setInput(old => ({ ...old, ...patch }));
@@ -231,15 +233,23 @@ export function SearchPage({ route, previous, remember, expired }: Props) {
           </span>}
         </div>
       )}
-      <label className="flex w-fit items-center gap-2 text-sm">
-        <input type="checkbox" className="accent-accent" checked={semantic} disabled={!input.query.trim()}
-          onChange={e => change({ hybrid: e.target.checked })} />
-        {t('search.hybrid')}
-      </label>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" className="accent-accent" checked={input.strict}
+            onChange={e => change({ strict: e.target.checked, hybrid: false })} />
+          {t('search.strict')}
+        </label>
+        <label className="flex items-center gap-2 has-disabled:text-muted">
+          <input type="checkbox" className="accent-accent" checked={semantic} disabled={input.strict || !input.query.trim()}
+            onChange={e => change({ hybrid: e.target.checked })} />
+          {t('search.hybrid')}
+        </label>
+      </div>
+      {input.strict && <p className="text-xs leading-5 text-muted">{t('search.strictHint')}</p>}
       {semantic && <p className="text-xs leading-5 text-muted">{t('search.hybridHint')}</p>}
     </form>
     {submitted ? <Results key={attempt} request={submitted} expired={expired} /> :
-      <p className="border-t border-line pt-5 text-sm leading-6 text-muted">{t('search.hint')}</p>}
+      !input.strict && <p className="border-t border-line pt-5 text-sm leading-6 text-muted">{t('search.hint')}</p>}
     {picker && <TargetPicker mode={picker} expired={expired} close={() => setPicker(undefined)}
       choose={({ kind, id, title }) => {
         change(picker === 'root' ? { root: { kind, id, title } } : { related: { kind, id, title } });

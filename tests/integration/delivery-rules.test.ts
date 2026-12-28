@@ -266,6 +266,29 @@ test('cached ranges and a local fallback both check current permissions before r
   await expect(response).rejects.toThrow('missing');
 });
 
+test.each(['success', 'fallback'])('document removal stops cached and pending attachment reads on backend %s', async mode => {
+  const { docs, backend, delivery, reader, agents, file, root } = fixture();
+  await migrateAttachments(delivery, backend, 's3');
+  const agent = agents.authenticate(reader().apiKey);
+  backend.get.mockClear();
+  await docs.attachments.range(agent, file.id, 0, 1);
+  const wait = backend.pauseRead();
+  const pending = docs.attachments.range(agent, file.id, 0, 1);
+  await wait.started;
+  try {
+    docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 1, removeAttachmentIds: [file.id] });
+    await expect(docs.attachments.range(agent, file.id, 1, 1)).rejects.toThrow('missing');
+    expect(backend.get).toHaveBeenCalledTimes(2);
+    if (mode === 'fallback') backend.objects.delete(file.sha256);
+  } finally {
+    wait.release();
+  }
+  await expect(pending).rejects.toThrow('missing');
+  expect(digest((await docs.attachments.range(owner, file.id, 0, file.size)).bytes)).toBe(file.sha256);
+  docs.restore(owner, root.id, { requestId: randomUUID(), baseVersion: 2, sourceVersion: 1 });
+  expect(digest((await docs.attachments.range(agent, file.id, 0, file.size)).bytes)).toBe(file.sha256);
+});
+
 test('a Web logout or MCP revocation during remote reads does not send attachment content', async () => {
   const { storage, backend, delivery, reader, agents, file } = fixture();
   await migrateAttachments(delivery, backend, 's3');
