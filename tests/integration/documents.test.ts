@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
+import { containerWebPort } from '../../apps/server/src/gateway.js';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
 import { openStorage } from '../../packages/database/src/index.js';
 
@@ -13,10 +14,12 @@ const markdown = '中文\r\n\r\n- [ ] 发布\r\n\r\n| 名称 | 版本 |\r\n| -- 
 const input = (title = '项目', parentId: string | null = null) =>
   ({ title, markdown, parentId, requestId: randomUUID(), baseVersion: 0 });
 
-async function fixture() {
+async function fixture(publishedPort?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'prism-pages-'));
   const storage = openStorage(dir);
-  const app = buildApp({ storage });
+  const app = buildApp({ storage, containerWebPort: containerWebPort({
+    PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_WEB_PORT: publishedPort,
+  }) });
   const db = new Database(join(dir, 'prism.db'));
   onTestFinished(async () => {
     db.close();
@@ -33,6 +36,22 @@ async function fixture() {
     method: id ? 'PATCH' : 'POST', payload, headers });
   return { storage, app, db, read, write, owner, token: auth.token, user: storage.auth.owner()!.id, dir };
 }
+
+test.each(['18788', '19888', '80'])('container reading links use the published loopback port %s, independent of request Host',
+  async port => {
+    const { read, write } = await fixture(port);
+    const origin = new URL('http://127.0.0.1:' + port).origin;
+    const target = (await write(input('Target'))).json();
+    const other = (await write(input('Unrelated'))).json();
+    const report = (await write({ ...input('Report'), markdown:
+      '[pin](' + origin + '/#doc/' + target.id + '/revisions/1) [other](http://127.0.0.1:8787/#doc/' + other.id + ')' })).json();
+    const refs = (await read('/' + report.id + '/references')).json();
+    expect(refs.readingOrigin).toBe(origin);
+    expect(refs.links).toMatchObject([{ documentId: target.id, version: 1 }]);
+    expect((await read('/' + target.id + '/references')).json().backlinks).toMatchObject([{ documentId: report.id }]);
+    expect((await read('/' + other.id + '/references')).json().backlinks).toEqual([]);
+    expect((await read('/' + target.id + '/revisions/1')).json().readingOrigin).toBe(origin);
+  });
 
 test('only a live session can read or write, and executable-looking Markdown remains data', async () => {
   const { app, write, read, owner, token, user, db } = await fixture();

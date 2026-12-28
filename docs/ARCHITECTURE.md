@@ -1,6 +1,6 @@
 # Prism 服务版当前架构
 
-本文记录 Prism v0.9.0 体验版已实现的功能。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.0`](../apps/server/package.json)。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
+本文记录 [Prism v0.9.1 体验版](PLAN-0.9.1.md)已实现的功能。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
 
 目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
 
@@ -265,7 +265,7 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 认证后的 MCP 初始化响应通过 instructions 介绍按任务发现规则、查重、讨论时不写入、写后回读和冲突核对。引导不含正文、连接清单或私有规则。工具是否实际被调用仍由客户端决定。
 
-文档创建、修订和读取结果中的 url 指向本次修订，referencePath 可在 Prism 正文中引用。Web 的引用和历史详情返回 readingOrigin，复制链接使用该地址。读取段落时带上具体定位。资料的 snapshotPath 是站内快照路径，snapshotUrl 指向固定快照，原始 url 仍属于外部来源。常规阅读链接使用服务绑定的回环端口或部署者已配置的 HTTPS 源。根目录的 `pnpm dev` 为后端显式传入 `--vite`，本机阅读链接和自动导出使用固定的 Vite 地址 `http://127.0.0.1:5173`，MCP 和 OAuth 仍使用后端端口。两种模式的路径由 Web 和服务端共用的[路由函数](../packages/contracts/src/references.ts)生成。链接不含凭据，浏览器访问仍要登录，未获采纳的提交不返回正式链接。
+文档创建、修订和读取结果中的 url 指向本次修订，referencePath 可在 Prism 正文中引用。Web 的引用和历史详情返回 readingOrigin，复制链接使用该地址。读取段落时带上具体定位。资料的 snapshotPath 是站内快照路径，snapshotUrl 指向固定快照，原始 url 仍属于外部来源。常规阅读链接使用服务绑定的回环端口或部署者已配置的 HTTPS 源。v0.9.1 的本机 Web 容器可用 `PRISM_CONTAINER_WEB_PORT` 指定宿主机实际映射端口，Web 和导出据此生成回环阅读地址。服务监听与容器健康检查仍用内部端口，地址不取自请求头。根目录的 `pnpm dev` 为后端显式传入 `--vite`，本机阅读链接和自动导出使用固定的 Vite 地址 `http://127.0.0.1:5173`，MCP 和 OAuth 仍使用后端端口。两种模式的路径由 Web 和服务端共用的[路由函数](../packages/contracts/src/references.ts)生成。链接不含凭据，浏览器访问仍要登录，未获采纳的提交不返回正式链接。
 
 启用 MCP 后，窗口重新获得焦点或标签页恢复可见时，Web 重新读取当前文档、路径和已加载的各页列表，保留手动折叠的分支。保存期间跳过自动刷新。网络故障时保留已显示的内容并提供重试。草稿不阻止其他文档刷新。若当前草稿的基准版落后，编辑器展示服务器版本、作者和本地草稿，等用户核对后再保存。若上次保存结果未知，仍允许原样重试同一请求，由服务端判断是否已提交。
 
@@ -283,7 +283,7 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 | `prism_list_templates` | 分页列出当前连接获准读取的模板最新版 |
 | `prism_get_template` | template_id，可选 version。只能取仍获准的最新版，不返回其他读者 |
 | `prism_list_sources` | 按 query 搜索可见资料，或以 document_id 分页看关联和当前版本。连接的关联版本只基于可见列表 |
-| `prism_read_source` | source_id，可指定 snapshot。按 max_chars 和 cursor 分段读取原文和快照依据，snapshotUrl 可供所有者核对该版 |
+| `prism_read_source` | source_id，可指定 snapshot。按 max_chars 和 cursor 分段读取原文和快照依据。续页沿用原快照并核对当前可见信息和授权，snapshotUrl 可供所有者核对该版 |
 | `prism_read_attachment` | attachment_id、offset 和可选 length，按块返回 Base64、摘要和下一偏移 |
 | `prism_upload_attachment` | create 或 write 连接。按 upload_id、name、size、offset、base64 暂存一块，后续写入用 upload_ids 绑定 |
 | `prism_collect_source` | 在有新增权的 document_id、document_version 下以 request_id 首次收录 |
@@ -332,8 +332,10 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 向导启动服务时禁止管理脚本自动发码。入口检查通过后，向导按所有者状态调用 `setup` 命令，将一次性码直接显示在终端。已有配置时需要确认才重新发码。向导在关键操作前比对配置文件摘要和恢复标记，重发前重新运行 `doctor` 并核对会话响应。安装器与管理脚本各自持锁，部署者应避免并行更改配置。首次身份创建仍由 Web 完成。
 
-v0.9.0 的安装目录是 `$HOME/prism-v0.9.0`，Compose 项目名是 `prism-v0-9-0`。[管理脚本](../deploy/ubuntu/prism.sh)显式创建带安装账号和目录摘要标签的外部卷。标签用于避免误用同名卷。反代配置包含独立于凭据的公开标识，诊断比对当前容器健康状态、镜像和 HTTPS 响应标识。重新配置后需同步反代。
+v0.9.1 的安装目录是 `$HOME/prism-v0.9.1`，Compose 项目名是 `prism-v0-9-1`。[管理脚本](../deploy/ubuntu/prism.sh)显式创建带安装账号和目录摘要标签的外部卷。标签用于避免误用同名卷。反代配置包含独立于凭据的公开标识，诊断比对当前容器健康状态、镜像和 HTTPS 响应标识。重新配置后需同步反代。
 
-[迁移旧验证包](DEPLOY-VERIFY.md#从旧验证包迁移)时，先在旧实例备份，再在新实例首次安装时恢复。卷外备份须重新演练。恢复先登记意图并核验临时副本，再在同一数据卷中完成恢复和目录改名。若发布后未收到回执，只允许用匹配的快照摘要复核现有实例，不重写已落盘的内容。
+[从 v0.9.0 或旧验证包迁移](DEPLOY-VERIFY.md#从旧版本迁移)时，先在旧实例备份，再在新版本首次安装时用向导或 `--restore` 恢复到独立卷。卷外备份须重新演练。恢复先登记意图并核验临时副本，再在同一数据卷中完成恢复和目录改名。若发布后未收到回执，只允许用匹配的快照摘要复核现有实例，不重写已落盘的内容。
+
+[数据库维护模块](../packages/database/src/maintenance.ts)在写入快照前以 `0600` 独占创建空文件。恢复时只对新复制的数据库文件校正权限，确认副本可用后才发布为 `prism.db`。原始快照保持不变。
 
 授权与发现端点每个来源 IP 每分钟共 90 次，MCP 协议接口每分钟 120 次。Fastify 请求体默认上限 1 MiB，授权确认 4 KiB，令牌表单按授权组件限制为 56 KiB。服务关闭请求日志，返回通用错误。外部代理的日志和数据保留仍须由部署者独立核查。代理假设参照 [RFC 9700 第 4.13 节](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.13)。公网部署与真实跨厂商验收见[接入计划](PLAN-0.2.0.md)。

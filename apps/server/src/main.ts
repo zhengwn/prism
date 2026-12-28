@@ -7,10 +7,11 @@ import { startMaintenance } from './maintenance-service.js';
 import { dataDirectory, serverStorage } from './storage.js';
 import { embeddingFromEnv } from './embedding.js';
 import { buildApp, validateAccess } from './app.js';
-import { gatewayFromEnv, readingOrigin, serverPort } from './gateway.js';
+import { containerWebPort, gatewayFromEnv, readingOrigin, serverPort } from './gateway.js';
 import { oauthClientsFromEnv } from './oauth-clients.js';
 
 const port = serverPort(process.env);
+const webPort = containerWebPort(process.env);
 
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const container = process.env.PRISM_SERVER_CONTAINER === '1';
@@ -50,7 +51,7 @@ let maintenanceJob: ReturnType<typeof startMaintenance> | undefined;
 const app = buildApp({
   maintenanceStatus: () => maintenanceJob?.status() ?? maintenanceStatus(maintenance),
   ...(process.env.PRISM_EXPORT_DIR !== undefined && { exportStatus: () => exportsJob!.status() }),
-  backend, embedding, vite,
+  backend, embedding, vite, containerWebPort: webPort,
   ...(process.env.PRISM_MAX_ATTACHMENT_BYTES !== undefined && { maxAttachmentBytes: Number(process.env.PRISM_MAX_ATTACHMENT_BYTES) }),
   storage, ...access, ...(existsSync(webRoot + 'index.html') ? { webRoot } : {}),
 });
@@ -58,7 +59,7 @@ const app = buildApp({
 try {
   if (process.env.PRISM_EXPORT_DIR !== undefined) {
     exportsJob = startExports(dataDirectory(), webRoot, process.env.PRISM_EXPORT_DIR, storage.documents.delivery,
-      () => Boolean(storage.auth.owner()), readingOrigin(port, gateway?.origin, vite));
+      () => Boolean(storage.auth.owner()), readingOrigin(webPort ?? port, gateway?.origin, vite));
     app.addHook('onClose', async () => exportsJob?.stop());
   }
   app.addHook('onClose', async () => maintenanceJob?.stop());

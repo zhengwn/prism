@@ -32,6 +32,7 @@ interface AppOptions {
   embedding?: EmbeddingProvider | undefined;
   maxAttachmentBytes?: number;
   webRoot?: string;
+  containerWebPort?: number | undefined;
   vite?: boolean;
   protocolProbe?: boolean;
   localMcp?: boolean;
@@ -70,7 +71,7 @@ export function buildApp(options: AppOptions) {
   }
   const origins = {
     api: () => readingOrigin(port(), gateway?.origin),
-    web: () => readingOrigin(port(), gateway?.origin, vite),
+    web: () => readingOrigin(options.containerWebPort ?? port(), gateway?.origin, vite),
   };
   const library = createLibrary(storage.documents, {
     maxAttachmentBytes, embedding, backend, readingOrigin: origins.web,

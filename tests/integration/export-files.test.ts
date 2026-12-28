@@ -58,6 +58,20 @@ test('the worker and offline export both use the selected instance origin for fu
   expect(fs.readFileSync(output(report.id), 'utf8')).toContain(relative);
 });
 
+test('offline container export resolves pinned links against the published Web port', { timeout: 15_000 }, () => {
+  const { data, root, add, output } = setup();
+  const original = add('Release', null, 'Target');
+  const pin = '/#doc/' + original.id + '/revisions/1';
+  const report = add('Reader', null, '[pin](http://127.0.0.1:18788' + pin + ')');
+  const result = spawnSync(process.execPath, ['apps/server/dist/maintenance.js', 'export'], {
+    env: { PRISM_SERVER_DATA_DIR: data, PRISM_EXPORT_DIR: root, PRISM_SERVER_CONTAINER: '1',
+      PRISM_SERVER_PORT: '8787', PRISM_CONTAINER_WEB_PORT: '18788' },
+    timeout: 10000, encoding: 'utf8',
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(fs.readFileSync(output(report.id), 'utf8')).toContain('history/documents/' + original.id + '/v1.md');
+});
+
 test('incremental publication preserves unmodified files, handles renames and removes only managed obsolete paths', () => {
   const { root, add, change, output, sync, ledger, docs, owner } = setup();
   const project = add('Atlas');

@@ -1,6 +1,6 @@
 # Prism Ubuntu Docker 与远程 MCP
 
-[v0.9.0 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.0) 使用 Schema 16 和独立数据卷。**之前用过预发布包且希望保留资料，请在首次启动前[备份旧库](#从旧验证包迁移)。** 默认端口与后两批验证包相同。建议先用合成项目体验。
+[v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 使用 Schema 16 和独立数据卷。**如果希望保留 v0.9.0 或旧验证包中的资料，请在首次启动新版前[备份旧库](#从旧版本迁移)。** 默认端口与 v0.9.0 相同。建议先用合成项目体验。
 
 ## 一键安装
 
@@ -14,22 +14,22 @@
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-该命令始终获取 GitHub 最新版的安装脚本。本文记录 v0.9.0 的行为。要固定在此版本，请使用下方的[校验安装](#先校验再执行)。
+该命令始终获取 GitHub 最新版的安装脚本。本文记录 v0.9.1 的行为。要固定在此版本，请使用下方的[校验安装](#先校验再执行)。
 
 1. **选入口**　输入 1 仅供本机使用，2 使用自动 HTTPS，3 使用自备证书，4 沿用宿主机代理。已有代理时选择 Nginx 或 Caddy。自动模式的域名和端口要求见下文。主机有 `ss` 时，首次确认安装后会先检查所选 IPv4 TCP 监听端口。发现占用可返回重选。已有代理模式只检查 Prism 上游端口。最终以容器实际启动和入口检查为准。
 2. **选 Agent 接入**　仅 HTTPS 模式显示这一步。默认关闭。选 2 按 Agent 分配独立 API Key，选 3 可额外预登记 OAuth 客户端。只需输入客户端 ID 和回调地址。按客户端登记的完整地址填写，非 ASCII 路径需使用 URL 编码。无需在终端粘贴密钥、口令或证书内容。
-3. **选数据来源**　已有旧库请先按[迁移步骤](#从旧验证包迁移)备份并停止旧项目，在向导中选择恢复，填写快照目录绝对路径。新装默认建独立空库。中断的恢复须指定原快照继续。
+3. **选数据来源**　已有旧库请先按[迁移步骤](#从旧版本迁移)备份并停止旧项目，在向导中选择恢复，填写快照目录绝对路径。新装默认建独立空库。中断的恢复须指定原快照继续。
 4. **核对后启动**　核对 Web、端口、数据来源及 MCP 地址。输入 `y` 确认，确认前可输入 `r` 重填，直接回车取消。已有配置只会提示按原配置继续。请勿同时在其他终端变更部署。等待确认期间若配置或恢复标记发生变化，向导会停止，请核对后重新运行。如需变更，按[换配置步骤](#日常管理换配置与回退)操作。
 5. **首次登录**　入口检查通过且新库尚无所有者时，终端直接显示一次性设置码。用浏览器打开向导打印的 Web 地址，在 10 分钟内建主。请勿录屏或把设置码发给 Agent。已有代理需在另一个终端按[反代说明](#使用宿主机反向代理)安装并重载私有配置，再返回向导确认检查。可稍后重跑向导继续。
 
-同一版本的两种安装方式共用目录、容器和卷。v0.9.0 的安装目录为 `$HOME/prism-v0.9.0`，Compose 项目为 `prism-v0-9-0`。重跑时不会自动换码。若尚未建主，可确认获取设置码，旧码随即失效。已有所有者直接登录。重发前会重新检查入口和会话状态，检查失败不会发码。无控制终端或指定 `--non-interactive` 时不会自动生成设置码。可在安装目录使用私有终端执行 `sh prism.sh setup`。
+同一版本的两种安装方式共用目录、容器和卷。v0.9.1 的安装目录为 `$HOME/prism-v0.9.1`，Compose 项目为 `prism-v0-9-1`。重跑时不会自动换码。若尚未建主，可确认获取设置码，旧码随即失效。已有所有者直接登录。重发前会重新检查入口和会话状态，检查失败不会发码。无控制终端或指定 `--non-interactive` 时不会自动生成设置码。可在安装目录使用私有终端执行 `sh prism.sh setup`。
 
 ### 先校验再执行
 
 在空目录下载脚本和独立校验文件，校验成功后启动向导。`SHA256SUMS` 另列出了完整附件清单。脚本会核对所选架构的压缩包、内部清单和文件摘要。
 
 ```sh
-base=https://github.com/zhengwn/prism/releases/download/v0.9.0
+base=https://github.com/zhengwn/prism/releases/download/v0.9.1
 curl -fsSL --retry 3 "$base/install.sh" -o install.sh &&
   curl -fsSL --retry 3 "$base/install.sh.sha256" -o install.sh.sha256 &&
   sha256sum -c install.sh.sha256 &&
@@ -62,13 +62,13 @@ sh install.sh --non-interactive
 **自动 HTTPS**　先将域名指向服务器，确保域名解析到可达的地址。安装器发布 IPv4 TCP 80 和 443，如有 AAAA 记录也须确保相应入口可达。两个端口都应空闲并允许外部访问。此模式从 Docker Hub 拉取固定摘要的官方 Caddy，联系证书颁发机构，证书保存在专用卷。原理见 [Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。已有代理占用端口时，请用后面的反代模式。
 
 ```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh | sh -s -- --https prism.example.com --mcp
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh | sh -s -- --https prism.example.com --mcp
 ```
 
 首次启动会检查服务与本机 HTTPS 入口。交互式终端下首次创建验证卷时显示私密的一次性码，10 分钟内在 `https://prism.example.com` 创建所有者账号。不要把验证码、密码或 API Key 发给别人。若尚未设主且没有收到码，进入安装目录重新生成。
 
 ```sh
-cd "$HOME/prism-v0.9.0"
+cd "$HOME/prism-v0.9.1"
 sh prism.sh doctor
 sh prism.sh setup
 ```
@@ -88,8 +88,8 @@ sh install.sh --https prism.example.com --cert-dir /srv/prism-tls --port 8443 --
 已有证书和代理时，在 Linux Docker 主机运行下面的命令。该模式使用宿主网络，Prism 只监听 `127.0.0.1:18789` 并校验代理凭据。使用 `--upstream 19789` 可以变更此回环端口。`--port` 指外部的 HTTPS 端口，默认 443。代理须与上游共享宿主机回环网络。普通桥接网络中的另一个容器无法通过它自己的 localhost 访问这个入口。
 
 ```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh | sh -s -- --proxy prism.example.com --mcp
-cd "$HOME/prism-v0.9.0"
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh | sh -s -- --proxy prism.example.com --mcp
+cd "$HOME/prism-v0.9.1"
 sh prism.sh proxy-config nginx
 ```
 
@@ -120,7 +120,7 @@ sh install.sh --https prism.example.com --mcp --oauth-client reader https://clie
 
 ## 日常管理、换配置与回退
 
-以下命令在 `$HOME/prism-v0.9.0` 中运行。相同命令重跑复用当前项目和卷，不会重新生成设置码。已经启用远程模式后，无参数 `up` 沿用已保存配置。
+以下命令在 `$HOME/prism-v0.9.1` 中运行。相同命令重跑复用当前项目和卷，不会重新生成设置码。已经启用远程模式后，无参数 `up` 沿用已保存配置。
 
 同一台 Docker 主机每批只运行一套验证实例。请从原安装账号、原物理目录和原本机 Docker 上下文运行命令，保留 `compose.yaml`。安装目录或账号不符、数据卷丢失或旧配置缺失时，先找回原安装环境或备份。切勿通过新建同名卷替代原卷。卷标签用于防止误操作，具备 Docker 管理权限的用户仍能管理卷。
 
@@ -135,9 +135,55 @@ sh install.sh --https prism.example.com --mcp --oauth-client reader https://clie
 
 更改域名、证书目录、端口、MCP 或 OAuth 客户端时，先备份并 `sh prism.sh down`，再用 `sh prism.sh reconfigure` 给出完整新参数并执行 `sh prism.sh up`。例如 `sh prism.sh reconfigure --https prism.example.com --mcp`。省略旧的 OAuth 登记即取消该配置。已有反代模式需重新导出配置并重载宿主机代理。退出该模式时移除原代理站点。切回本机用 `sh prism.sh reconfigure --local`。不要用 `down -v`。
 
-## 从旧验证包迁移
+## 从旧版本迁移
 
-v0.9.0 不自动继承旧卷、代理配置或证书。停止编辑，保留旧包、原始卷和备份。恢复需要额外磁盘空间放置临时副本、恢复演练和新实例。首次安装时在向导中选择从备份恢复。用参数安装时，把 `--restore 绝对路径` 放在部署参数最前面。如果使用 `--non-interactive`，则紧跟在它后面。已有新实例时拒绝覆盖。
+v0.9.1 保持 Schema 16，使用独立目录和卷。旧版数据、代理凭据和证书不会自动迁移。请停止编辑和 Agent 写入，保留旧安装目录、卷、镜像和备份。恢复需额外空间容纳临时副本、演练与新库。仅能在新实例首次安装时恢复，不会覆盖已经建立的库。
+
+### 从 v0.9.0 迁移
+
+1. 使用原安装账号在旧目录执行备份，确认命令成功，记下打印出的 `verified.*` **目录绝对路径**。请勿把 `.pending.*` 当成已验证的快照。
+
+   ```sh
+   cd "$HOME/prism-v0.9.0" && sh prism.sh backup
+   ```
+
+2. 有了可靠备份后，在旧目录运行 `sh prism.sh down`，释放端口并保留卷。如有宿主代理，请先停用旧站点。
+3. 执行上方[一键安装](#交互安装)命令，选择从备份恢复，输入刚记录的绝对路径。重新选择入口、MCP 和 OAuth 客户端。无需复制旧 `compose.yaml`、代理配置或数据库文件。
+4. 向导结束后，切换至新目录 `cd "$HOME/prism-v0.9.1"`。宿主代理须在新目录重新[导出配置并重载](#使用宿主机反向代理)。运行 `sh prism.sh doctor` 和 `sh prism.sh check`，用原所有者账号登录，检查历史与附件，再为 Agent 分别签发新授权。
+
+若使用自动化，请将 `--restore` 放在部署参数首位。可选的 `--non-interactive` 放在它前面。以下示例使用已下载且校验过的新版 `install.sh`，请替换路径与域名。
+
+```sh
+snapshot='/absolute/path/to/verified.XXXXXXXX'
+sh install.sh --non-interactive --restore "$snapshot" --https prism.example.com --mcp
+```
+
+### 旧版备份路径含特殊字符
+
+如果 v0.9.0 由于目录含逗号或双引号而无法在卷外完成复验，请保持旧服务运行并停止写入。在旧安装目录用以下命令创建新的卷内备份、演练并复制到独立的私有目录。只在最后一步成功打印路径后继续迁移。新安装器会再核验卷外副本，源文件内容和权限不会被改写。
+
+```sh
+(
+  set -eu
+  umask 077
+  cd "$HOME/prism-v0.9.0"
+  old_compose() {
+    docker compose --env-file /dev/null -p prism-v0-9-0 -f ./compose.yaml "$@"
+  }
+  snap=$(old_compose exec -T prism node apps/server/dist/maintenance.js backup)
+  case "$snap" in /data/instance/backups/*) ;; *) exit 1 ;; esac
+  old_compose exec -T prism node apps/server/dist/maintenance.js rehearse "$snap"
+  out=$(mktemp -d "$HOME/prism-snapshot.XXXXXXXX")
+  old_compose cp "prism:$snap/." "$out"
+  find "$out" -type d -exec chmod 700 {} +
+  find "$out" -type f -exec chmod 600 {} +
+  test -s "$out/snapshot.sqlite" && test -s "$out/sha256" || exit 1
+  sha256sum "$out/snapshot.sqlite" | cut -d" " -f1 | cmp - "$out/sha256"
+  printf '%s\n' "$out"
+)
+```
+
+### 从旧验证包迁移
 
 **从第二批或第三批迁移**　使用原安装账号在旧目录执行备份。以下以第三批 `verify-20261228-3` 为例。第二批请将目录改为 `$HOME/prism-verify-20261228-2`。记录最后打印的 `verified.*` 绝对路径，确认备份命令成功。
 
@@ -145,20 +191,30 @@ v0.9.0 不自动继承旧卷、代理配置或证书。停止编辑，保留旧�
 cd "$HOME/prism-verify-20261228-3" && sh prism.sh backup
 ```
 
-确认卷外备份成功后，从原目录运行 `sh prism.sh down` 释放端口并保留原卷。使用原有反代时先停用旧站点，准备重新安装生成的配置。重新运行上方安装向导，选择从备份恢复并输入刚记录的路径。若使用参数安装，把下面的路径、域名替换为实际值，按需换成 `--proxy`、添加自备证书或重新登记 OAuth 客户端。
+确认卷外备份成功后，从原目录运行 `sh prism.sh down` 释放端口并保留原卷。使用原有反代时先停用旧站点，准备重新安装生成的配置。重新运行上方安装向导，选择从备份恢复并输入刚记录的路径。若使用参数安装，可按需选择 `--proxy`、添加自备证书或重新登记 OAuth 客户端。
 
-```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh | sh -s -- --restore /absolute/path/to/verified.XXXXXXXX --https prism.example.com --mcp
-```
+**从第一批迁移**　[第一批](https://github.com/zhengwn/prism/blob/1f2dca846c86c245dfe9f692f928221a1f2c7205/docs/DEPLOY-VERIFY.md)的 `backup` 在卷内生成快照。停止写入，在旧目录执行 `sh prism.sh backup`，再用 `docker compose cp "prism:/data/backups/实际快照名" ./snapshot-copy` 复制完整快照到尚不存在的私有目录。核对 `snapshot.sqlite`、`sha256` 和可能存在的 `attachments/`。卷外副本请用私有目录保管，确认目录权限 0700、文件权限 0600。向导中选择该目录，或将 `--restore` 的值换成该目录的绝对路径。
 
-**从第一批迁移**　[第一批](https://github.com/zhengwn/prism/blob/verify-20261228-1/docs/DEPLOY-VERIFY.md)的 `backup` 在卷内生成快照。停止写入，在旧目录执行 `sh prism.sh backup`，再用 `docker compose cp "prism:/data/backups/实际快照名" ./snapshot-copy` 复制完整快照到尚不存在的私有目录。核对 `snapshot.sqlite`、`sha256` 和可能存在的 `attachments/`。按上例将 `--restore` 的值换成该目录的绝对路径。
+### 验收和回退
 
-**验收和回退**　只接受经演练的 Schema 16 快照。更早的 Schema 须先在独立副本上显式升级。恢复保留原所有者密码和历史，撤销恢复副本中的旧连接、会话和验证码，恢复为本机文件存储。安装完成后在新目录运行 `sh prism.sh doctor` 和 `sh prism.sh check`。登录核对文档、历史引文和附件，重新给 A、B 签发授权。回退时停止新项目，恢复旧代理配置，再从原目录执行 `sh prism.sh up`。原库的旧授权未随新库撤销，请单独核对。旧实例不包含切换后写入的新数据，避免同时改写两套库。
+只接受经演练的 Schema 16 快照。更早的 Schema 须先在独立副本上显式升级。恢复保留原所有者密码和历史，撤销恢复副本中的旧连接、会话和验证码，恢复为本机文件存储。安装完成后在新目录运行 `sh prism.sh doctor` 和 `sh prism.sh check`。登录核对文档、历史引文和附件，重新给 A、B 签发授权。回退时停止新项目，恢复旧代理配置，再从原目录执行 `sh prism.sh up`。原库的旧授权未随新库撤销，请单独核对。旧实例不包含切换后写入的新数据，避免同时改写两套库。
 
 **恢复中断**　修正快照、参数或磁盘空间后，用相同的 `--restore` 请求重试。`.restore-pending` 存在时，向导会要求提供原快照，直接运行 `sh prism.sh up` 会停止，防止误建空库。只在明确放弃首次恢复且尚未创建卷和配置时，才可在新目录执行 `sh prism.sh cancel-restore`。如果恢复已成功，之后启动失败，请在新目录用 `sh prism.sh up` 重试。不要手动删除恢复标记或原卷。
 
 ## 离线和故障排查
 
-[发布附件](https://github.com/zhengwn/prism/releases/tag/v0.9.0)中分别提供 `prism-ubuntu-amd64.tar.gz`、`prism-ubuntu-arm64.tar.gz` 和 `SHA256SUMS`。下载对应压缩包及校验文件，在独立空目录校验后解压，进入 `prism-v0.9.0`，执行 `sh prism.sh up` 并按需传入部署参数。离线管理脚本不提供向导，无参数时按本机默认值或已有配置启动。请勿向它传递 `--interactive` 或 `--non-interactive`。压缩包已含 Prism 镜像，内置代理模式还需要 Docker Hub 的 Caddy 镜像。第一次获取公有证书需要网络。
+[发布附件](https://github.com/zhengwn/prism/releases/tag/v0.9.1)中分别提供 `prism-ubuntu-amd64.tar.gz`、`prism-ubuntu-arm64.tar.gz` 和 `SHA256SUMS`。在独立空目录放入对应架构的压缩包和 `SHA256SUMS`。只下载一个架构时，按下例单独验证该文件。ARM64 主机将 `amd64` 改为 `arm64`。
+
+```sh
+archive=prism-ubuntu-amd64.tar.gz
+awk -v name="$archive" '$2 == name {print}' SHA256SUMS | sha256sum --strict -c - &&
+  tar -xzf "$archive" &&
+  cd prism-v0.9.1 &&
+  sh prism.sh up
+```
+
+按需给最后的 `up` 命令附加部署参数。离线管理脚本不提供向导，无参数时按本机默认值或已有配置启动。请勿向它传递 `--interactive` 或 `--non-interactive`。压缩包已含 Prism 镜像，内置代理模式还需要 Docker Hub 的 Caddy 镜像。第一次获取公有证书需要网络。
+
+**本机链接与快照路径**　v0.9.1 使用实际映射到宿主机的端口生成阅读链接。v0.9.0 中已经写入正文的旧绝对链接不会被批量改写，请核对带有端口 8787 的旧链接。文档内优先使用 `#doc/…` 和 `#source/…` 相对路径。新版备份和恢复支持含空格、逗号、冒号和双引号的绝对路径。请使用真实快照目录和文件，避免符号链接。
 
 诊断失败时先看 `sh prism.sh status`，核对端口、证书、代理配置和客户端认证方式。证书尚未准备好时可稍后再跑 `sh prism.sh doctor`。服务器通过检查不意味着第三方客户端已兼容。向他人求助时不要粘贴凭据、完整代理配置或包含回调参数的日志。

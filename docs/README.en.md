@@ -4,11 +4,13 @@
 
 Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, compare revisions and restore earlier versions in your browser. You can authorize agents to search sources, suggest changes or edit documents directly through MCP.
 
-**[Prism v0.9.0](https://github.com/zhengwn/prism/releases/tag/v0.9.0) is available to try on Ubuntu.** The packages and `/health` report [`0.9.0`](../package.json). The [0.9.0 milestone](PLAN-0.9.0.md) passed local collaboration tests. The [1.0.0 stability assessment](PLAN-1.0.0.md) is still in progress. Handoff between cloud agents from different vendors while the owner's computer is offline still needs testing with real clients.
+**[Prism v0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) is available to try on Ubuntu.** The packages and `/health` report [`0.9.1`](../package.json). The database stays on schema 16. The [0.9.1 fixes and checks](PLAN-0.9.1.md) cover local Docker links, paged MCP reads of historical snapshots and file permissions during backup and restore.
+
+The [0.9.0 milestone](PLAN-0.9.0.md) passed local collaboration tests. The [1.0.0 stability assessment](PLAN-1.0.0.md) is still in progress. Handoff between cloud agents from different vendors while the owner's computer is offline still needs testing with real clients.
 
 ## Ubuntu Docker and remote MCP
 
-**To keep data from an earlier preview, [back up the old instance](DEPLOY-VERIFY.md#从旧验证包迁移) and select restore during the first installation.** Version 0.9.0 uses a separate data volume.
+**If you are migrating from v0.9.0 or an earlier preview, [back up and stop the old instance](DEPLOY-VERIFY.md#从旧版本迁移) first.** Version 0.9.1 uses a separate data volume. Select restore in the wizard during the first installation.
 
 Open a private SSH terminal on an Ubuntu server (AMD64 or ARM64) with Docker and Compose v2. Run the latest [Chinese-language installer](DEPLOY-VERIFY.md#交互安装).
 
@@ -22,7 +24,7 @@ For a new library, open the Web address shown in the terminal and use the setup 
 
 Running `install.sh` without arguments opens the wizard. Deployment options skip the prompts. For unattended use with default settings, pass `--non-interactive`. The default is local Web access with MCP disabled. The service does not automatically import desktop data.
 
-[Installer pinned to v0.9.0](https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh) · [Packages and checksums](https://github.com/zhengwn/prism/releases/tag/v0.9.0) · [Scripted installation](DEPLOY-VERIFY.md#参数式安装)
+[Installer pinned to v0.9.1](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) · [Packages and checksums](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · [Scripted installation](DEPLOY-VERIFY.md#参数式安装)
 
 Follow the [project review tutorial](USER-GUIDE.md) or try the [MCP examples for collecting, linking and citing sources](design/mcp.md#资料收录与引文示例). Both guides are in Chinese.
 
@@ -60,7 +62,7 @@ To verify a document, pass the expected revision from search or a write receipt 
 
 ## Owner access
 
-For an Ubuntu installation, use the code shown by the wizard. To issue a new setup code or recover access, open a private terminal in `$HOME/prism-v0.9.0` and run `sh prism.sh setup` or `sh prism.sh recover`, respectively.
+For an Ubuntu installation, use the code shown by the wizard. To issue a new setup code or recover access, open a private terminal in `$HOME/prism-v0.9.1` and run `sh prism.sh setup` or `sh prism.sh recover`, respectively.
 
 For a source installation or the repository's Compose file, use the commands below from the project root in a second terminal. Use the same `PRISM_SERVER_DATA_DIR` as the service.
 
@@ -133,7 +135,9 @@ Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `
 
 The [Core review](PLAN-1.0.0.md#core-拆分复审) covered permission filtering, write receipts, worker recovery and automated dependency checks. Phase 6 introduced a [128-query benchmark](SEARCH-QUALITY.md) for Chinese retrieval. The [phase 6.3 review](SEARCH-QUALITY.md#交接复审) checked passage location, citation budgets and revoked access across local MCP connections. The [follow-up scale review](PERFORMANCE.md#复审后的测量) covered concurrent reads, rollbacks, deep paths and filtered change history using synthetic libraries of up to 50,000 documents, 100,000 sources and 500,000 revisions.
 
-The [local verification record](PLAN-1.0.0.md#本机评估记录) lists checks by build. The [local release checks](RELEASE-ACCEPTANCE.md) covered browser compatibility, recovery, containers and sustained writes. The [browser review](RELEASE-ACCEPTANCE.md#工程和浏览器) distinguishes Chromium, Firefox and WebKit tests from a six-step native Safari smoke test. The [performance baseline](PLAN-1.0.0.md#本机容量基线) describes the synthetic workload and how to repeat the measurements. Check [GitHub Actions](https://github.com/zhengwn/prism/actions) separately for remote CI results. The [versioning rules](ROADMAP.md#版本规则) explain how package versions relate to milestones.
+The [local verification record](PLAN-1.0.0.md#本机评估记录) lists checks by build. The [local release checks](RELEASE-ACCEPTANCE.md) covered browser compatibility, recovery, containers and sustained writes. The [browser review](RELEASE-ACCEPTANCE.md#工程和浏览器) distinguishes Chromium, Firefox and WebKit tests from a six-step native Safari smoke test. The [performance baseline](PLAN-1.0.0.md#本机容量基线) describes the synthetic workload and how to repeat the measurements.
+
+The previous release passed its [v0.9.0 CI run](https://github.com/zhengwn/prism/actions/runs/52255522044). Its [post-release review](PLAN-0.9.0.md#发布后复审) documents the issues found in that build. For this release, see the [v0.9.1 verification record](PLAN-0.9.1.md) and check [GitHub Actions](https://github.com/zhengwn/prism/actions) for the corresponding commit. The [versioning rules](ROADMAP.md#版本规则) explain how package versions relate to milestones.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Prism 1.0.0 稳定交付评估
 
-**本机验证通过，暂不建议发布 1.0.0。** 真实跨厂商离线交接尚未完成。本页记录服务版的稳定交付条件。对应[服务版路线图](ROADMAP.md)和[协作体验验收](PLAN-0.9.0.md)。[0.9.0 体验版](PLAN-0.9.0.md#ubuntu-体验版)已单独交付。本页保留各次验证时的版本号，1.0.0 稳定交付仍需进一步验收。
+**本机验证通过，暂不建议发布 1.0.0。** 真实跨厂商离线交接尚未完成。本页记录服务版的稳定交付条件。对应[服务版路线图](ROADMAP.md)和[协作体验验收](PLAN-0.9.0.md)。[0.9.0 体验版](PLAN-0.9.0.md#ubuntu-体验版)与 [0.9.1 修订版](PLAN-0.9.1.md)单独交付。本页保留各次验证时的版本号，1.0.0 稳定交付仍需进一步验收。
 
 ## 验收范围
 
@@ -336,11 +336,13 @@ Node 26.15.1 和 24.14.0 分别通过 `pnpm check`、`pnpm licenses:check` 和 `
 
 ### Ubuntu Docker 预发布验证包
 
-[首批部署验证说明](https://github.com/zhengwn/prism/blob/verify-20261228-1/docs/DEPLOY-VERIFY.md)对应 GitHub Pre-release 标签 `verify-20261228-1`，与工程版本 0.1.0 和 Schema 16 分开标记。使用独立 Compose 项目和回环端口 18787，保留原服务及数据卷。镜像标识、各架构验证范围和下载校验值随该批预发布记录，不沿用上次验收后已清理的临时镜像 ID。未合入 main，未对外部署或正式发布。
+以下是三批历史验证记录。`verify-20261228-*` 标签已在 v0.9.0 发布后清理，旧部署说明使用对应源码提交定位。体验安装与迁移请看[当前指南](DEPLOY-VERIFY.md)。
+
+[首批部署验证说明](https://github.com/zhengwn/prism/blob/1f2dca846c86c245dfe9f692f928221a1f2c7205/docs/DEPLOY-VERIFY.md)对应当时的 GitHub Pre-release 标签 `verify-20261228-1`，与工程版本 0.1.0 和 Schema 16 分开标记。使用独立 Compose 项目和回环端口 18787，保留原服务及数据卷。镜像标识、各架构验证范围和下载校验值随该批预发布记录，不沿用上次验收后已清理的临时镜像 ID。未合入 main，未对外部署或正式发布。
 
 ### Ubuntu 远程交接预发布
 
-[第二批部署说明](https://github.com/zhengwn/prism/blob/verify-20261228-2/docs/DEPLOY-VERIFY.md)对应 `verify-20261228-2`，保持工程版本 0.1.0、Schema 16 和默认关闭 MCP 的行为。启用 HTTPS 和远程 MCP 由部署者分别选择。安装器使用独立项目和新卷，旧版可经显式备份、校验和独立恢复迁移。当前批次不改第一批标签、附件和主线。
+[第二批部署说明](https://github.com/zhengwn/prism/blob/5e5596bee67c2aa339dddcadae2424d392e3e77e/docs/DEPLOY-VERIFY.md)对应 `verify-20261228-2`，保持工程版本 0.1.0、Schema 16 和默认关闭 MCP 的行为。启用 HTTPS 和远程 MCP 由部署者分别选择。安装器使用独立项目和新卷，旧版可经显式备份、校验和独立恢复迁移。当前批次不改第一批标签、附件和主线。
 
 - 本机 Node 26.15.1 和 24.14.0 各通过 `pnpm check`、`pnpm licenses:check` 和 `pnpm test:e2e`，每套 60 个文件、700 项单元及集成测试、165 项 Chromium 测试和 246 个运行时包许可检查。新增配置回归覆盖入口组合、端口、证书路径、回调登记和多个 OAuth 客户端。真实服务进程验证无效组合在打开数据库前被拒绝。
 - Ubuntu 24.04 隔离虚拟机运行 Docker 29.1.3 和 Compose 2.40.3。ARM64 使用仓库 Dockerfile，AMD64 使用同版编译产物和冻结的纯 JavaScript 生产依赖，在 QEMU 10.2.1 下运行。两种架构均完成自备证书的 Caddy HTTPS 及 MCP 交接测试。用 Nginx 1.24.0 复验了宿主代理模式，已有 Caddy 的站点配置另经官方工具解析。默认本机模式只发布 127.0.0.1:18788。
@@ -350,7 +352,7 @@ Node 26.15.1 和 24.14.0 分别通过 `pnpm check`、`pnpm licenses:check` 和 `
 
 ### Ubuntu 部署复审
 
-[第三批部署说明](https://github.com/zhengwn/prism/releases/tag/verify-20261228-3)对应 `verify-20261228-3`。工程版本 0.1.0 和 Schema 16 保持不变。两个架构的镜像沿用第二批应用层和配置，更新验证标签。变更集中在部署脚本、网关配置、交接验收与文档。旧包保留，可先备份并[独立恢复](DEPLOY-VERIFY.md#从旧验证包迁移)。
+[第三批部署说明](https://github.com/zhengwn/prism/blob/c62b14d61017b33a73866770bf08876fc1eb7b0b/docs/DEPLOY-VERIFY.md)对应 `verify-20261228-3`。工程版本 0.1.0 和 Schema 16 保持不变。两个架构的镜像沿用第二批应用层和配置，更新验证标签。变更集中在部署脚本、网关配置、交接验收与文档。旧实例可先备份并[独立恢复](DEPLOY-VERIFY.md#从旧验证包迁移)。
 
 - 旧包复现了换目录接管同名卷、旧代理响应导致诊断误判、无参数启动漏检替换后的私钥，以及指定无效快照后重试误建空库。第三批增加归属校验、网关配置标识、换证复查和恢复中断保护。部署脚本回归使用真实 Shell、合成安装目录和模拟的 Docker 命令，另在 Ubuntu 虚拟机核对实际行为。
 - [交接验收](../scripts/verify-handoff.mjs)在两把独立 API Key 以及预登记 OAuth 客户端中检查协议协商、初始化通知与分权工具列表。读者查得所有者修正的第 2 版及固定第 1 份引文，撤销资料权限后，直接读取原快照也会被拒绝。
@@ -381,7 +383,7 @@ Node 26.15.1、24.14.0 下 `pnpm check` 各通过 61 个文件、726 项测试�
 
 - 已验收四个独立 API Key 客户端在本机 HTTPS 网关下的隔离和交接、OAuth 受众与过期保护、旧授权升级，以及同名不同项目的可见性。没有进行真实的外部部署或第三方账号验收。
 - 本机 Embedding 采用协议夹具和合成向量，验证接口、权限、缓存、失败与回退。具体模型的检索质量、规模化性能和特定存储厂商兼容性没有据此推定。
-- [PR #46 的 CI](https://github.com/zhengwn/prism/actions/runs/51927009281) 和[合并后的 CI](https://github.com/zhengwn/prism/actions/runs/51927331456) 均已触发。GitHub Actions 受账户计费限制，Node 和容器作业均未启动。上表仅记录本机结果。
+- [PR #46 的 CI](https://github.com/zhengwn/prism/actions/runs/51927009281) 和[合并后的 CI](https://github.com/zhengwn/prism/actions/runs/51927331456) 均已触发。这两次 GitHub Actions 受当时的账户计费限制，Node 和容器作业均未启动。后续 [v0.9.0 主线 CI](https://github.com/zhengwn/prism/actions/runs/52255522044) 的两套 Node 和容器作业均已通过。该结果对应发布提交，不含[发布后复审](PLAN-0.9.0.md#发布后复审)的修改。
 - Chromium、Firefox 和 WebKit 已做本机回归，原生 Safari 仅做冒烟检查。1.0.0 尚未打包发布，未进行真实断电试验。模拟中断后仍须按运维说明处理残留目录。
 - 升级前应复核 write 连接。拥有相应直接修订权的连接可替换段落，也可在新版本中修订或移除可读引文、移除或替换附件。仅建议模式须单独新建 API Key。Markdown 副本与模型服务默认关闭。
 

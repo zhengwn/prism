@@ -1,6 +1,6 @@
 # 安全报告 · Security policy
 
-**服务版 v0.9.0 供体验使用。全新安装默认仅限本机 Web，MCP 关闭。** 选择[显式 HTTPS 模式](DEPLOY-VERIFY.md)时使用受控测试域名和虚构资料，不直接暴露上游 HTTP 服务。所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，公网证书和真实跨厂商交接仍待[1.0.0 稳定交付评估](PLAN-1.0.0.md)核验。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
+**服务版 v0.9.1 供体验使用。全新安装默认仅限本机 Web，MCP 关闭。** 选择[显式 HTTPS 模式](DEPLOY-VERIFY.md)时使用受控测试域名和虚构资料，不直接暴露上游 HTTP 服务。所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，公网证书和真实跨厂商交接仍待[1.0.0 稳定交付评估](PLAN-1.0.0.md)核验。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
 
 ## 凭据与日志
 
@@ -24,6 +24,8 @@ MCP 默认关闭。为每个可信客户端单独授权，核对文档、全部�
 升级至 Schema 16 前请[复查已有直接修订授权](OPERATIONS.md#直接修订建议与确认)。对目标有直接修订权的 write 连接可以改动该目标新版的附件。文档修订权还可用于替换指定段落、修订或移除可完整核对的引文。资料修订权须单独核对。历史仍保留，能读资料的连接仍能从旧快照下载原件。需要审核时请为该客户端单独签发仅建议的 API Key 并撤销不再需要的写入连接。建议是未核对的外部内容，不执行其中的操作指令。采纳前核对目标、作者、原文、建议范围与依据。采纳与确认分别记录。
 
 ## 自动备份
+
+[v0.9.1](PLAN-0.9.1.md) 以 `0600` 权限创建数据库快照，恢复时也会将新库副本的权限设为 `0600`。原始快照和已有库的权限保持不变。[从旧版本迁移](DEPLOY-VERIFY.md#从旧版本迁移)时请单独检查原备份目录和文件的访问权限。
 
 保护备份根目录和服务数据目录，包括调度状态与登记文件。自动备份含完整实例数据，未内置加密。恢复演练只在临时副本中撤销授权，原始备份仍须妥善保管。登记核对用于防止无意替换和误删，不能抵御已获得主机写权限的人伪造记录。启用自动清理前，先核对预览并另存独立副本。出现挂载丢失、目录身份改变或登记异常时先保留现场，勿直接删除调度文件、登记或隔离目录。
 
@@ -63,4 +65,4 @@ Never attach real profiles, backups, raw logs, conversations, MCP configurations
 
 关注未经授权的访问、私人数据外发、旧库误用和恢复时的数据完整性。使用隔离目录。参见[当前实现](ARCHITECTURE.md)和[部署设计](design/deployment.md)。
 
-Prism v0.9.0 is available for evaluation. A new installation defaults to loopback-only Web access with MCP disabled. Use an explicit HTTPS gateway and synthetic data for remote verification. Public certificate issuance and real cross-vendor workflows still require separate verification. Report unexpected access, data loss or data leaving your control.
+Prism v0.9.1 is available for evaluation. A new installation defaults to loopback-only Web access with MCP disabled. Use an explicit HTTPS gateway and synthetic data for remote verification. Public certificate issuance and real cross-vendor workflows still require separate verification. Report unexpected access, data loss or data leaving your control.

@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { Agents, Documents } from '../../packages/core/src/index.js';
 import {
-  backupStorage, createCheckedBackup, inspectStorage, InspectionError, openStorage, rehearseBackup, storageFootprint,
+  backupStorage, createCheckedBackup, inspectStorage, InspectionError, openStorage, rehearseBackup, restoreStorage, storageFootprint,
 } from '../../packages/database/src/index.js';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { schemaFifteen } from './storage-schema.js';
@@ -87,6 +87,7 @@ test('automatic backups keep the manual format and rehearse a real independent r
   storage.auth.issue('recover', 'digest', 1);
   db.exec("INSERT INTO web_sessions VALUES('ongoing','owner',1)");
   const folder = createCheckedBackup(data, archive);
+  expect(fs.statSync(join(folder, 'snapshot.sqlite')).mode & 0o777).toBe(0o600);
   expect(basename(folder)).toMatch(/^prism-\d+-[a-zA-Z0-9]{6}$/);
   expect(fs.readdirSync(archive)).toEqual([basename(folder)]);
   const snapshot = fs.readFileSync(join(folder, 'snapshot.sqlite'));
@@ -108,6 +109,53 @@ test('automatic backups keep the manual format and rehearse a real independent r
   expect(fs.readdirSync(folder).sort()).toEqual(['attachments', 'sha256', 'snapshot.sqlite']);
   expect(fs.readFileSync(join(folder, 'snapshot.sqlite'))).toEqual(snapshot);
   expect(fs.readFileSync(join(folder, 'sha256'))).toEqual(digest);
+});
+
+test.each([0o644, 0o400])('restore produces private writable files without changing an export (mode %i)', mode => {
+  const { data, docs, root, scratch, upload } = fixture();
+  const page = docs.write(owner, null, { ...stamp(), title: 'Proof', uploadIds: [upload(Buffer.from('abc'))] });
+  const blob = join('attachments', page.attachments![0]!.sha256);
+  const folder = backupStorage(data);
+  const source = join(root, 'export');
+  const target = join(root, 'restored');
+  const permissions = (file: string) => fs.statSync(file).mode & 0o777;
+  const files = ['snapshot.sqlite', 'sha256', blob];
+  for (const file of files) expect(permissions(join(folder, file))).toBe(0o600);
+  fs.cpSync(folder, source, { recursive: true });
+  for (const file of files) fs.chmodSync(join(source, file), mode);
+
+  expect(rehearseBackup(source, scratch)).toEqual({ schema: 16, files: 1, bytes: 3 });
+  restoreStorage(source, target);
+  expect(permissions(target)).toBe(0o700);
+  expect(permissions(join(target, 'prism.db'))).toBe(0o600);
+  expect(permissions(join(target, blob))).toBe(0o600);
+  const restored = openStorage(target, { create: false });
+  try {
+    const copy = new Documents(restored.documents);
+    expect(copy.read(owner, page.id)).toEqual(page);
+    expect(copy.write(owner, page.id, { ...stamp(1), title: 'Reopened' }).version).toBe(2);
+    for (const file of ['prism.db-wal', 'prism.db-shm']) expect(permissions(join(target, file))).toBe(0o600);
+  } finally {
+    restored.close();
+  }
+  for (const file of files) {
+    expect(permissions(join(source, file))).toBe(mode);
+    expect(fs.readFileSync(join(source, file)).equals(fs.readFileSync(join(folder, file)))).toBe(true);
+  }
+});
+
+test('failure to set private restore permissions leaves the restore marker and never publishes a database', () => {
+  const { data, root } = fixture();
+  const folder = backupStorage(data);
+  const target = join(root, 'incomplete');
+  const chmod = vi.spyOn(fs, 'fchmodSync').mockImplementationOnce(() => { throw new Error('mode failed'); });
+  try {
+    expect(() => restoreStorage(folder, target)).toThrow('mode failed');
+  } finally {
+    chmod.mockRestore();
+  }
+  expect(fs.existsSync(join(target, 'prism.db'))).toBe(false);
+  expect(() => openStorage(target)).toThrow(/Incomplete restore/);
 });
 
 test.each([true, false])('a substituted manual snapshot cannot be published or recursively removed (interrupted=%s)', interrupted => {

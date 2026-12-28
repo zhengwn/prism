@@ -15,7 +15,13 @@ echo "$*" >> "$STATE/calls"
 for last; do
   case "$last" in
     PRISM_ROUTE_ID=*) export "$last" ;;
-    type=bind,source=*,target=/input,readonly) echo "$last" | cut -d, -f2 | cut -d= -f2- > "$STATE/source" ;;
+    type=bind,*,target=/input,readonly)
+      python3 -I -B -c '
+import csv, sys
+_, source, _, _ = next(csv.reader([sys.argv[1]], strict=True))
+assert source.startswith("source=")
+print(source.removeprefix("source="))
+' "$last" > "$STATE/source" ;;
   esac
 done
 case "$1 $2" in
@@ -102,8 +108,8 @@ function fixture(session = 'anonymous') {
     tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
     if (!existsSync('/sbin/sha256sum')) tool('sha256sum', 'exec /usr/bin/shasum -a 256 "$@"');
   }
-  function kit() {
-    const home = mkdtempSync(join(state, 'home-'));
+  function kit(homePrefix = 'home-') {
+    const home = mkdtempSync(join(state, homePrefix));
     const project = readFileSync('deploy/ubuntu/prism.sh', 'utf8').match(/^project=(.+)$/m)![1]!;
     const tag = readFileSync('deploy/ubuntu/install.sh', 'utf8').match(/^ +tag=(.+)$/m)![1]!;
     const cwd = join(home, 'prism-' + tag);
@@ -293,27 +299,60 @@ test('OAuth registration retries reserved IDs and conflicting or invalid callbac
   ]);
 });
 
-function savedSnapshot(state: string) {
-  const snapshot = join(state, 'saved snapshot');
+function savedSnapshot(state: string, name = 'saved snapshot') {
+  const snapshot = join(state, name);
   mkdirSync(join(snapshot, 'attachments'), { recursive: true });
   for (const name of ['snapshot.sqlite', 'sha256', 'attachments/example']) writeFileSync(join(snapshot, name), 'synthetic');
   return snapshot;
 }
 
-test('interactive certificate and restore paths reach the packaged script before startup', { timeout: 15_000 }, () => {
-  const { state, kit } = fixture();
-  const { wizard, compose } = kit();
-  const snapshot = savedSnapshot(state);
-  for (const name of ['privkey.pem', 'fullchain.pem']) writeFileSync(join(state, name), 'synthetic', { mode: 0o600 });
+function invalidSnapshots(state: string, snapshot: string) {
+  const alias = join(state, 'latest');
+  symlinkSync(snapshot, alias);
   const linked = join(state, 'linked');
   mkdirSync(linked);
   symlinkSync(join(snapshot, 'snapshot.sqlite'), join(linked, 'snapshot.sqlite'));
   copyFileSync(join(snapshot, 'sha256'), join(linked, 'sha256'));
-  const linkedDir = join(state, 'alias');
-  symlinkSync(snapshot, linkedDir);
-  const result = wizard(['3', 'prism.test', state + '/', '18443', 'y', '2', 'y', linked, linkedDir + '/', snapshot, 'y']);
-  expect(result.calls).not.toContain('source=' + linked);
-  expect(result.calls).toContain('source=' + snapshot + ',target=/input,readonly');
+  const malformed = join(state, 'malformed');
+  mkdirSync(malformed);
+  for (const name of ['snapshot.sqlite', 'sha256', 'attachments']) writeFileSync(join(malformed, name), 'synthetic');
+  const empty = join(state, 'empty');
+  mkdirSync(empty);
+  copyFileSync(join(snapshot, 'snapshot.sqlite'), join(empty, 'snapshot.sqlite'));
+  writeFileSync(join(empty, 'sha256'), '');
+  return [alias + '/', alias + '/.', snapshot + '/attachments/../', linked, malformed, empty];
+}
+
+test('direct restore retains its intent after invalid paths and accepts a real directory with trailing slashes',
+  { timeout: 15_000 }, () => {
+    const { state, kit } = fixture();
+    const { cwd, run, volume } = kit();
+    const snapshot = savedSnapshot(state, 'input "quoted": copy');
+    for (const invalid of invalidSnapshots(state, snapshot)) {
+      const blocked = run(['up', '--restore', invalid], 'invalid');
+      expect(blocked.calls).not.toMatch(/volume create|target=\/input| up -d/);
+      expect(existsSync(volume)).toBe(false);
+      expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
+    }
+    expect(run(['up'], 'pending').stderr).toContain('上次恢复未完成');
+    const result = run(['up', '--restore', snapshot + '///']);
+    expect(result.calls).toContain('"source=' + snapshot.replaceAll('"', '""') + '",target=/input,readonly');
+    expect(result.calls).toContain(' restore /snapshot ');
+    expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
+    for (const name of ['snapshot.sqlite', 'sha256', 'attachments/example']) {
+      expect(readFileSync(join(snapshot, name), 'utf8')).toBe('synthetic');
+    }
+  });
+
+test('interactive certificate and restore paths reach the packaged script before startup', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { wizard, compose } = kit();
+  const snapshot = savedSnapshot(state, 'Prism lab, backup');
+  for (const name of ['privkey.pem', 'fullchain.pem']) writeFileSync(join(state, name), 'synthetic', { mode: 0o600 });
+  const invalid = invalidSnapshots(state, snapshot);
+  const result = wizard(['3', 'prism.test', state + '/', '18443', 'y', '2', 'y', ...invalid, snapshot + '/', 'y']);
+  expect(result.stdout.match(/请检查快照目录和文件类型/g)).toHaveLength(invalid.length);
+  expect(result.calls).toContain('"source=' + snapshot + '",target=/input,readonly');
   expect(result.calls).toContain(' restore /snapshot ');
   expect(compose().services.prism.ports).toEqual(['127.0.0.1:18443:443']);
   expect(compose()['x-prism']).toMatchObject({ certs: state, mcp: 'true', oauth: 'false' });
@@ -436,7 +475,7 @@ test('rehearsal and restore failures block startup, and startup retries preserve
 });
 
 test('backup publishes a verified directory only after the copied snapshot passes rehearsal', { timeout: 15_000 }, () => {
-  const { cwd, run } = fixture().kit();
+  const { cwd, run } = fixture().kit('Prism lab, A:B "quoted" ');
   run(['up']);
   const verified = () => readdirSync(join(cwd, 'backups')).filter(name => name.startsWith('verified.'));
   const incomplete = run(['backup'], 'incomplete');

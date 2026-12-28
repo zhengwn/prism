@@ -1,8 +1,17 @@
 # Changelog · 服务版
 
+## [0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · 体验版修正
+
+工程版本 [`0.9.1`](../package.json)，Schema 16。使用[统一安装向导](DEPLOY-VERIFY.md#交互安装)。原 v0.9.0 或验证包用户请在新版首次启动前[备份旧库并独立恢复](DEPLOY-VERIFY.md#从旧版本迁移)。
+
+- 运行目录为 `$HOME/prism-v0.9.1`，新旧数据卷相互独立。恢复后原所有者账号可登录，新库需要重新授权 Agent。
+
+- 校正本机容器的阅读端口和导出链接，修复 MCP 续读历史快照时误报的 `cursor_changed`。
+- 备份和恢复副本限制为所有者读写。统一恢复路径检查，修复含逗号或双引号的目录无法完成备份的问题。见[发布后复审](PLAN-0.9.0.md#发布后复审)。
+
 ## [0.9.0](https://github.com/zhengwn/prism/releases/tag/v0.9.0) · Ubuntu 体验版
 
-工程版本为 [`0.9.0`](../package.json)，采用 Schema 16。下方按[开发里程碑](ROADMAP.md)保留历次实现与验收记录。旧记录中的 Schema 编号仅对应当时构建。
+该版工程版本为 `0.9.0`，采用 Schema 16。下方按[开发里程碑](ROADMAP.md)保留历次实现与验收记录。旧记录中的 Schema 编号仅对应当时构建。
 
 - Ubuntu AMD64、ARM64 独立部署包。运行 `install.sh` 即可使用向导，参数式和自动化模式继续可用。可选 Caddy 自动 HTTPS、自备证书和已有反代。
 - 使用独立 API Key 或预登记 OAuth 客户端，通过远程 MCP 完成授权检索、引文回查、建议或修订。保留原有权限边界、确认记录和历史附件。
@@ -13,9 +22,9 @@
 
 - 第三批预发布统一使用 `install.sh`。无参数时进入[交互安装](DEPLOY-VERIFY.md#交互安装)，带参数时兼容原有部署命令。无终端且不带部署参数的旧任务请改用 `--non-interactive`。
 - 初版向导支持根据部署方式提问、确认前重填、代理就绪检查和首次设置码显示。两种方式共用同批数据卷。复审修复了确认期间配置变化、输出重定向时误启动以及部分 OAuth 回调路径误判的问题。
-- [verify-20261228-3](https://github.com/zhengwn/prism/releases/tag/verify-20261228-3) 修复不同目录误用同名卷、错误代理通过诊断、恢复失败后误建空库和换证后漏检查私钥权限的问题。卷外备份单独演练，恢复可中断重试。补齐 API Key 与 OAuth 的初始化、工具发现和撤权回读验收。
-- [verify-20261228-2](https://github.com/zhengwn/prism/blob/verify-20261228-2/docs/DEPLOY-VERIFY.md) 增加显式容器网关、Caddy 自动 HTTPS、自备证书、已有代理接入、远程 MCP、诊断和独立恢复。默认只在本机提供 Web。独立的 HTTPS 合成验收覆盖 API Key、OAuth、固定引文与撤权。
-- [verify-20261228-1](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1) 提供本机预发布部署包和校验值，保持工程版本 0.1.0、Schema 16 和既有授权边界。使用独立卷，不自动升级已有实例。
+- [verify-20261228-3](https://github.com/zhengwn/prism/blob/c62b14d61017b33a73866770bf08876fc1eb7b0b/docs/DEPLOY-VERIFY.md) 修复不同目录误用同名卷、错误代理通过诊断、恢复失败后误建空库和换证后漏检查私钥权限的问题。卷外备份单独演练，恢复可中断重试。补齐 API Key 与 OAuth 的初始化、工具发现和撤权回读验收。
+- [verify-20261228-2](https://github.com/zhengwn/prism/blob/5e5596bee67c2aa339dddcadae2424d392e3e77e/docs/DEPLOY-VERIFY.md) 增加显式容器网关、Caddy 自动 HTTPS、自备证书、已有代理接入、远程 MCP、诊断和独立恢复。默认只在本机提供 Web。独立的 HTTPS 合成验收覆盖 API Key、OAuth、固定引文与撤权。
+- [verify-20261228-1](https://github.com/zhengwn/prism/blob/1f2dca846c86c245dfe9f692f928221a1f2c7205/docs/DEPLOY-VERIFY.md) 提供本机预发布部署包和校验值，保持工程版本 0.1.0、Schema 16 和既有授权边界。使用独立卷，不自动升级已有实例。
 
 ## 发布前本机专项验收
 

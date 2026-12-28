@@ -232,6 +232,9 @@ function inspectContents(db: Database, directory: string, stage: Stage, destinat
 // VACUUM INTO sees committed WAL pages. FTS5's integrity-check requires a
 // writable database, so only run it on the private copy.
 function saveSnapshot(db: Database, directory: string, file: string, stage: Stage, destination?: string) {
+  // VACUUM INTO accepts an empty file. Reserve it privately before SQLite
+  // writes any pages instead of inheriting the process's default file mode.
+  closeSync(openSync(file, 'wx', 0o600));
   db.prepare('VACUUM INTO ?').run(file);
   const copy = new Database(file);
   try {
@@ -325,6 +328,16 @@ function restore(folder: string, destination: string, stage: Stage, guard?: Scra
   fs.rmdirSync(reservation);
   const incoming = join(destination, 'incoming.sqlite');
   fs.copyFileSync(file, incoming, constants.COPYFILE_EXCL);
+  // copyFileSync preserves the export's mode, including read-only archives.
+  // Only change the isolated copy, before SQLite writes to it or creates journals.
+  const fd = openSync(incoming, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const copy = fs.fstatSync(fd);
+    if (!copy.isFile() || copy.nlink !== 1) throw new Error('Invalid restore copy.');
+    fs.fchmodSync(fd, 0o600);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(incoming, staging);
   if (checksum(staging) !== readFileSync(digest, 'utf8').trim()) throw new Error('Backup checksum mismatch.');
   const db = new Database(staging);
