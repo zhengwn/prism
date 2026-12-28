@@ -8,7 +8,7 @@ body:
     id: version
     attributes:
       label: Build and platform · 版本、系统和架构
-      placeholder: "0.1.0, Linux x64, commit or SHA-256"
+      placeholder: "0.9.0, Linux x64, commit or SHA-256"
     validations:
       required: true
   - type: textarea

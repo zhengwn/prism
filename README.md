@@ -4,23 +4,25 @@
 
 Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Markdown、核对引文、比较和恢复修订，也可以授权 Agent 通过 MCP 检索资料、提交建议或直接修订文档。
 
-| 服务版 | 当前状态 |
-| --- | --- |
-| 开发进度 | 已完成 [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)，[第五阶段复审](docs/PLAN-1.0.0.md#core-拆分复审)补齐 Core 权限隔离、写入回执校验和模块边界检查。[第六阶段](docs/SEARCH-QUALITY.md)用 128 道合成题改进中文检索。[6.3 交接复审](docs/SEARCH-QUALITY.md#交接复审)核对原文定位、引文预算和资料撤权。[大库复审](docs/PERFORMANCE.md#复审后的测量)覆盖最多 5 万篇文档、10 万份资料和 50 万条修订，补测了并发读取、回滚、深层检索和变更记录筛选。 |
-| 发布状态 | **尚未正式发布。** [1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)已补做[发布前本机专项验收](docs/RELEASE-ACCEPTANCE.md)，覆盖浏览器、数据恢复、容器和持续读写。真实跨厂商离线交接与远端 CI 仍待验证。 |
-| 工程版本 | 当前为 [`0.1.0`](package.json)，与 `/health` 返回值一致。完成里程碑后不会[自动升版](docs/ROADMAP.md#版本规则)。 |
+**[Prism v0.9.0 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.0)可在 Ubuntu 上部署。** 工程版本为 [`0.9.0`](package.json)，与 `/health` 返回值一致。已通过 [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)。[1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)仍在进行，个人电脑关机后不同厂商的云端 Agent 能否接续工作，尚待真实客户端验收。
 
 ## 在 Ubuntu 上验证远程 MCP
 
-[公开预发布 verify-20261228-3](https://github.com/zhengwn/prism/releases/tag/verify-20261228-3)提供 AMD64 和 ARM64 镜像。**已有旧版资料时先看[迁移步骤](docs/DEPLOY-VERIFY.md#从旧验证包迁移)，首次启动默认建新库。** 全新安装请使用独立测试域名，提前配置 DNS 并确认 TCP 80、443 可用。把下面的域名改为自己的域名，明确开启 HTTPS 和 MCP。
+**要保留旧验证包的资料，请先[备份旧库](docs/DEPLOY-VERIFY.md#从旧验证包迁移)，首次安装 v0.9.0 时选择恢复。** 新版本使用独立数据卷。
+
+在装有 Docker 和 Compose v2 的 Ubuntu 服务器（AMD64 或 ARM64）上，登录私有 SSH 终端，运行最新版[安装向导](docs/DEPLOY-VERIFY.md#交互安装)。
 
 ```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-3/install.sh | sh -s -- --https prism.example.com --mcp
+curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-在 `https://prism.example.com` 创建所有者和测试文档，分别授权两个 Agent。两者都接入 `https://prism.example.com/mcp`，分别使用自己的 Bearer Token。已有 Nginx 或 Caddy 时改用 `--proxy`，不要占用其端口。请先读[安装、代理、OAuth 与交接验证](docs/DEPLOY-VERIFY.md)。首次使用合成资料。
+验证远程 MCP 时，选 **2 自动 HTTPS**，输入域名，再选 **2 独立 API Key**。需提前配置 DNS 并开放 TCP 80 和 443。已有 Nginx 或 Caddy 时，第一步选 **4 已有反向代理**。
 
-无参数安装只在本机 18788 端口提供 Web，与第二批使用相同的默认端口和独立的数据卷。MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
+新库通过入口检查后，打开终端显示的 Web 地址，在 10 分钟内用设置码创建所有者。恢复旧库后用原账号登录，重新给 Agent 授权。让两个 Agent 使用同一 MCP 地址和各自的密钥，先用虚构资料[验证交接](docs/DEPLOY-VERIFY.md#让两个-agent-交接)。
+
+无参数进入向导，带部署参数直接安装。无终端自动化部署请使用 `--non-interactive`。全新安装默认仅在本机提供 Web，MCP 关闭。服务版不会自动导入桌面数据。
+
+[固定使用 v0.9.0 的安装脚本](https://github.com/zhengwn/prism/releases/download/v0.9.0/install.sh) · [下载包与校验文件](https://github.com/zhengwn/prism/releases/tag/v0.9.0) · [自动化安装](docs/DEPLOY-VERIFY.md#参数式安装)
 
 初次使用可跟着[上手教程](docs/USER-GUIDE.md)写一篇项目复盘。接入 Agent 时可参考[资料收录、关联、固定引文与重试示例](docs/design/mcp.md#资料收录与引文示例)。
 
@@ -57,20 +59,22 @@ Agent 接手项目时，可给 `prism_search` 加上 `context_chars: 512` 和 `l
 
 Agent 从搜索或写入结果取得版号后，可以在 `prism_read_document` 指定 `revision` 核对。若文档已变，更正前须先读新版。文档结果中的 `url` 与资料结果中的 `snapshotUrl` 可在 Web 登录后打开原版本。写入文档时优先使用站内路径 `referencePath` 和 `snapshotPath`。收到 `cursor_changed` 时从头重新读取，避免拼接不同的证据清单。参阅[实际调用示例](docs/design/mcp.md#atlas-调用示例)。
 
-持久库使用 `PRISM_LOCAL_MCP=1 pnpm start`。当前服务需要 Schema 16。升级前先复核现有 write 连接，再按[升级与恢复](docs/OPERATIONS.md)停服并运行 `pnpm db:upgrade`。升级命令先核验备份。回退时请用配套旧程序和升级前的完整备份独立恢复。默认 Compose 配置不提供 MCP 接入。
+源码部署的持久库使用 `PRISM_LOCAL_MCP=1 pnpm start`。全新实例直接创建 Schema 16。若已有服务库使用更早的 Schema，先复核现有 write 连接，再按[升级与恢复](docs/OPERATIONS.md)停服并运行 `pnpm db:upgrade`。升级命令先核验备份。回退时请用配套旧程序和升级前的完整备份独立恢复。默认 Compose 配置不提供 MCP 接入。
 
 [OAuth 授权演练](docs/PLAN-0.2.0.md#本机-oauth-演练)支持内存测试版和持久服务。预登记可信客户端的准确回调，登录 Web 后选择入口和权限。持久服务重启后，配置未变的有效令牌仍可用。恢复后旧连接凭据只在恢复副本失效，原实例上的授权须单独撤销。Docker 网关模式已在[隔离环境](docs/OPERATIONS.md#https-代理的隔离验收)验证，真实域名的公网证书及不同厂商客户端仍需部署者核对。
 
 ## 首次登录与恢复访问
 
-启动服务后，在另一终端的项目根目录运行对应命令。源码部署须使用与服务相同的 `PRISM_SERVER_DATA_DIR`。容器部署请在运行中的容器内生成码。
+使用 Ubuntu 安装向导时，优先用向导显示的设置码。需要重新生成或找回密码时，在私有终端进入 `$HOME/prism-v0.9.0`，分别运行 `sh prism.sh setup` 或 `sh prism.sh recover`。
+
+下表用于源码及仓库自带的 Compose 部署。启动服务后，在另一终端的项目根目录运行对应命令。源码部署须使用与服务相同的 `PRISM_SERVER_DATA_DIR`。
 
 | 操作 | 源码部署 | Docker Compose |
 | --- | --- | --- |
 | 首次设置 | `pnpm owner:init` | `docker compose exec prism node apps/server/dist/owner.js setup` |
 | 忘记密码 | `pnpm owner:recover` | `docker compose exec prism node apps/server/dist/owner.js recover` |
 
-1. 把终端的一次性码粘贴到本机 Web 页面。码在 10 分钟内有效，重新生成会使旧码失效。请勿将码写入 URL、日志或聊天。
+1. 把终端的一次性码粘贴到当前实例的 Web 页面。码在 10 分钟内有效，重新生成会使旧码失效。请勿将码写入 URL、日志或聊天。
 2. 设置用户名和 15 至 128 个字符的密码。实例只允许一名所有者，没有默认密码或公开注册。登录后进入“我的知识库”，可在侧栏底部退出登录。
 3. 忘记密码时，在登录页点“忘记密码？”并使用恢复码设置新密码。用户名和用户 ID 保留，其他会话立即失效。恢复账户访问不恢复数据库文件。
 
@@ -157,7 +161,9 @@ pnpm licenses:check
 
 `pnpm check` 覆盖本地文档、版本、翻译键、ESLint、TypeScript、Vitest 和生产构建。浏览器测试会在临时目录启动独立服务，使用随机端口。参见[贡献指南](docs/CONTRIBUTING.md)、[安全说明](docs/SECURITY.md)和[开发指南](AGENTS.md)。
 
-双 Node 回归、Chromium、数据库升级与回退、隔离 HTTPS 和容器演练的结果按构建分别记录在[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。[容量基线](docs/PLAN-1.0.0.md#本机容量基线)给出合成数据、复验命令和测量范围。远端 CI 结果请单独查看 [GitHub Actions](https://github.com/zhengwn/prism/actions)。
+[第五阶段复审](docs/PLAN-1.0.0.md#core-拆分复审)补齐 Core 权限隔离、写入回执校验和模块边界检查。[第六阶段](docs/SEARCH-QUALITY.md)用 128 道合成题改进中文检索。[6.3 交接复审](docs/SEARCH-QUALITY.md#交接复审)核对原文定位、引文预算和资料撤权。[大库复审](docs/PERFORMANCE.md#复审后的测量)覆盖最多 5 万篇文档、10 万份资料和 50 万条修订，补测了并发读取、回滚、深层检索和变更记录筛选。
+
+[本机专项验收](docs/RELEASE-ACCEPTANCE.md)覆盖浏览器、数据恢复、容器和持续读写。双 Node 回归、Chromium、数据库升级与回退、隔离 HTTPS 和容器演练的结果按构建分别记录在[本机评估记录](docs/PLAN-1.0.0.md#本机评估记录)。[容量基线](docs/PLAN-1.0.0.md#本机容量基线)给出合成数据、复验命令和测量范围。远端 CI 结果请单独查看 [GitHub Actions](https://github.com/zhengwn/prism/actions)。工程版本按[版本规则](docs/ROADMAP.md#版本规则)单独调整。
 
 ## 许可证
 

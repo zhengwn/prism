@@ -47,7 +47,9 @@ async function verify() {
   }
 
   stage = 'fresh-database';
-  assert.equal((await send('/health')).json().status, 'ok');
+  const health = (await send('/health')).json();
+  assert.equal(health.status, 'ok');
+  assert.match(health.version, /^\d+\.\d+\.\d+$/);
   const initial = (await send('/api/v1/auth/session')).json();
   assert.ok(initial.state === 'setup' && !initial.temporary);
   const resource = origin + '/mcp';
@@ -113,6 +115,7 @@ async function verify() {
       protocolVersion, capabilities: {}, clientInfo: { name: 'handoff', version: '1' },
     });
     assert.equal(init.serverInfo.name, 'prism');
+    assert.equal(init.serverInfo.version, health.version);
     assert.equal(init.protocolVersion, protocolVersion);
     assert.ok(init.capabilities.tools);
     headers['mcp-protocol-version'] = init.protocolVersion;
@@ -217,7 +220,7 @@ async function verify() {
   await revoke(reader.connection.id);
   await b.rpc('tools/list', {}, 401);
   assert.equal((await web('auth/logout', {})).state, 'anonymous');
-  return { synthetic: true, https: true, apiKeyClients: 2, revision: 2, confirmed: true, fixedSnapshot: 1,
+  return { synthetic: true, https: true, serviceVersion: health.version, apiKeyClients: 2, revision: 2, confirmed: true, fixedSnapshot: 1,
     currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: !!values.oauth };
 }
 

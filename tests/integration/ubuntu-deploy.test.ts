@@ -24,6 +24,21 @@ function render(...args: string[]) {
   return JSON.parse(result.stdout);
 }
 
+test('the release tag, package folder, image and Compose project agree with the service version', () => {
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+  const tag = 'v' + version;
+  const name = 'prism-' + tag.replaceAll('.', '-');
+  const installer = readFileSync('deploy/ubuntu/install.sh', 'utf8');
+  const manager = readFileSync('deploy/ubuntu/prism.sh', 'utf8');
+  expect(installer).toContain('tag=' + tag + '\n');
+  expect(installer).toContain('folder=prism-$tag');
+  for (const file of [installer, manager]) expect(file).toContain('project=' + name + '\n');
+  expect(manager).toContain('prism-local:' + tag + '-$arch');
+  const { services, name: project } = render();
+  expect(project).toBe(name);
+  expect(services.prism.image).toBe('prism-local:' + tag + '-' + services.prism.platform.split('/')[1]);
+});
+
 test('default verification server exposes only loopback Web and no gateway or MCP credentials', () => {
   const result = render();
   expect(Object.keys(result.services)).toEqual(['prism']);

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Ubuntu verification kit. Run from its extracted folder, without sudo.
+# Ubuntu deployment kit. Run from its extracted folder, without sudo.
 set -eu
 umask 077
 unset CDPATH ENV BASH_ENV
 cd -P "$(dirname "$0")"
-project=prism-verify-20261228-3
+project=prism-v0-9-0
 gateway="$project-gateway"
 volume="${project}_verification-data"
 fail() { printf 'Prism: %s\n' "$*" >&2; exit 1; }
@@ -46,9 +46,9 @@ verify_certs() {
 check_image() {
     sha256sum --check --strict --status CONTENTS.sha256 || fail '部署文件校验失败。'
     arch=$(cat architecture)
-    image="prism-local:verify-20261228-3-$arch"
+    image="prism-local:v0.9.0-$arch"
     platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
-    [ "$platform" = "linux/$arch" ] || fail '请使用与 Docker 主机架构匹配的验证包。'
+    [ "$platform" = "linux/$arch" ] || fail '请使用与 Docker 主机架构匹配的安装包。'
     existing=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     if [ -z "$existing" ]; then
         docker load -i image.tar.gz
@@ -227,7 +227,7 @@ start() {
     restore=''
     if [ "${1:-}" = --restore ]; then
         if [ ! -d .restore-pending ]; then
-            [ "$first" = 1 ] || fail '已有测试卷，拒绝覆盖。恢复已完成时请去掉 --restore 重试启动。'
+            [ "$first" = 1 ] || fail '已有数据卷，拒绝覆盖。恢复已完成时请去掉 --restore 重试启动。'
             mkdir .restore-pending
         fi
         [ ! -L .restore-pending ] || fail '恢复标记无效。'

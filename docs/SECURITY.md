@@ -1,6 +1,6 @@
 # 安全报告 · Security policy
 
-**服务版尚未正式发布。默认只在本机运行。** 选择[显式 HTTPS 模式](DEPLOY-VERIFY.md)时使用受控测试域名和虚构资料，不直接暴露上游 HTTP 服务。 所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，真实跨厂商交接仍待[验收](PLAN-1.0.0.md)。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
+**服务版 v0.9.0 供体验使用。全新安装默认仅限本机 Web，MCP 关闭。** 选择[显式 HTTPS 模式](DEPLOY-VERIFY.md)时使用受控测试域名和虚构资料，不直接暴露上游 HTTP 服务。所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，公网证书和真实跨厂商交接仍待[1.0.0 稳定交付评估](PLAN-1.0.0.md)核验。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
 
 ## 凭据与日志
 
@@ -63,4 +63,4 @@ Never attach real profiles, backups, raw logs, conversations, MCP configurations
 
 关注未经授权的访问、私人数据外发、旧库误用和恢复时的数据完整性。使用隔离目录。参见[当前实现](ARCHITECTURE.md)和[部署设计](design/deployment.md)。
 
-The default preview is loopback-only. Use an explicit HTTPS gateway and synthetic data for remote verification. Public certificate issuance and real cross-vendor workflows still require separate verification. Report unexpected access, data loss or data leaving your control.
+Prism v0.9.0 is available for evaluation. A new installation defaults to loopback-only Web access with MCP disabled. Use an explicit HTTPS gateway and synthetic data for remote verification. Public certificate issuance and real cross-vendor workflows still require separate verification. Report unexpected access, data loss or data leaving your control.

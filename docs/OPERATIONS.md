@@ -1,8 +1,10 @@
 # 本机文档库的升级、备份与授权管理
 
-本文适用于采用 Schema 16 的自托管服务版。服务版尚未正式发布，当前范围见[稳定交付评估](PLAN-1.0.0.md)。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
+本文适用于采用 Schema 16 的 Prism v0.9.0 体验版。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍在进行，真实跨厂商交接尚待验收。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
 
-仅在隔离环境使用合成资料。请先运行 `pnpm build`。源码命令从仓库根目录执行，`PRISM_SERVER_DATA_DIR` 必须和待维护的服务指向同一目录。未指定时使用 `data/server`。不要指向桌面版、个人资料目录或网络盘。
+使用 [Ubuntu 安装向导](DEPLOY-VERIFY.md#交互安装)时，在 `$HOME/prism-v0.9.0` 运行[配套管理命令](DEPLOY-VERIFY.md#日常管理换配置与回退)。**旧验证包使用独立卷，需在旧实例备份，首次安装 v0.9.0 时选择恢复。** 先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧验证包迁移)，保留旧卷和原始快照。
+
+演练时使用隔离环境和合成资料。源码部署请先在仓库根目录运行 `pnpm build`，再执行下文的源码命令。`PRISM_SERVER_DATA_DIR` 必须和待维护的服务指向同一目录。未指定时使用 `data/server`。不要指向桌面版、个人资料目录或网络盘。
 
 ## 首次启动与旧版本
 
@@ -14,7 +16,7 @@
 - 升级保留已有账号、文档 ID、修订、连接署名、请求记录和 API Key 状态。Schema 5 已有 OAuth 客户端标识，Schema 6 新增 `oauth_records`。Schema 7 在 `revision_restores` 中记录恢复来源和原因。Schema 8 将原有未撤销连接的初始授权写入 `document_permissions`，后代按树动态继承。Schema 9 按每篇文档的修订顺序回填章节、段落和链接索引，升级耗时随历史正文总量增长。Schema 10 增加模板版本、按连接授权和文档修订的属性、标签与模板来源。
 - Schema 11 新增独立资料、快照、授权、关联、引文、附件绑定和文档回收站。旧文档中的普通链接不会自动收录为资料。升级后核对文档权限、历史定位和撤权状态。升级不会为旧连接补发令牌。
 - Schema 16 新增 `attachment_removals`，记录每版主动移除的附件。旧版本的附件绑定和原件全部保留。升级后抽查文档和资料的当前版与历史版，核对附件及引文。备份与恢复会检查各版的附件数量、顺序、继承、移除和恢复来源，还会检查旧资料快照是否仍有链接、非空白正文或文件。核验失败时请保留原库和所有备份，先在独立目录检查其他完整备份。
-- **回退程序时使用配套备份。** 旧程序无法打开 Schema 16 库。将升级前的完整快照[独立恢复](#终端命令)到新目录或独立卷，保留快照原有的 Schema，用与该快照匹配的旧程序隔离试读。不要覆盖已升级的库或手改 Schema 号。回退副本不含升级后的改动。
+- **回退程序时使用配套备份。** 只支持早期 Schema 的程序无法打开 Schema 16 库。将升级前的完整快照[独立恢复](#终端命令)到新目录或独立卷，保留快照原有的 Schema，用与该快照匹配的旧程序隔离试读。不要覆盖已升级的库或手改 Schema 号。回退副本不含升级后的改动。
 - 桌面版 Python、Tauri 及 `data.db` 不属于这一路径。仅可参考[归档说明](DESKTOP-ARCHIVE.md)单独恢复旧程序。
 
 ## 直接修订、建议与确认
@@ -141,7 +143,9 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 
 ## 终端命令
 
-下表针对常规源码和 Compose 项目。使用[预发布测试包](DEPLOY-VERIFY.md)时，在解压目录使用 `sh prism.sh` 配套命令。从第二批起，实例目录为 `/data/instance`。第三批的 `backup` 对卷外副本再做独立演练，成功后才标记为 `verified.*`。首次启动可以从 Schema 16 备份恢复，不能覆盖已有实例。切换前先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧验证包迁移)。
+[Ubuntu 安装包](DEPLOY-VERIFY.md)的实例目录在容器内的 `/data/instance`。在安装目录运行 `sh prism.sh backup`，脚本会将快照复制到卷外并独立演练，成功后才标记为 `verified.*`。首次启动可以从 Schema 16 备份恢复，不能覆盖已有实例。切换前先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧验证包迁移)。
+
+下表针对常规源码和仓库自带的 Compose 项目。
 
 | 用途 | 源码部署 | Docker Compose |
 | --- | --- | --- |
@@ -224,7 +228,7 @@ MCP 默认关闭。本机模式由 `PRISM_LOCAL_MCP` 控制，OAuth 还需预登
 
 ## HTTPS 代理的隔离验收
 
-默认不开启远程访问。预发布部署者可按[Ubuntu 部署说明](DEPLOY-VERIFY.md)明确选择独立 HTTPS 域名、自备证书或已有反代。验收仅使用隔离回环环境，不会替部署者开放端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
+默认不开启远程访问。部署者可按[Ubuntu 部署说明](DEPLOY-VERIFY.md)明确选择独立 HTTPS 域名、自备证书或已有反代。验收仅使用隔离回环环境，不会替部署者开放端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
 
 - `PRISM_HTTPS_ORIGIN` 与 `PRISM_PROXY_SECRET_FILE` 必须同时设置或同时省略。服务源必须是规范的 HTTPS 源，不含路径、尾斜杠、查询串或片段。密钥文件必须是无符号链接的规范绝对路径，普通文件权限为 `0400` 或 `0600`。内容为 64 个十六进制字符，可有一个末尾换行。进程启动时读取文件，轮换时需同步更新代理和服务并重启。
 - 代理模式与本机 MCP 开关、临时测试库互斥。代理模式下 MCP 仍由 `PRISM_GATEWAY_MCP` 单独控制。普通容器仍拒绝 MCP。网关容器须同时指定 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1`、规范的 HTTPS 源及共享凭据文件，只监听 IPv4 回环。`PRISM_GATEWAY_MCP=1` 才会挂载 MCP。需要 OAuth 时另外登记客户端。不要将回环 HTTP 上游直接发布给用户。
