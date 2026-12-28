@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const caddy = 'caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0';
 const gatewayDir = '/run/prism-gateway';
-const project = 'prism-verify-20261228-2';
+const project = 'prism-verify-20261228-3';
 const dnsName = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function port(value) {
@@ -48,15 +48,19 @@ export function parseOptions(args) {
   const upstream = external ? port(options.get('--upstream') ?? '18789') : 8787;
   if (external && (upstream < 1024 || upstream === publicPort)) throw new Error('Invalid upstream port');
   const origin = domain ? 'https://' + domain + (publicPort === 443 ? '' : ':' + publicPort) : undefined;
-  return { managed, external, domain, mcp, clients, certs, bind, publicPort, upstream, origin };
+  // Non-secret identifier for detecting an old proxy route with the same
+  // name. It is independent of the private upstream credential.
+  const routeId = process.env.PRISM_ROUTE_ID ?? '';
+  if (routeId && !/^[0-9a-f]{32}$/.test(routeId)) throw new Error('Invalid route ID');
+  return { managed, external, domain, mcp, clients, certs, bind, publicPort, upstream, origin, routeId };
 }
 
 export function compose(options, arch) {
   const { managed, external, mcp, clients, certs, bind, publicPort, upstream, origin } = options;
   if (arch !== 'amd64' && arch !== 'arm64') throw new Error('Unsupported platform');
-  const volumes = { 'verification-data': {} };
+  const volumes = { 'verification-data': { external: true, name: project + '_verification-data' } };
   const prism = {
-    image: 'prism-local:verify-20261228-2-' + arch, platform: 'linux/' + arch, pull_policy: 'never',
+    image: 'prism-local:verify-20261228-3-' + arch, platform: 'linux/' + arch, pull_policy: 'never',
     restart: 'unless-stopped', init: true, volumes: ['verification-data:/data'],
     environment: { PRISM_SERVER_DATA_DIR: '/data/instance' },
     healthcheck: { interval: '10s', timeout: '6s', retries: 8, start_period: '10s',
@@ -79,24 +83,27 @@ export function compose(options, arch) {
     if (external) prism.network_mode = 'host';
     if (managed) {
       prism.ports = certs ? [bind + ':' + publicPort + ':443'] : ['0.0.0.0:80:80', '0.0.0.0:443:443'];
-      volumes['caddy-data'] = {};
+      volumes['caddy-data'] = { external: true, name: project + '_caddy-data' };
       services.caddy = {
         image: caddy, restart: 'unless-stopped', network_mode: 'service:prism',
         depends_on: { prism: { condition: 'service_healthy', restart: true } },
         command: ['caddy', 'run', '--config', gatewayDir + '/Caddyfile', '--adapter', 'caddyfile'],
         volumes: ['gateway:' + gatewayDir + ':ro', 'caddy-data:/data',
-          ...(certs ? [{ type: 'bind', source: certs, target: '/certs', read_only: true, bind: { create_host_path: false } }] : [])],
+          ...(certs ? ['fullchain.pem', 'privkey.pem'].map(file => ({
+            type: 'bind', source: certs + '/' + file, target: '/certs/' + file,
+            read_only: true, bind: { create_host_path: false },
+          })) : [])],
       };
     }
   }
   return { name: project, services, volumes,
     'x-prism': { mode: managed ? 'https' : external ? 'proxy' : 'local',
       origin: origin ?? 'http://127.0.0.1:' + publicPort, publicPort: String(publicPort),
-      mcp: String(mcp), oauth: String(!!clients.length), certs: certs ?? '' },
+      mcp: String(mcp), oauth: String(!!clients.length), certs: certs ?? '', routeId: options.routeId },
   };
 }
 
-export function proxyFiles({ domain, origin, upstream, certs, managed }, token) {
+export function proxyFiles({ domain, origin, upstream, certs, managed, routeId }, token) {
   const host = new URL(origin).host;
   const address = '127.0.0.1:' + upstream;
   // Caddy supplies forwarded headers itself; remove other client hints
@@ -108,6 +115,7 @@ export function proxyFiles({ domain, origin, upstream, certs, managed }, token) 
     request_header -X-Real-IP
     request_header -X-Prism-Proxy-Token
     reverse_proxy ${address} {
+        ${routeId ? 'header_down X-Prism-Gateway ' + routeId : ''}
         header_up Host ${host}
         header_up -X-Forwarded-Host
         header_up X-Forwarded-For {remote_host}
@@ -128,6 +136,7 @@ export function proxyFiles({ domain, origin, upstream, certs, managed }, token) 
   const nginx = `# Include only inside the dedicated TLS server for ${host}.
 location / {
     if ($scheme != https) { return 403; }
+    ${routeId ? 'if ($uri = /health) { add_header X-Prism-Gateway ' + routeId + ' always; }' : ''}
     proxy_pass http://${address};
     proxy_http_version 1.1;
     proxy_set_header Connection "";

@@ -1,6 +1,6 @@
 # 服务版部署、身份与恢复设计
 
-本文描述服务版目标。当前[本机工程预览](../../README.md)已支持所有者登录与密码恢复，[开发 Compose 配置](../../compose.yaml)已在隔离环境运行。本地 SQLite 备份与恢复见[维护手册](../OPERATIONS.md)。授权码流程和 HTTPS 反向代理已在回环环境演练。[第二批验证包](../DEPLOY-VERIFY.md)支持部署者显式开启远程 MCP 与 HTTPS，运行方式见[当前架构](../ARCHITECTURE.md#隔离-https-网关)。
+本文描述服务版目标。当前[本机工程预览](../../README.md)已支持所有者登录与密码恢复，[开发 Compose 配置](../../compose.yaml)已在隔离环境运行。本地 SQLite 备份与恢复见[维护手册](../OPERATIONS.md)。授权码流程和 HTTPS 反向代理已在回环环境演练。[Ubuntu 验证包](../DEPLOY-VERIFY.md)支持部署者显式开启远程 MCP 与 HTTPS，运行方式见[当前架构](../ARCHITECTURE.md#隔离-https-网关)。
 
 ## 部署边界
 

@@ -27,7 +27,7 @@ function render(...args: string[]) {
 test('default verification server exposes only loopback Web and no gateway or MCP credentials', () => {
   const result = render();
   expect(Object.keys(result.services)).toEqual(['prism']);
-  expect(Object.keys(result.volumes)).toEqual(['verification-data']);
+  expect(result.volumes).toEqual({ 'verification-data': { external: true, name: result.name + '_verification-data' } });
   const { prism } = result.services;
   expect(prism).not.toHaveProperty('network_mode');
   expect(prism.ports).toEqual(['127.0.0.1:18788:8787']);
@@ -56,15 +56,17 @@ test('automatic HTTPS shares only the network namespace and enables MCP independ
   expect(enabled.services.prism.environment).not.toHaveProperty('PRISM_OAUTH_CLIENTS');
 });
 
-test('the verified certificate directory is mounted on Caddy only, with an explicit loopback mapping for tests', () => {
+test('only the two certificate files are mounted on Caddy, with an explicit loopback mapping for tests', () => {
   const args = [...managed, '--cert-dir', '/srv/tls', '--port', '18443'];
   const local = render(...args, '--bind', '127.0.0.1', '--mcp');
   expect(local.services.prism.ports).toEqual(['127.0.0.1:18443:443']);
   expect(local.services.prism.environment.PRISM_HTTPS_ORIGIN).toBe('https://prism.test:18443');
   expect(local.services.prism.volumes).toEqual(['verification-data:/data', 'gateway:' + gateway + ':ro']);
-  expect(local.services.caddy.volumes.at(-1)).toEqual({
-    type: 'bind', source: '/srv/tls', target: '/certs', read_only: true, bind: { create_host_path: false },
-  });
+  expect(local.volumes['caddy-data']).toEqual({ external: true, name: local.name + '_caddy-data' });
+  expect(local.services.caddy.volumes.slice(2)).toEqual(['fullchain.pem', 'privkey.pem'].map(file => ({
+    type: 'bind', source: '/srv/tls/' + file, target: '/certs/' + file,
+    read_only: true, bind: { create_host_path: false },
+  })));
   expect(render(...args).services.prism.ports).toEqual(['0.0.0.0:18443:443']);
 });
 
@@ -100,6 +102,7 @@ test('only private proxy snippets contain the shared credential, with HTTPS auth
       ['--proxy', 'prism.test', '--upstream', '17003', '--port', '8443'],
     ].map(args => {
       const options = parseOptions([...args, '--mcp']);
+      options.routeId = '0123456789abcdef'.repeat(2);
       const files = proxyFiles(options, marker);
       if (JSON.stringify(compose(options, 'amd64')).includes(marker)) throw Error();
       return files;
@@ -117,7 +120,9 @@ test('only private proxy snippets contain the shared credential, with HTTPS auth
   expect(host['prism.caddy']).toContain('reverse_proxy 127.0.0.1:17003');
   expect(host['prism.nginx']).toContain('proxy_pass http://127.0.0.1:17003;');
   expect(host['prism.nginx']).toContain('proxy_buffering off;');
+  expect(host['prism.nginx']).toContain('if ($uri = /health) { add_header X-Prism-Gateway ');
   for (const snippet of [automatic.Caddyfile, manual.Caddyfile, host['prism.caddy'], host['prism.nginx']]) {
+    expect(snippet).toContain('X-Prism-Gateway ' + '0123456789abcdef'.repeat(2));
     expect(snippet).toContain('X-Prism-Proxy-Token synthetic-placeholder');
     expect(snippet).toContain('X-Forwarded-Proto https');
   }

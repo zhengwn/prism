@@ -90,8 +90,9 @@ async function verify() {
   assert.notEqual(writer.apiKey, reader.apiKey);
   const revoke = id => web('agents/' + id + '/revoke', {});
 
-  function client(token) {
-    const headers = { accept, authorization: 'Bearer ' + token, 'mcp-protocol-version': '2025-11-25' };
+  async function client(token, canWrite) {
+    const protocolVersion = '2025-11-25';
+    const headers = { accept, authorization: 'Bearer ' + token };
     let nextId = 1;
     async function rpc(method, params = {}, status = 200) {
       const id = nextId++;
@@ -108,19 +109,21 @@ async function verify() {
       assert.equal(result.content[0].text, JSON.stringify(result.structuredContent));
       return result.structuredContent;
     };
+    const init = await rpc('initialize', {
+      protocolVersion, capabilities: {}, clientInfo: { name: 'handoff', version: '1' },
+    });
+    assert.equal(init.serverInfo.name, 'prism');
+    assert.equal(init.protocolVersion, protocolVersion);
+    assert.ok(init.capabilities.tools);
+    headers['mcp-protocol-version'] = init.protocolVersion;
+    await send('/mcp', { headers, body: { jsonrpc: '2.0', method: 'notifications/initialized' }, status: 202 });
+    const tools = (await rpc('tools/list')).tools.map(t => t.name);
+    assert.ok(tools.includes('prism_search') && tools.includes('prism_read_document'));
+    assert.equal(tools.includes('prism_create_document'), canWrite);
     return { call, rpc };
   }
   stage = 'mcp-initialize';
-  const a = client(writer.apiKey), b = client(reader.apiKey);
-  for (const [peer, canWrite] of [[a, true], [b, false]]) {
-    const init = await peer.rpc('initialize', {
-      protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'handoff', version: '1' },
-    });
-    assert.equal(init.serverInfo.name, 'prism');
-    const tools = (await peer.rpc('tools/list')).tools.map(t => t.name);
-    assert.ok(tools.includes('prism_search') && tools.includes('prism_read_document'));
-    assert.equal(tools.includes('prism_create_document'), canWrite);
-  }
+  const a = await client(writer.apiKey, true), b = await client(reader.apiKey, false);
 
   stage = 'writer-and-owner-correction';
   const quote = '样机 A 首次离线启动成功。';
@@ -195,7 +198,7 @@ async function verify() {
       client_id, redirect_uri, code, grant_type: 'authorization_code', code_verifier: verifier, resource,
     }) })).json();
     assert.ok(token.access_token && token.scope === 'prism:read');
-    const peer = client(token.access_token);
+    const peer = await client(token.access_token, false);
     assert.equal((await peer.call('prism_read_document', read)).body, correction);
     assert.equal((await peer.call('prism_read_document', { document_id: hidden.id })).code, 'unavailable');
     const grant = (await web('agents')).items.find(item => item.oauthClientId === client_id);
@@ -210,6 +213,7 @@ async function verify() {
   const refreshed = await b.call('prism_search', query);
   assert.deepEqual(refreshed.items[0].context.citations, []);
   assert.ok(!JSON.stringify(refreshed).includes(source.id));
+  assert.equal((await b.call('prism_read_source', { source_id: pin.sourceId, snapshot: pin.snapshot })).code, 'unavailable');
   await revoke(reader.connection.id);
   await b.rpc('tools/list', {}, 401);
   assert.equal((await web('auth/logout', {})).state, 'anonymous');

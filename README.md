@@ -12,15 +12,15 @@ Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Mark
 
 ## 在 Ubuntu 上验证远程 MCP
 
-[公开预发布 verify-20261228-2](https://github.com/zhengwn/prism/releases/tag/verify-20261228-2)提供 AMD64 和 ARM64 镜像。使用独立测试域名，提前配置 DNS 并确认 TCP 80、443 可用。把下面的域名改为自己的域名，明确开启 HTTPS 和 MCP。
+[公开预发布 verify-20261228-3](https://github.com/zhengwn/prism/releases/tag/verify-20261228-3)提供 AMD64 和 ARM64 镜像。**已有旧版资料时先看[迁移步骤](docs/DEPLOY-VERIFY.md#从旧验证包迁移)，首次启动默认建新库。** 全新安装请使用独立测试域名，提前配置 DNS 并确认 TCP 80、443 可用。把下面的域名改为自己的域名，明确开启 HTTPS 和 MCP。
 
 ```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-2/install.sh | sh -s -- --https prism.example.com --mcp
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-3/install.sh | sh -s -- --https prism.example.com --mcp
 ```
 
 在 `https://prism.example.com` 创建所有者和测试文档，分别授权两个 Agent。两者都接入 `https://prism.example.com/mcp`，分别使用自己的 Bearer Token。已有 Nginx 或 Caddy 时改用 `--proxy`，不要占用其端口。请先读[安装、代理、OAuth 与交接验证](docs/DEPLOY-VERIFY.md)。首次使用合成资料。
 
-无参数安装只在本机 18788 端口提供 Web，使用新卷，旧包的 18787 端口和数据保持不变。MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
+无参数安装只在本机 18788 端口提供 Web，与第二批使用相同的默认端口和独立的数据卷。MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
 
 初次使用可跟着[上手教程](docs/USER-GUIDE.md)写一篇项目复盘。接入 Agent 时可参考[资料收录、关联、固定引文与重试示例](docs/design/mcp.md#资料收录与引文示例)。
 

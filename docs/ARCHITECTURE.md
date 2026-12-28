@@ -326,6 +326,8 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 [容器入口](../apps/server/src/main.ts)的网关模式要求 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1` 与完整的 HTTPS 源和代理凭据。监听地址固定为 127.0.0.1，配置不兼容时在打开库前拒绝启动。[容器探针](../apps/server/src/gateway-health.ts)经认证访问同一回环上游，不打印凭据。外部 HTTPS、匿名 MCP 拒绝和 OAuth 发现另由 `sh prism.sh doctor` 检查。
 
-[验证包配置器](../deploy/ubuntu/configure.mjs)以隔离容器生成 Compose 和网关私有文件。托管模式下 Caddy 和 Prism 共享网络命名空间，公网入口仅由 Caddy 提供，Prism 的 HTTP 端口不发布。Caddy 使用独立证书卷，无法读取知识库卷。已有反代模式使用 Linux 宿主网络，仍只允许从 127.0.0.1 携带正确代理凭据访问。网关卷与数据卷相互独立，完整数据备份不包含网关配置。部署、换配置和回退见[Ubuntu 指南](DEPLOY-VERIFY.md)。
+[验证包配置器](../deploy/ubuntu/configure.mjs)以隔离容器生成 Compose 和网关私有文件。托管模式下 Caddy 和 Prism 共享网络命名空间，公网入口仅由 Caddy 提供，Prism 的 HTTP 端口不发布。Caddy 使用独立证书卷，无法读取知识库卷。已有反代模式使用 Linux 宿主网络，仍只允许从 127.0.0.1 携带正确代理凭据访问。网关卷与数据卷相互独立，完整数据备份不包含网关配置。自备证书仅挂载证书链和私钥。部署、换配置和回退见[Ubuntu 指南](DEPLOY-VERIFY.md)。
+
+[第三批脚本](../deploy/ubuntu/prism.sh)显式创建带安装账号和目录摘要标签的外部卷。标签用于避免误用同名卷。反代配置包含独立于凭据的公开标识，诊断比对当前容器健康状态、镜像和 HTTPS 响应标识。重新配置后需同步反代。卷外备份须重新演练。恢复先登记意图并核验临时副本，再在同一数据卷中完成恢复和目录改名。若发布后未收到回执，只允许用匹配的快照摘要复核现有实例，不重写已落盘的内容。
 
 授权与发现端点每个来源 IP 每分钟共 90 次，MCP 协议接口每分钟 120 次。Fastify 请求体默认上限 1 MiB，授权确认 4 KiB，令牌表单按授权组件限制为 56 KiB。服务关闭请求日志，返回通用错误。外部代理的日志和数据保留仍须由部署者独立核查。代理假设参照 [RFC 9700 第 4.13 节](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.13)。公网部署与真实跨厂商验收见[接入计划](PLAN-0.2.0.md)。

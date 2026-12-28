@@ -12,15 +12,15 @@ Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, 
 
 ## Ubuntu Docker and remote MCP
 
-The [public verification release](https://github.com/zhengwn/prism/releases/tag/verify-20261228-2) includes AMD64 and ARM64 images. For automatic HTTPS, point a dedicated test domain to your Ubuntu server and make TCP ports 80 and 443 available. Replace the example domain before you run the command.
+The [public verification release](https://github.com/zhengwn/prism/releases/tag/verify-20261228-3) includes AMD64 and ARM64 images. **If you have an older installation, follow the [migration steps](DEPLOY-VERIFY.md#从旧验证包迁移) before first launch to keep your data.** For automatic HTTPS, point a dedicated test domain to your Ubuntu server and make TCP ports 80 and 443 available. Replace the example domain before you run the command.
 
 ```sh
-curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-2/install.sh | sh -s -- --https prism.example.com --mcp
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-3/install.sh | sh -s -- --https prism.example.com --mcp
 ```
 
 Use the private first-run code on the Web page. Authorize each agent separately and use Streamable HTTP at `https://prism.example.com/mcp`. Use `--proxy` for an existing host proxy. See the [deployment guide](DEPLOY-VERIFY.md) for OAuth registration, backup and rollback. Start with synthetic data.
 
-Without arguments the installer uses a separate volume and loopback port 18788. It leaves the previous verification volume and port 18787 alone. MCP is disabled by default. The desktop edition is archived separately. The service does not automatically import desktop data.
+Without arguments the installer uses a separate volume and loopback port 18788. Stop the second preview first if it uses the same ports. Each preview has its own data volume. MCP is disabled by default. The desktop edition is archived separately. The service does not automatically import desktop data.
 
 Follow the [project review tutorial](USER-GUIDE.md) or try the [MCP examples for collecting, linking and citing sources](design/mcp.md#资料收录与引文示例). Both guides are in Chinese.
 

@@ -141,7 +141,7 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 
 ## 终端命令
 
-下表针对常规源码和 Compose 项目。使用[预发布测试包](DEPLOY-VERIFY.md)时，在解压目录使用 `sh prism.sh` 配套命令。第二批验证卷中的实例目录为 `/data/instance`。首次可从已核验的 Schema 16 备份恢复，不能覆盖已有验证卷。
+下表针对常规源码和 Compose 项目。使用[预发布测试包](DEPLOY-VERIFY.md)时，在解压目录使用 `sh prism.sh` 配套命令。从第二批起，实例目录为 `/data/instance`。第三批的 `backup` 对卷外副本再做独立演练，成功后才标记为 `verified.*`。首次启动可以从 Schema 16 备份恢复，不能覆盖已有实例。切换前先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧验证包迁移)。
 
 | 用途 | 源码部署 | Docker Compose |
 | --- | --- | --- |

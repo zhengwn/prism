@@ -52,7 +52,7 @@ main() {
     esac
     [ "${#checksum}" = 64 ] && [ "${#manifest}" = 64 ] || fail '请使用预发布页提供的完整 install.sh。'
 
-    tag=verify-20261228-2
+    tag=verify-20261228-3
     project=prism-$tag
     case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
     cd -P "$HOME"

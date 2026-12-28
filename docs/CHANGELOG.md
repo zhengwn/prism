@@ -4,7 +4,8 @@
 
 ## Ubuntu Docker 部署验证
 
-- [verify-20261228-2](DEPLOY-VERIFY.md) 增加显式容器网关、Caddy 自动 HTTPS、自备证书、已有代理接入、远程 MCP、诊断和独立恢复。默认只在本机提供 Web。独立的 HTTPS 合成验收覆盖 API Key、OAuth、固定引文与撤权。
+- [verify-20261228-3](DEPLOY-VERIFY.md) 修复不同目录误用同名卷、错误代理通过诊断、恢复失败后误建空库和换证后漏检查私钥权限的问题。卷外备份单独演练，恢复可中断重试。补齐 API Key 与 OAuth 的初始化、工具发现和撤权回读验收。
+- [verify-20261228-2](https://github.com/zhengwn/prism/blob/verify-20261228-2/docs/DEPLOY-VERIFY.md) 增加显式容器网关、Caddy 自动 HTTPS、自备证书、已有代理接入、远程 MCP、诊断和独立恢复。默认只在本机提供 Web。独立的 HTTPS 合成验收覆盖 API Key、OAuth、固定引文与撤权。
 - [verify-20261228-1](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1) 提供本机预发布部署包和校验值，保持工程版本 0.1.0、Schema 16 和既有授权边界。使用独立卷，不自动升级已有实例。
 
 ## 发布前本机专项验收（未发布）

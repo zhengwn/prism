@@ -4,17 +4,49 @@ set -eu
 umask 077
 unset CDPATH ENV BASH_ENV
 cd -P "$(dirname "$0")"
-project=prism-verify-20261228-2
+project=prism-verify-20261228-3
 gateway="$project-gateway"
 volume="${project}_verification-data"
 fail() { printf 'Prism: %s\n' "$*" >&2; exit 1; }
 compose() { docker compose --env-file /dev/null -p "$project" -f ./compose.yaml "$@"; }
 setting() { sed -n 's/^    "'"$1"'": "\([^"]*\)".*/\1/p' compose.yaml; }
-ready() { [ -f compose.yaml ] && [ ! -L compose.yaml ] || fail '请先执行 sh prism.sh up 并指定部署模式。'; }
+local_engine() {
+    endpoint=${DOCKER_HOST:-}
+    if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
+        endpoint=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}') ||
+            fail '无法检查 Docker 上下文。'
+    fi
+    case "$endpoint" in unix://*) ;; *) fail '请使用本机 Docker Unix socket。' ;; esac
+}
+# Compose project names are global to a daemon, even across Linux accounts.
+# Bind each kit to its original operator and physical directory. The label
+# prevents accidental takeover; it is not an authorization credential.
+owns_volume() {
+    actual=$(docker volume inspect --format '{{index .Labels "io.prism.install"}}' "$1") ||
+        fail '部署卷不可用，请核对 Docker 上下文、挂载和备份，不自动新建空卷。'
+    [ "$actual" = "$owner" ] || fail '同名卷属于其他安装目录或账号，请从原目录管理。'
+}
+claim_volume() {
+    docker volume create --label "io.prism.install=$owner" "$1" >/dev/null
+    owns_volume "$1"
+}
+ready() {
+    [ -f compose.yaml ] && [ ! -L compose.yaml ] || fail '请先执行 sh prism.sh up 并指定部署模式。'
+    owns_volume "$volume"
+}
+verify_certs() {
+    [ -n "$1" ] || return 0
+    [ "$(realpath -e "$1")" = "$1" ] || fail '请使用独立的绝对证书目录。'
+    for f in fullchain.pem privkey.pem; do
+        [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && [ -s "$1/$f" ] ||
+            fail '请复制 fullchain.pem 和 privkey.pem 的实际文件，不要挂载指向其他目录的符号链接。'
+    done
+    case "$(stat -c %a "$1/privkey.pem")" in 400|600) ;; *) fail '证书私钥权限需为 0400 或 0600。' ;; esac
+}
 check_image() {
     sha256sum --check --strict --status CONTENTS.sha256 || fail '部署文件校验失败。'
     arch=$(cat architecture)
-    image="prism-local:verify-20261228-2-$arch"
+    image="prism-local:verify-20261228-3-$arch"
     platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
     [ "$platform" = "linux/$arch" ] || fail '请使用与 Docker 主机架构匹配的验证包。'
     existing=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
@@ -28,38 +60,51 @@ generate() {
     # Render without a writable volume first. The second pass creates the
     # secret inside Docker; neither the CLI nor compose.yaml carries it.
     docker run --rm -i --pull never --network none --read-only --log-driver none --user 0:0 \
-        --env "PRISM_PROVISION=$provision" "$@" < configure.mjs
+        --env "PRISM_PROVISION=$provision" --env "PRISM_ROUTE_ID=$route" "$@" < configure.mjs
 }
 configure() (
     tmp=$(mktemp -d ./.prepare.XXXXXXXX)
     trap 'rm -rf -- "$tmp"' EXIT
+    if [ -f compose.yaml ] && [ "$action" != reconfigure ]; then
+        route=$(setting routeId)
+    else
+        route=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    fi
+    [ "${#route}" = 32 ] || fail '缺少有效的部署标识。'
     provision=0
     generate "$image" node --input-type=module - "$@" > "$tmp/compose.yaml"
     docker compose --env-file /dev/null -p "$project" -f "$tmp/compose.yaml" config --quiet
     certs=$(sed -n 's/^    "certs": "\([^"]*\)".*/\1/p' "$tmp/compose.yaml")
-    if [ -n "$certs" ]; then
-        [ "$(realpath -e "$certs")" = "$certs" ] || fail '请使用独立的绝对证书目录。'
-        for f in fullchain.pem privkey.pem; do
-            [ -f "$certs/$f" ] && [ ! -L "$certs/$f" ] && [ -s "$certs/$f" ] ||
-                fail '请复制 fullchain.pem 和 privkey.pem 的实际文件，不要挂载指向其他目录的符号链接。'
-        done
-        case "$(stat -c %a "$certs/privkey.pem")" in 400|600) ;; *) fail '证书私钥权限需为 0400 或 0600。' ;; esac
-    fi
+    verify_certs "$certs"
     if [ -e compose.yaml ] && [ "$action" != reconfigure ]; then
         cmp -s "$tmp/compose.yaml" compose.yaml || fail '已有配置不同。需修改时先 down，再用 reconfigure 指定完整参数。'
         exit 0
     fi
     if grep -q '"PRISM_CONTAINER_GATEWAY"' "$tmp/compose.yaml"; then
+        claim_volume "$gateway"
+        if grep -q '"mode": "https"' "$tmp/compose.yaml"; then claim_volume "${project}_caddy-data"; fi
         provision=1
         generate --mount "type=volume,source=$gateway,target=/run/prism-gateway" \
             "$image" node --input-type=module - "$@" > "$tmp/generated"
         cmp -s "$tmp/compose.yaml" "$tmp/generated" || fail '生成结果不一致。'
     fi
-    mv -f -- "$tmp/compose.yaml" compose.yaml
+    if [ "$first" = 1 ]; then
+        # Keep the validated settings if Docker creates the volume but its
+        # response is lost. A later up may only finish this same install.
+        [ ! -L .compose.pending ] && { [ ! -e .compose.pending ] || [ -f .compose.pending ]; } ||
+            fail '待发布的配置路径无效。'
+        mv -f -- "$tmp/compose.yaml" .compose.pending
+        claim_volume "$volume"
+        mv -- .compose.pending compose.yaml
+    else
+        owns_volume "$volume"
+        mv -f -- "$tmp/compose.yaml" compose.yaml
+    fi
 )
 export_proxy() (
     [ "$(setting mode)" = proxy ] || fail '只在 --proxy 模式生成已有代理的配置。'
     case "${1:-}" in nginx|caddy) ;; *) fail '请指定 nginx 或 caddy。' ;; esac
+    owns_volume "$gateway"
     [ ! -L private ] || fail '代理配置目录无效。'
     mkdir -p private
     chmod 700 private
@@ -68,7 +113,7 @@ export_proxy() (
     docker run --rm --network none --log-driver none --read-only --user 0:0 --pull never \
         --mount "type=volume,source=$gateway,target=/run/prism-gateway,readonly" \
         "$image" cat "/run/prism-gateway/prism.$1" > "$tmp"
-    [ -s "$tmp" ] || fail '未生成代理配置。'
+    grep -Fq "X-Prism-Gateway $(setting routeId)" "$tmp" || fail '代理配置与当前部署不匹配，请检查网关卷。'
     mv -fT -- "$tmp" "private/prism.$1"
     printf '配置已写入 %s/private/prism.%s，内含代理凭据，切勿公开。\n' "$PWD" "$1"
 )
@@ -88,9 +133,23 @@ probe() {
 doctor() {
     ready
     origin=$(setting origin)
-    result=$(probe -f "$origin/health") || fail '健康检查失败，请检查域名、HTTPS 证书、网关和服务。'
+    container=$(compose ps --status running --quiet prism)
+    [ -n "$container" ] || fail '当前项目的 Prism 容器未运行。'
+    active=$(docker inspect --format '{{.State.Health.Status}} {{.Image}}' "$container")
+    [ "${active%% *}" = healthy ] && grep -Fxq -- "${active#* }" image.id ||
+        fail '当前项目的容器不健康或镜像不匹配。'
+    if [ "$(setting mode)" = https ]; then
+        proxy=$(compose ps --status running --quiet caddy)
+        [ -n "$proxy" ] || fail '当前项目的 Caddy 容器未运行。'
+    fi
+    result=$(probe -fi "$origin/health") || fail '健康检查失败，请检查域名、HTTPS 证书、网关和服务。'
     printf '%s' "$result" | grep -q '"service":"prism"' || fail '健康响应不是 Prism。'
     printf '%s' "$result" | grep -q '"status":"ok"' || fail 'Prism 状态异常。'
+    if [ "$(setting mode)" != local ]; then
+        route=$(setting routeId)
+        [ "${#route}" = 32 ] && printf '%s\n' "$result" | tr -d '\r' | grep -iFxq "X-Prism-Gateway: $route" ||
+            fail 'HTTPS 入口未指向当前网关配置。请重新导出、安装并重载代理配置。'
+    fi
     code=$(probe -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$origin/mcp")
     if [ "$(setting mcp)" = true ]; then
         [ "$code" = 401 ] || fail "MCP 匿名请求应拒绝并返回 401，实际为 $code。"
@@ -109,10 +168,12 @@ doctor() {
     printf 'Web 入口 %s\n' "$origin"
 }
 setup() { compose exec -T prism node apps/server/dist/owner.js setup; }
-restore_snapshot() (
+prepare_snapshot() {
     # The operator's uid need not be the image's uid. Only change ownership
     # on a disposable copy, never on the supplied read-only snapshot.
     [ -f "$restore/snapshot.sqlite" ] && [ -f "$restore/sha256" ] || fail '缺少完整快照。'
+    [ ! -L "$restore/snapshot.sqlite" ] && [ ! -L "$restore/sha256" ] && [ ! -L "$restore/attachments" ] ||
+        fail '请提供不含符号链接的快照。'
     stage=$(docker volume create)
     [ -n "$stage" ] || fail '无法创建恢复临时卷。'
     trap 'docker volume rm "$stage" >/dev/null' EXIT
@@ -125,31 +186,91 @@ restore_snapshot() (
     result=$(docker run --rm --network none --pull never -v "$stage:/snapshot:ro" "$image" \
         node apps/server/dist/maintenance.js rehearse /snapshot)
     case "$result" in *'"schema":16,'*) ;; *) fail '仅接受已核验的 Schema 16 快照，旧版须先单独演练升级。' ;; esac
-    compose run --rm --no-deps -T -v "$stage:/snapshot:ro" prism \
-        node apps/server/dist/maintenance.js restore /snapshot /data/instance
+}
+backup() (
+    ready
+    check_image
+    snapshot=$(compose exec -T prism node apps/server/dist/maintenance.js backup)
+    case "$snapshot" in /data/instance/backups/*) ;; *) fail '未取得快照路径。' ;; esac
+    compose exec -T prism node apps/server/dist/maintenance.js rehearse "$snapshot"
+    expected=$(compose exec -T prism cat "$snapshot/sha256")
+    [ ! -L backups ] || fail '备份目录无效。'
+    mkdir -p backups
+    chmod 700 backups
+    restore=$(mktemp -d "$PWD/backups/.pending.XXXXXXXX")
+    compose cp "prism:$snapshot/." "$restore"
+    # Compose may widen permissions regardless of umask. Rehearse the
+    # actual host copy, including historical attachments, before publishing.
+    find "$restore" -type d -exec chmod 700 {} +
+    find "$restore" -type f -exec chmod 600 {} +
+    [ -s "$restore/sha256" ] && [ "$(cat "$restore/sha256")" = "$expected" ] ||
+        fail '卷外备份与原快照不符。'
+    prepare_snapshot
+    dest="$PWD/backups/verified.${restore##*.}"
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail '备份目录已存在。'
+    mv -- "$restore" "$dest"
+    printf '卷外备份 %s\n' "$dest"
 )
 start() {
-    check_image
     first=1
-    if docker volume inspect "$volume" >/dev/null 2>&1; then first=0; fi
+    if docker volume inspect "$volume" >/dev/null 2>&1; then
+        owns_volume "$volume"
+        first=0
+    fi
+    if [ -e compose.yaml ] || [ -L compose.yaml ]; then
+        ready
+    elif [ "$first" = 0 ]; then
+        [ -f .compose.pending ] && [ ! -L .compose.pending ] ||
+            fail '已有数据卷但缺少 compose.yaml。请找回原安装配置，不会自动更改入口。'
+        mv -- .compose.pending compose.yaml
+    fi
+    restore=''
     if [ "${1:-}" = --restore ]; then
-        [ "$first" = 1 ] || fail '已有测试卷，拒绝覆盖。'
+        if [ ! -d .restore-pending ]; then
+            [ "$first" = 1 ] || fail '已有测试卷，拒绝覆盖。恢复已完成时请去掉 --restore 重试启动。'
+            mkdir .restore-pending
+        fi
+        [ ! -L .restore-pending ] || fail '恢复标记无效。'
         [ "$#" -ge 2 ] || fail '请提供快照的绝对路径。'
         restore=$2
         shift 2
         case "$restore" in *','*|*':'*) fail '快照目录路径无效。' ;; /*) ;; *) fail '请提供快照的绝对路径。' ;; esac
         [ -d "$restore" ] && [ ! -L "$restore" ] || fail '快照目录无效。'
-    else
-        restore=''
+    elif [ -e .restore-pending ] || [ -L .restore-pending ]; then
+        fail '上次恢复未完成。请再次指定 --restore 和完整参数。确认放弃且未创建卷时可用 cancel-restore。'
     fi
-    if [ -e compose.yaml ] || [ -L compose.yaml ]; then
-        ready
-        if [ "$#" -gt 0 ]; then configure "$@"; fi
-    else
-        configure "$@"
-    fi
+    check_image
+    if [ -n "$restore" ]; then prepare_snapshot; fi
+    if [ ! -f compose.yaml ] || [ "$#" -gt 0 ]; then configure "$@"; fi
+    ready
+    verify_certs "$(setting certs)"
+    case "$(setting mode)" in
+        https) owns_volume "$gateway"; owns_volume "${project}_caddy-data" ;;
+        proxy) owns_volume "$gateway" ;;
+        local) ;;
+        *) fail '无法读取部署模式。' ;;
+    esac
     if [ -n "$restore" ]; then
-        restore_snapshot
+        # Publish by same-volume rename only after verification. If the
+        # operator lost the CLI after publication, the receipt lets the
+        # same restore finish without writing to an existing library.
+        compose run --rm --no-deps -T -v "$stage:/snapshot:ro" prism sh -ec '
+            umask 077
+            receipt=.prism-restore-sha256
+            if [ -e /data/instance ] || [ -L /data/instance ]; then
+                test ! -L /data/instance
+                test -f "/data/instance/$receipt"
+                test "$(cat "/data/instance/$receipt")" = "$(cat /snapshot/sha256)"
+                exec node apps/server/dist/maintenance.js check
+            fi
+            work=$(mktemp -d /data/.restore.XXXXXXXX)
+            node apps/server/dist/maintenance.js restore /snapshot "$work/instance"
+            cp /snapshot/sha256 "$work/instance/$receipt"
+            mv -Tn "$work/instance" /data/instance
+            rmdir "$work"'
+        rmdir .restore-pending
+        docker volume rm "$stage" >/dev/null
+        trap - EXIT
     fi
     compose up -d --wait --wait-timeout 150
     printf '安装目录 %s\n' "$PWD"
@@ -178,10 +299,25 @@ start() {
 }
 action=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
+case "$action" in
+    up|cancel-restore|reconfigure|proxy-config|doctor|status|setup|recover|check|backup|stop|down) local_engine ;;
+esac
+first=0
+owner=$(printf '%s\n%s\n' "$(id -u)" "$PWD" | sha256sum | cut -d' ' -f1)
+[ "${#owner}" = 64 ] || fail '无法标记部署卷。'
+[ ! -L .prism-operation.lock ] && { [ ! -e .prism-operation.lock ] || [ -f .prism-operation.lock ]; } ||
+    fail '部署锁路径无效。'
 exec 8>>.prism-operation.lock
 flock -n 8 || fail '另一个部署操作正在运行。'
 case "$action" in
     up) start "$@" ;;
+    cancel-restore)
+        volumes=$(docker volume ls --format '{{.Name}}')
+        if printf '%s\n' "$volumes" | grep -Fxq "$volume" || [ -e compose.yaml ]; then
+            fail '已有卷或配置，不能取消恢复。请核对快照后重试。'
+        fi
+        rmdir .restore-pending || fail '没有可取消的恢复。'
+        printf '已取消首次恢复请求，保留原快照。\n' ;;
     reconfigure)
         ready
         [ "$#" -gt 0 ] || fail '请提供完整配置，或 --local 切回本机。'
@@ -193,30 +329,16 @@ case "$action" in
         fi
         check_image
         configure "$@"
-        printf '已更新配置，请执行 sh prism.sh up。\n' ;;
+        printf '已更新配置，请执行 sh prism.sh up。宿主机反代须重新导出并重载配置，已停用的站点须从代理移除。\n' ;;
     proxy-config) ready; check_image; export_proxy "$@" ;;
     doctor) doctor ;;
     status) ready; compose ps ;;
     setup) ready; setup ;;
     recover) ready; compose exec -T prism node apps/server/dist/owner.js recover ;;
     check) ready; compose exec -T prism node apps/server/dist/maintenance.js check ;;
-    backup)
-        ready
-        snapshot=$(compose exec -T prism node apps/server/dist/maintenance.js backup)
-        case "$snapshot" in /data/instance/backups/*) ;; *) fail '未取得快照路径。' ;; esac
-        compose exec -T prism node apps/server/dist/maintenance.js rehearse "$snapshot"
-        [ ! -L backups ] || fail '备份目录无效。'
-        mkdir -p backups
-        chmod 700 backups
-        dest=$(mktemp -d "$PWD/backups/verified.XXXXXXXX")
-        compose cp "prism:$snapshot/." "$dest"
-        # Compose may widen permissions on copied files regardless of umask.
-        find "$dest" -type d -exec chmod 700 {} +
-        find "$dest" -type f -exec chmod 600 {} +
-        [ -s "$dest/snapshot.sqlite" ] && [ -s "$dest/sha256" ] || fail '未得到完整卷外备份。'
-        printf '卷外备份 %s\n' "$dest" ;;
+    backup) backup ;;
     stop) ready; compose stop ;;
     down) ready; compose down ;;
     *) printf '%s\n' 'sh prism.sh up [--restore SNAPSHOT] [--https DOMAIN | --proxy DOMAIN] [--mcp] [--port PORT] [--cert-dir DIR] [--oauth-client ID URI]' \
-        'sh prism.sh status|doctor|setup|recover|check|backup|stop|down|reconfigure|proxy-config' >&2; exit 2 ;;
+        'sh prism.sh status|doctor|setup|recover|check|backup|stop|down|reconfigure|proxy-config|cancel-restore' >&2; exit 2 ;;
 esac
