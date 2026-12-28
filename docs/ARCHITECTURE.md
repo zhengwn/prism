@@ -297,7 +297,7 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 按文档列关联资料时，SQLite 一次查询全部可见的最新摘要，不读取快照正文。MCP 按原字段顺序从可见摘要计算关联版本后分页。`prism_read_document` 续读时从游标取得预期版号，显式传入不同版号返回 `invalid_input`。若文档已经更新，即使定位消失也会先返回 `revision_conflict`。
 
-列表与搜索支持 limit、cursor，统一搜索返回 items 和 next，其他列表使用 nextCursor。越界与不存在返回相同的 unavailable。重复请求标识换内容返回 request_conflict，过期写入返回 revision_conflict。位置消失返回 anchor_missing。已知版号的读取先校验当前可见性，再核对版号，最后解析位置。源版号未变但可见正文、引文、确认状态、附件信息或关联文档等随分段返回的元数据改变时，旧游标返回 cursor_changed，应从头重新读取。按连接和令牌的操作上限开放工具。core 另行校验目标页的实际权限，可读但禁止相应写入时返回 forbidden。更完整的协议、版本定位和建议模式见[目标草案](design/mcp.md)。本机实例不得作为公网服务。
+列表与搜索支持 limit、cursor，统一搜索返回 items 和 next，其他列表使用 nextCursor。越界与不存在返回相同的 unavailable。重复请求标识换内容返回 request_conflict，过期写入返回 revision_conflict。位置消失返回 anchor_missing。已知版号的读取先校验当前可见性，再核对版号，最后解析位置。源版号未变但可见正文、引文、确认状态、附件信息或关联文档等随分段返回的元数据改变时，旧游标返回 cursor_changed，应从头重新读取。按连接和令牌的操作上限开放工具。core 另行校验目标页的实际权限，可读但禁止相应写入时返回 forbidden。更完整的协议、版本定位和建议模式见[目标草案](design/mcp.md)。本机模式的 HTTP 入口不可直接对外发布。
 
 ## 隔离的 OAuth 授权流程
 
@@ -322,6 +322,10 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 ## 隔离 HTTPS 网关
 
-源码服务支持显式配置的[同机 TLS 反向代理](OPERATIONS.md#https-代理的隔离验收)，实际测试两端都绑定 127.0.0.1。上游校验直连地址、代理凭据、固定 Host、单值协议与来源地址，拒绝重复及额外转发头。所有路径都必须经代理。网关模式会话 Cookie 必须带 Secure。仅 `PRISM_GATEWAY_MCP=1` 可在该模式挂载 MCP，不能与本机 MCP、内存测试账号或当前 Compose 入口混用。网关模式下已登录会话用 `gatewayMcp` 标明接入可用。
+源码服务支持显式配置的[同机 TLS 反向代理](OPERATIONS.md#https-代理的隔离验收)，实际测试两端都绑定 127.0.0.1。上游校验直连地址、代理凭据、固定 Host、单值协议与来源地址，拒绝重复及额外转发头。所有路径都必须经代理。网关模式会话 Cookie 必须带 Secure。仅 `PRISM_GATEWAY_MCP=1` 可在该模式挂载 MCP，不能与本机 MCP、内存测试账号或默认 Web 容器配置混用。网关模式下已登录会话用 `gatewayMcp` 标明接入可用。
+
+[容器入口](../apps/server/src/main.ts)的网关模式要求 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1` 与完整的 HTTPS 源和代理凭据。监听地址固定为 127.0.0.1，配置不兼容时在打开库前拒绝启动。[容器探针](../apps/server/src/gateway-health.ts)经认证访问同一回环上游，不打印凭据。外部 HTTPS、匿名 MCP 拒绝和 OAuth 发现另由 `sh prism.sh doctor` 检查。
+
+[验证包配置器](../deploy/ubuntu/configure.mjs)以隔离容器生成 Compose 和网关私有文件。托管模式下 Caddy 和 Prism 共享网络命名空间，公网入口仅由 Caddy 提供，Prism 的 HTTP 端口不发布。Caddy 使用独立证书卷，无法读取知识库卷。已有反代模式使用 Linux 宿主网络，仍只允许从 127.0.0.1 携带正确代理凭据访问。网关卷与数据卷相互独立，完整数据备份不包含网关配置。部署、换配置和回退见[Ubuntu 指南](DEPLOY-VERIFY.md)。
 
 授权与发现端点每个来源 IP 每分钟共 90 次，MCP 协议接口每分钟 120 次。Fastify 请求体默认上限 1 MiB，授权确认 4 KiB，令牌表单按授权组件限制为 56 KiB。服务关闭请求日志，返回通用错误。外部代理的日志和数据保留仍须由部署者独立核查。代理假设参照 [RFC 9700 第 4.13 节](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.13)。公网部署与真实跨厂商验收见[接入计划](PLAN-0.2.0.md)。

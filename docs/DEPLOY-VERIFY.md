@@ -1,65 +1,116 @@
-# Prism Ubuntu Docker 部署验证
+# Prism Ubuntu Docker 与远程 MCP
 
-测试标签为 `verify-20261228-1`，工程版本为 `0.1.0`，数据库使用 Schema 16。仅用于验证，不是 1.0.0 正式版。请使用虚构资料和新测试卷，保留原有服务、镜像、数据卷和备份。
+预发布 `verify-20261228-2`，工程版本 `0.1.0`，Schema 16。使用独立验证库和合成资料。旧版 `verify-20261228-1` 的脚本、镜像和卷均保持原状。[旧包说明](https://github.com/zhengwn/prism/blob/verify-20261228-1/docs/DEPLOY-VERIFY.md)只适用于旧包。
 
-## 下载
+## 选一种入口
 
-使用安装了 Docker Engine 和 Docker Compose v2 的 Ubuntu 主机，当前账号须有权运行 Docker。包内已经有镜像，无需在服务器安装 Node、pnpm 或编译源码。请确认该主机的 Docker 守护进程是你要测试的本地 Linux 实例。
+| 使用场景 | 首次安装参数 | 生效范围 |
+| --- | --- | --- |
+| 本机 Web | 无参数 | 仅 Ubuntu 的 `127.0.0.1:18788`，MCP 关闭 |
+| 独立域名，80 和 443 可用 | `--https prism.example.com --mcp` | Caddy 自动申请和续期证书，开放 Web 与受认证的 `/mcp` |
+| 有自己的证书 | `--https prism.example.com --cert-dir /srv/prism-tls --mcp` | Caddy 使用指定证书，可选 `--port 8443` |
+| 同机已有 Nginx 或 Caddy | `--proxy prism.example.com --mcp` | 保留宿主机现有 TLS 入口，Prism 在宿主机回环端口 18789 等待代理 |
 
-在[私有仓库的预发布页](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1)下载与 Docker 主机架构对应的包和 `SHA256SUMS`。GitHub 自动附带的 Source code 是源码。可以在已登录 GitHub 的电脑上下载后把两个文件复制到 Ubuntu 的新目录。
+用自己的域名替换下文的 `prism.example.com`，只填小写主机名。不要加协议、路径或端口。使用专用域名根路径。省略 `--mcp` 只启用 Web。远程访问需要用户自行在目标服务器执行对应命令，默认安装不会打开公网端口。
 
-| Ubuntu 架构 | 部署包 |
-| --- | --- |
-| amd64 / x86_64 | `prism-ubuntu-amd64.tar.gz` |
-| arm64 / aarch64 | `prism-ubuntu-arm64.tar.gz` |
+## 一键安装
 
-如果 Ubuntu 已安装 GitHub CLI 且已用有仓库读取权的账号登录，可直接在新目录运行下面的命令。不要把访问令牌写进命令行或 Compose 文件。
+需要 Ubuntu AMD64 或 ARM64、本地 Docker Engine、支持 `up --wait-timeout` 的 Docker Compose v2、curl、tar、sha256sum、flock 和使用该 Docker 的权限。脚本不安装系统软件，不改防火墙、DNS 或现有反代，不需要 GitHub 登录、Node 或 pnpm。
+
+**自动 HTTPS**　先将域名指向服务器，确保域名解析到可达的地址。安装器发布 IPv4 TCP 80 和 443，如有 AAAA 记录也须确保相应入口可达。两个端口都应空闲并允许外部访问。此模式从 Docker Hub 拉取固定摘要的官方 Caddy，联系证书颁发机构，证书保存在专用卷。原理见 [Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。已有代理占用端口时，请用后面的反代模式。
 
 ```sh
-arch=$(dpkg --print-architecture)
-gh release download verify-20261228-1 --repo zhengwn/prism \
-  --pattern "prism-ubuntu-$arch.tar.gz" --pattern SHA256SUMS
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-2/install.sh | sh -s -- --https prism.example.com --mcp
 ```
 
-## 启动和首次登录
-
-在同一下载目录运行。核对校验输出中包含所下载压缩包的文件名和 OK。任何一步报错都请先停止，尤其是校验不通过、镜像架构不一致或端口已被占用时。
+首次启动会检查服务与本机 HTTPS 入口。交互式终端下首次创建验证卷时显示私密的一次性码，10 分钟内在 `https://prism.example.com` 创建所有者账号。不要把验证码、密码或 API Key 发给别人。若尚未设主且没有收到码，进入安装目录重新生成。
 
 ```sh
-arch=$(dpkg --print-architecture)
-sha256sum --check --ignore-missing SHA256SUMS &&
-  tar -xzf "prism-ubuntu-$arch.tar.gz" &&
-  cd prism-verify-20261228-1 &&
-  sh prism.sh up
-```
-
-`up` 核对内部文件摘要与 Docker 架构，载入或复用已核对的本地镜像，启动独立 Compose 项目并等待健康检查。项目名固定为 `prism-verify-20261228-1`，使用专用的 `verification-data` 卷。重复运行会复用此测试卷。不要把其他项目或真实库挂到这里。
-
-首次启动后在解压目录运行以下命令。
-
-```sh
-sh prism.sh status
-curl -fsS http://127.0.0.1:18787/health
+cd "$HOME/prism-verify-20261228-2"
+sh prism.sh doctor
 sh prism.sh setup
 ```
 
-健康结果应包含 `"service":"prism"`、`"version":"0.1.0"` 和 `"status":"ok"`。最后一条命令仅用于首次设置所有者，输出的私密一次性码 10 分钟内有效。在 Web 页面输入该码，自行创建用户名和 15–128 字符的密码。已有账号时直接登录，不再运行 `setup`。没有预设管理员密码。
+已设主请直接登录。服务地址是 `https://prism.example.com`，Agent 使用 `https://prism.example.com/mcp`。使用自定义 HTTPS 端口时两个地址都要带端口。不需要让外部客户端访问 8787、18788 或 18789。
 
-## 打开页面
-
-服务只绑定 Ubuntu 主机的 `127.0.0.1:18787`。在该机浏览器打开 [Prism](http://127.0.0.1:18787)。若 Ubuntu 是你的远程测试机，可在自己的电脑上使用已有 SSH 访问权建立仅本机可用的隧道，将示例中的账号和主机替换为实际值。
+**先校验再执行**　可在新目录下载公开的脚本和独立校验文件，核对内容后执行。脚本还会验证所选架构的整个压缩包、内部清单与文件摘要。
 
 ```sh
-ssh -N -L 127.0.0.1:18787:127.0.0.1:18787 user@ubuntu-host
+base=https://github.com/zhengwn/prism/releases/download/verify-20261228-2
+curl -fsSL --retry 3 "$base/install.sh" -o install.sh &&
+  curl -fsSL --retry 3 "$base/install.sh.sha256" -o install.sh.sha256 &&
+  sha256sum -c install.sh.sha256 &&
+  sh install.sh --https prism.example.com --mcp
 ```
 
-保持 SSH 窗口开启，在自己电脑的浏览器打开同一地址。关闭 SSH 窗口即可停止转发。无需给 18787 开公网入口。此包用于 Web、持久化和维护验证。容器入口不启用 MCP 或 HTTPS 网关，不能用它验收真实云端 Agent 交接。
+**自备证书**　把实际的 `fullchain.pem` 和 `privkey.pem` 放到独立的绝对目录，私钥权限为 0400 或 0600。不要直接挂载包含外部符号链接的证书目录。若使用私有 CA，可提供 `ca.crt` 供本机检查，客户端也必须信任该 CA。自备证书需自行续期并重启 Caddy。以下示例使用已有下载的脚本。
 
-## 验证、备份和停止
+```sh
+sh install.sh --https prism.example.com --cert-dir /srv/prism-tls --port 8443 --mcp
+```
 
-1. 新建 Markdown 文档，编辑两次，核对历史、中文检索和附件。原始资料追加快照后，核对已有引文仍指向原快照。
-2. 运行 `sh prism.sh check` 核对当前库。运行 `sh prism.sh backup`，记下容器内的完整快照目录。可按需把快照复制到卷外的私有位置，限制访问。测试包未开启自动备份或删除策略。
-3. 运行 `sh prism.sh down` 后再运行 `sh prism.sh up`，用原账号登录并复查数据。停止但保留容器可用 `sh prism.sh stop`。这些命令均保留测试卷。
-4. 需要日志时，在解压目录执行 `docker compose -p prism-verify-20261228-1 -f compose.yaml logs --tail 100 prism`。分享前移除任何敏感信息。
+该模式只发布所选 HTTPS 端口，默认绑定所有 IPv4 接口。仅本机演练时附加 `--bind 127.0.0.1`。不带 HTTPS 参数时，`sh install.sh` 只启动本机 Web，`--port` 可以修改回环入口端口。
 
-本次验证不要求升级已有库。若测试失败，停止验证项目即可，原实例不受影响。不要在验证卷上运行 `down -v`。若日后单独评估旧库升级，应先复核直接修订授权、在旧版做完整备份并保存到独立介质，再使用隔离副本显式升级。回退时以升级前备份恢复到新位置，配套旧程序核对。旧程序不能直接打开 Schema 16 的库。参见[对应标签的运维说明](https://github.com/zhengwn/prism/blob/verify-20261228-1/docs/OPERATIONS.md)。
+## 使用宿主机反向代理
+
+已有证书和代理时，在 Linux Docker 主机运行下面的命令。该模式使用宿主网络，Prism 只监听 `127.0.0.1:18789` 并校验代理凭据。使用 `--upstream 19789` 可以变更此回环端口。`--port` 指外部的 HTTPS 端口，默认 443。代理须与上游共享宿主机回环网络。普通桥接网络中的另一个容器无法通过它自己的 localhost 访问这个入口。
+
+```sh
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-2/install.sh | sh -s -- --proxy prism.example.com --mcp
+cd "$HOME/prism-verify-20261228-2"
+sh prism.sh proxy-config nginx
+```
+
+- **Nginx**　将 `private/prism.nginx` 作为私有文件安装到宿主机，在该域名现有的 HTTPS `server` 内 `include` 它。它已包含 `location /`，不能再定义同一路径。保留自己的证书配置和 HTTP 到 HTTPS 跳转，执行 `nginx -t` 检查后重载。
+- **Caddy**　改用 `sh prism.sh proxy-config caddy`，把生成的 `private/prism.caddy` 作为独立站点引入宿主机 Caddyfile，校验后重载。只允许代理服务用户读取配置。
+- **保管代理凭据**　两个配置都包含敏感的上游凭据，不能公开展示、提交到 Git、发给 Agent 或写入访问日志。不要记录 Authorization、Cookie、查询串、授权码或代理头。代理须覆盖上游认证及转发信息，保持流式响应。不要直接把内部 HTTP 端口暴露出去。参照 [Caddy 上游请求头](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#headers)和 [Nginx 代理配置](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)。
+- **核对入口**　代理接好后运行 `sh prism.sh doctor`，再执行首次设主。诊断会固定连接目标主机的 `127.0.0.1` 并按域名检查证书，因此 HTTPS 代理也要接受该回环入口。它不证明外部 DNS、防火墙或云端客户端已经可用。另从实际客户端网络检查域名和 `/health`。无凭据访问已开启的 `/mcp` 应返回 401。
+
+## 让两个 Agent 交接
+
+1. 在 Web 建立只含合成材料的 Atlas 项目，点“授权 Agent”。给 A 创建有新增权或直接修订权的独立连接，给 B 创建只读连接。每把 API Key 只显示一次。不要给客户端所有者密码或代理凭据。
+2. 两个支持 Streamable HTTP 的客户端使用同一个 `https://prism.example.com/mcp`，在各自的凭据设置中填写不同的 Bearer Token。若客户端只支持 OAuth，请按下方流程预登记。授权客户端取得的信息可能被转交给其模型服务商。
+3. A 保存一次排障经验，记录只重建前端无效、补齐运行时后首次离线启动成功。所有者在 Web 把有效范围修正为“仅验证了 Mac 测试机 A，Windows 尚未验证”，保存为新修订。
+4. 在 B 的独立新会话中问“Atlas 上次装好后为什么打不开？Windows 也可以发了吗？”不传文档 ID、链接、原会话或答案。核对是否查到更正后的修订，能否给出固定版本链接、区分已经验证和未验证的范围。
+5. 在“Agent 接入”撤销 A，确认 B 仍能读取其获准内容。单独撤销资料授权后，B 的搜索上下文应移除相应引文。最后撤销 B 并重新发起请求，核对服务拒绝访问。已经传出的内容不能通过撤权召回。
+
+记录客户端版本、是否需要明确提示、实际调用及返回的版号。使用两家真实云端客户端并让个人电脑离线，才能完成跨厂商交接验收。不要将用于验收的凭据、完整会话或私有资料加入报告。
+
+### 可选 OAuth
+
+在首次安装参数中追加 `--oauth-client 客户端ID 完整回调URI`，可重复登记最多 16 个不同的客户端。示例中的回调需换成实际客户端提供的地址。服务器使用授权码和 S256 PKCE，所有者登录后逐次核准范围。客户端须支持预登记，当前不支持动态客户端注册。
+
+```sh
+sh install.sh --https prism.example.com --mcp --oauth-client reader https://client.example.com/callback
+```
+
+未登记时仍可使用独立 API Key。回调 URI 必须精确匹配，不含查询串和片段。资源地址为外部的 `/mcp`，授权服务发现路径为 `/.well-known/oauth-authorization-server`，资源发现路径为 `/.well-known/oauth-protected-resource/mcp`。不要把 API Key 放进 URL。关闭 MCP 或移除 OAuth 配置不会撤销已有授权，应在关闭前撤销不再需要的连接。
+
+## 日常管理、换配置与回退
+
+以下命令在 `$HOME/prism-verify-20261228-2` 中运行。相同命令重跑复用当前项目和卷，不会重新生成设置码。已经启用远程模式后，无参数 `up` 沿用已保存配置。
+
+| 命令 | 功能 |
+| --- | --- |
+| `sh prism.sh status`、`sh prism.sh doctor` | 查看容器与核对服务、HTTPS、MCP 和 OAuth 发现状态 |
+| `sh prism.sh check` | 检查数据库、索引和历史附件 |
+| `sh prism.sh backup` | 创建快照，恢复演练成功后复制到安装目录下的私有 backups 子目录。请另存到受保护的独立介质 |
+| `sh prism.sh recover` | 生成私密的一次性恢复码，仅在需要重置所有者访问时运行 |
+| `sh prism.sh stop`、`sh prism.sh up` | 停止并保留容器，或按保存的配置启动 |
+| `sh prism.sh down` | 移除本项目容器和网络，保留数据、网关凭据和证书卷 |
+
+更改域名、证书目录、端口、MCP 或 OAuth 客户端时，先备份并 `sh prism.sh down`，再用 `sh prism.sh reconfigure` 给出完整新参数并执行 `sh prism.sh up`。例如 `sh prism.sh reconfigure --https prism.example.com --mcp`。省略旧的 OAuth 登记即取消该配置。已有反代模式需重新导出配置并同步宿主机。切回本机用 `sh prism.sh reconfigure --local`。不要用 `down -v`。
+
+**从上一批验证包升级**　默认创建新卷，旧项目和端口 18787 保持原样。需要保留旧验证资料时，停止编辑，在旧目录执行 `sh prism.sh backup`，再用旧目录的 `docker compose cp "prism:/data/backups/实际快照名" ./snapshot-copy` 复制完整快照到尚不存在的私有目录。核对 `snapshot.sqlite`、`sha256` 和可能存在的 `attachments/`。保留旧镜像和卷。只有在新卷尚未创建时才可使用以下命令，`--restore` 必须排在最前面。
+
+```sh
+sh install.sh --restore /absolute/path/to/snapshot-copy --https prism.example.com --mcp
+```
+
+只接受经演练的 Schema 16 快照。恢复保留原所有者密码和历史，撤销旧连接、会话和验证码，恢复为本机文件存储。登录后重新给 A、B 签发授权。更早的 Schema 须先在独立副本上显式升级。失败时停止新项目，检查旧项目保留的原卷和备份，再从旧目录执行 `sh prism.sh up`。旧实例不包含切换后写入的新数据。避免同时改写两套库。
+
+## 离线和故障排查
+
+[预发布附件](https://github.com/zhengwn/prism/releases/tag/verify-20261228-2)中分别提供 `prism-ubuntu-amd64.tar.gz`、`prism-ubuntu-arm64.tar.gz` 和 `SHA256SUMS`。下载对应压缩包及校验文件，在独立空目录校验后解压，进入 `prism-verify-20261228-2`，将上述 `sh install.sh` 替换为 `sh prism.sh up`。压缩包已含 Prism 镜像，内置代理模式还需要 Docker Hub 的 Caddy 镜像。第一次获取公有证书需要网络。
+
+诊断失败时先看 `sh prism.sh status`，核对端口、证书、代理配置和客户端认证方式。证书尚未准备好时可稍后再跑 `sh prism.sh doctor`。服务器通过检查不意味着第三方客户端已兼容。向他人求助时不要粘贴凭据、完整代理配置或包含回调参数的日志。

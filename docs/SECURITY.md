@@ -1,6 +1,6 @@
 # 安全报告 · Security policy
 
-**服务版尚未正式发布，仅供本机验证。请勿公开部署或转发端口。** 所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，真实跨厂商交接仍待[验收](PLAN-1.0.0.md)。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
+**服务版尚未正式发布。默认只在本机运行。** 选择[显式 HTTPS 模式](DEPLOY-VERIFY.md)时使用受控测试域名和虚构资料，不直接暴露上游 HTTP 服务。 所有者登录、逐页授权、API Key 和 OAuth 已在本机验证。HTTPS 代理仅在隔离环境演练，真实跨厂商交接仍待[验收](PLAN-1.0.0.md)。复验问题时请注明提交标识和[工程版本](../package.json)，以区分版本号相同的不同构建。历史试用包没有持续安全更新承诺。
 
 ## 凭据与日志
 
@@ -11,7 +11,7 @@ MCP 默认关闭。为每个可信客户端单独授权，核对文档、全部�
 - **API Key 泄漏**　请在“Agent 接入”立即更换或撤销该连接。更换密钥保留原连接身份、授权范围和重试记录。若不再信任客户端，请直接撤销。
 - **OAuth 凭据泄漏**　请撤销对应连接，检查近期文档署名及修改。撤销同时清除该授权的访问和刷新令牌记录。OAuth 连接不能换成 API Key。仅更换服务源或回调地址，恢复原配置后旧令牌仍可能生效。参见[持久库中的 Agent 授权](OPERATIONS.md#持久库中的-agent-授权)。
 - **模板权限**　默认私有。只向确有需要的连接开放最新版。撤销模板授权不能收回已经填入文档的正文和字段，请另行检查文档与历史读者。
-- **代理凭据泄漏**　停止隔离代理与服务，轮换双方使用的代理密钥，核对文件权限及来源地址限制。代理凭据只用于校验上游请求来源，Web 和 MCP 仍分别校验会话及连接。不要将代理密钥交给浏览器或 MCP 客户端。
+- **代理凭据泄漏**　停止代理与服务，轮换双方使用的代理密钥，核对文件权限及来源地址限制。代理凭据只用于校验上游请求来源，Web 和 MCP 仍分别校验会话及连接。不要将代理密钥交给浏览器或 MCP 客户端。
 
 文档和资料的固定版本链接不含登录凭据，分享时仍需留意链接中的对象标识。检索、下载或上传在等待异步响应时会复核授权。撤销能阻止后续访问，不能追回先前已发送给本机模型或兼容存储服务的内容。
 
@@ -63,4 +63,4 @@ Never attach real profiles, backups, raw logs, conversations, MCP configurations
 
 关注未经授权的访问、私人数据外发、旧库误用和恢复时的数据完整性。使用隔离目录。参见[当前实现](ARCHITECTURE.md)和[部署设计](design/deployment.md)。
 
-This preview is for isolated local testing. The HTTPS gateway and OAuth flows have no production deployment approval. Do not expose the instance publicly. Report unexpected access, data loss or data leaving your control.
+The default preview is loopback-only. Use an explicit HTTPS gateway and synthetic data for remote verification. Public certificate issuance and real cross-vendor workflows still require separate verification. Report unexpected access, data loss or data leaving your control.

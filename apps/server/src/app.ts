@@ -41,13 +41,23 @@ interface AppOptions {
   gatewayMcp?: boolean;
 }
 
-export function buildApp({ storage, exportStatus, maintenanceStatus, backend, embedding, maxAttachmentBytes, webRoot, protocolProbe, localMcp = false, oauthRedirectUri,
-    oauthClients, gateway, gatewayMcp = false, vite = false }: AppOptions) {
-  if ((protocolProbe && (localMcp || gateway)) || (gateway && (localMcp || storage.temporary)) || (gatewayMcp && !gateway)) {
+type AccessOptions = Pick<AppOptions, 'localMcp' | 'gatewayMcp' | 'gateway' | 'oauthRedirectUri' | 'oauthClients' | 'protocolProbe'>;
+
+// Also run this preflight before opening a persistent data directory.
+export function validateAccess({ protocolProbe, localMcp, gateway, gatewayMcp, oauthClients, oauthRedirectUri }: AccessOptions,
+    temporary = false) {
+  if ((protocolProbe && (localMcp || gateway)) || (gateway && (localMcp || temporary)) || (gatewayMcp && !gateway)) {
     throw new Error('Incompatible local, test or gateway configuration.');
   }
   const clients = registeredClients(oauthClients, oauthRedirectUri, gateway?.origin);
   if (clients && !(localMcp || gatewayMcp)) throw new Error('OAuth requires explicit MCP enablement.');
+  return clients;
+}
+
+export function buildApp(options: AppOptions) {
+  const { storage, exportStatus, maintenanceStatus, backend, embedding, maxAttachmentBytes, webRoot,
+    protocolProbe, localMcp = false, gateway, gatewayMcp = false, vite = false } = options;
+  const clients = validateAccess(options, storage.temporary);
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: gateway ? '127.0.0.1' : false });
   if (gateway) registerGateway(app, gateway);
   const service = new PrismService(version, storage);

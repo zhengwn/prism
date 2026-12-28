@@ -6,7 +6,7 @@
 
 ## 身份与传输
 
-[服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口计划使用 Streamable HTTP。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
+[服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口使用 Streamable HTTP。Ubuntu Docker 用户可按[远程交接说明](../DEPLOY-VERIFY.md#让两个-agent-交接)配置 HTTPS 和独立授权。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
 
 Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别检查当前连接的操作范围、文档树授权和独立资料授权。测试时分别记录客户端能否远程连接、实际开放哪些操作，以及有无能力按 [Skill](skills.md) 主动执行。
 

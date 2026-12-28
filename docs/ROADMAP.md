@@ -62,7 +62,7 @@
 
 [发布前本机专项验收](RELEASE-ACCEPTANCE.md)覆盖独立源码构建、Chromium、Firefox、WebKit、原生 Safari 冒烟检查、数据恢复、本机 S3 兼容服务和 Linux ARM64 容器复建。持续保存时，旧导出任务回到等待状态。修复了两处 WebKit 编辑问题。真实客户端、真实模型、长周期运行、实际断电和远端 CI 仍需分别核验。
 
-[Ubuntu Docker 预发布验证包](DEPLOY-VERIFY.md)对应独立标签 `verify-20261228-1`，工程版本仍为 0.1.0。测试包使用独立 Compose 项目，默认不开启远程访问。私有预发布不代表已完成真实跨厂商验收或正式发布。
+[Ubuntu Docker 验证包](DEPLOY-VERIFY.md)使用独立 Compose 项目。第一批 `verify-20261228-1` 为本机 Web 预览，第二批 `verify-20261228-2` 提供可选 HTTPS、已有代理接入、远程 MCP、独立 API Key 与预登记 OAuth 客户端。工程版本保持 0.1.0，Schema 16 不变。[隔离验收](PLAN-1.0.0.md#ubuntu-远程交接预发布)与真实跨厂商验收分开记录。
 
 ## 里程碑验收条件
 

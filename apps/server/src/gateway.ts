@@ -38,6 +38,12 @@ function checkedOrigin(origin: string) {
   return origin;
 }
 
+export function serverPort(env: NodeJS.ProcessEnv) {
+  const port = Number(env.PRISM_SERVER_PORT ?? 8787);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PRISM_SERVER_PORT');
+  return port;
+}
+
 // Export jobs use only the configured origin, never request headers or proxy credentials.
 export function readingOrigin(port: number, httpsOrigin?: string, vite = false) {
   if (httpsOrigin !== undefined) return checkedOrigin(httpsOrigin);
@@ -46,23 +52,30 @@ export function readingOrigin(port: number, httpsOrigin?: string, vite = false) 
   return new URL('http://127.0.0.1:' + port).origin;
 }
 
-export function gatewayFromEnv(env: NodeJS.ProcessEnv): Gateway | undefined {
+// Only the server startup and the container health command need the raw token.
+export function gatewayCredentials(env: NodeJS.ProcessEnv) {
   const { PRISM_HTTPS_ORIGIN: origin, PRISM_PROXY_SECRET_FILE: file } = env;
   if (origin === undefined && file === undefined) return undefined;
   try {
     if (!file || !origin) throw new Error('Invalid gateway');
-    // Keep the credential out of configuration dumps and exception messages.
-    const expected = readToken(file);
-    return {
-      origin: checkedOrigin(origin),
-      matchesToken(value) {
-        const supplied = Buffer.from(value);
-        return supplied.length === expected.length && timingSafeEqual(supplied, expected);
-      },
-    };
+    return { origin: checkedOrigin(origin), token: readToken(file) };
   } catch {
     throw new Error('Invalid PRISM_HTTPS_ORIGIN or PRISM_PROXY_SECRET_FILE.');
   }
+}
+
+export function gatewayFromEnv(env: NodeJS.ProcessEnv): Gateway | undefined {
+  const credentials = gatewayCredentials(env);
+  if (!credentials) return;
+  // Keep the credential out of configuration dumps and exception messages.
+  const { origin, token } = credentials;
+  return {
+    origin,
+    matchesToken(value) {
+      const supplied = Buffer.from(value);
+      return supplied.length === token.length && timingSafeEqual(supplied, token);
+    },
+  };
 }
 
 function trusted(request: FastifyRequest, gateway: Gateway, host: string) {

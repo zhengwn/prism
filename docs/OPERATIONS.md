@@ -141,7 +141,7 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 
 ## 终端命令
 
-下表针对常规源码和 Compose 项目。使用[预发布测试包](DEPLOY-VERIFY.md)时，请在解压目录使用配套脚本或显式指定测试项目名称和 Compose 文件。
+下表针对常规源码和 Compose 项目。使用[预发布测试包](DEPLOY-VERIFY.md)时，在解压目录使用 `sh prism.sh` 配套命令。第二批验证卷中的实例目录为 `/data/instance`。首次可从已核验的 Schema 16 备份恢复，不能覆盖已有验证卷。
 
 | 用途 | 源码部署 | Docker Compose |
 | --- | --- | --- |
@@ -224,9 +224,9 @@ MCP 默认关闭。本机模式由 `PRISM_LOCAL_MCP` 控制，OAuth 还需预登
 
 ## HTTPS 代理的隔离验收
 
-仅用于本机测试。代理和上游服务都绑定 IPv4 回环地址。未经远端验收，不开放公网端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
+默认不开启远程访问。预发布部署者可按[Ubuntu 部署说明](DEPLOY-VERIFY.md)明确选择独立 HTTPS 域名、自备证书或已有反代。验收仅使用隔离回环环境，不会替部署者开放端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
 
 - `PRISM_HTTPS_ORIGIN` 与 `PRISM_PROXY_SECRET_FILE` 必须同时设置或同时省略。服务源必须是规范的 HTTPS 源，不含路径、尾斜杠、查询串或片段。密钥文件必须是无符号链接的规范绝对路径，普通文件权限为 `0400` 或 `0600`。内容为 64 个十六进制字符，可有一个末尾换行。进程启动时读取文件，轮换时需同步更新代理和服务并重启。
-- 代理模式与本机 MCP 开关、临时测试库互斥。代理模式下 MCP 仍由 `PRISM_GATEWAY_MCP` 单独控制。当前容器入口不接受代理模式或 MCP 开关。
+- 代理模式与本机 MCP 开关、临时测试库互斥。代理模式下 MCP 仍由 `PRISM_GATEWAY_MCP` 单独控制。普通容器仍拒绝 MCP。网关容器须同时指定 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1`、规范的 HTTPS 源及共享凭据文件，只监听 IPv4 回环。`PRISM_GATEWAY_MCP=1` 才会挂载 MCP。需要 OAuth 时另外登记客户端。不要将回环 HTTP 上游直接发布给用户。
 - 代理应丢弃客户端传入的转发头和代理凭据，再写入与服务源一致的 `Host`、值为 `https` 的 `X-Forwarded-Proto`、单个来源 IP 的 `X-Forwarded-For` 和 `X-Prism-Proxy-Token`。服务对所有路径检查直连地址与上述四个头，包括 `/health`。缺失、重复、直接绕过代理或混入其他转发头的请求应返回 403。
 - 隔离验证时核对 HTTPS 会话 Cookie 带 `Secure`，OAuth 发现地址和 MCP 资源标识使用登记的服务源，流式响应不缓存、不改写且逐帧到达。检查代理与回调服务的[日志脱敏](SECURITY.md#凭据与日志)。

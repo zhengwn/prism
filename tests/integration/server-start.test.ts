@@ -2,9 +2,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { json } from 'node:stream/consumers';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import type { MaintenanceStatus } from '../../packages/contracts/src/index.js';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/src/index.js';
@@ -30,7 +32,7 @@ function fixture() {
     // A failing assertion must not print credentials, host paths, or entire responses.
     expect([marker, proxyToken, directory].some(secret => value.includes(secret))).toBe(false);
   }
-  return { directory, gateway, marker, checkRedaction };
+  return { directory, gateway, marker, proxyToken, checkRedaction };
 }
 
 async function unusedPort() {
@@ -205,7 +207,57 @@ test('HTTPS gateway mode refuses direct requests even to health and OAuth metada
   });
 });
 
-test('incomplete gateway configuration and container MCP fail before listening', { timeout: 20_000 }, async () => {
+const containerGateway = { PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_GATEWAY: '1' };
+
+test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only on loopback (%s)', async mode => {
+  const local = fixture();
+  const config = {
+    ...containerGateway, ...local.gateway,
+    ...(mode !== 'web' && { PRISM_GATEWAY_MCP: '1' }),
+    ...(mode === 'oauth' && { PRISM_OAUTH_CLIENTS: JSON.stringify([
+      { clientId: 'reader', redirectUri: 'https://reader.example.invalid/callback' },
+    ]) }),
+  };
+  await run(local, config, async origin => {
+    for (const path of ['/health', '/api/v1/auth/session', '/mcp', issuerMetadata]) {
+      expect((await fetch(origin + path)).status).toBe(403);
+    }
+    const headers = {
+      host: new URL(httpsOrigin).host, 'x-forwarded-proto': 'https',
+      'x-forwarded-for': '127.0.0.1', 'x-prism-proxy-token': local.proxyToken,
+    };
+    async function request(path: string, statusCode: number) {
+      const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+        get(origin + path, { headers, agent: false }, resolve).on('error', reject);
+      });
+      expect(response.statusCode).toBe(statusCode);
+      const result: unknown = await json(response);
+      local.checkRedaction(JSON.stringify([response.headers, result]));
+      return result;
+    }
+    expect(await request('/health', 200)).toMatchObject({ service: 'prism', status: 'ok' });
+    expect(await request('/api/v1/auth/session', 200)).toEqual({ state: 'setup' });
+    await request('/mcp', mode === 'web' ? 404 : 401);
+    const metadata = await request(issuerMetadata, mode === 'oauth' ? 200 : 404);
+    if (mode === 'oauth') expect(metadata).toMatchObject({ issuer: httpsOrigin, token_endpoint: httpsOrigin + '/token' });
+
+    const probe = (extra: Record<string, string>, status: number) => {
+      const processResult = spawnSync(process.execPath, [resolve('apps/server/dist/gateway-health.js')], {
+        env: { ...config, PRISM_SERVER_PORT: new URL(origin).port, ...extra }, encoding: 'utf8', timeout: 5000,
+      });
+      expect(processResult.status).toBe(status);
+      expect((processResult.stdout + processResult.stderr).length).toBe(0);
+    };
+    probe({}, 0);
+    if (mode === 'web') {
+      probe({ PRISM_HTTPS_ORIGIN: 'https://changed.example.invalid' }, 1);
+      probe({ PRISM_PROXY_SECRET_FILE: fixture().gateway.PRISM_PROXY_SECRET_FILE }, 1);
+      probe({ PRISM_PROXY_SECRET_FILE: join(local.directory, 'missing') }, 1);
+    }
+  });
+});
+
+test('incompatible access settings fail before opening the database or listening', { timeout: 30_000 }, async () => {
   const { directory, gateway, marker, checkRedaction } = fixture();
   const invalid: [Record<string, string>, string][] = [
     [{ PRISM_GATEWAY_MCP: '1' }, 'gateway configuration'],
@@ -215,6 +267,14 @@ test('incomplete gateway configuration and container MCP fail before listening',
     [{ PRISM_OAUTH_CLIENTS: '[' + marker }, 'PRISM_OAUTH_CLIENTS'],
     [{ PRISM_SERVER_CONTAINER: '1', PRISM_LOCAL_MCP: '1' }, 'loopback-only'],
     [{ PRISM_SERVER_CONTAINER: '1', PRISM_GATEWAY_MCP: '1', ...gateway }, 'loopback-only'],
+    [{ PRISM_SERVER_CONTAINER: '1', ...gateway }, 'loopback-only'],
+    [{ PRISM_CONTAINER_GATEWAY: '1', ...gateway }, 'PRISM_CONTAINER_GATEWAY'],
+    [{ PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_GATEWAY: 'true' }, 'PRISM_CONTAINER_GATEWAY'],
+    [containerGateway, 'PRISM_CONTAINER_GATEWAY'],
+    [{ ...containerGateway, ...gateway, PRISM_GATEWAY_MCP: 'true' }, 'PRISM_GATEWAY_MCP'],
+    [{ ...containerGateway, ...gateway, PRISM_LOCAL_MCP: '1' }, 'loopback-only'],
+    [{ ...containerGateway, ...gateway, PRISM_OAUTH_REDIRECT_URI: callback }, 'explicit MCP'],
+    [{ ...containerGateway, ...gateway, PRISM_GATEWAY_MCP: '1', PRISM_OAUTH_CLIENTS: '[]' }, 'Register between'],
   ];
   for (const [config, expected] of invalid) {
     const result = spawnSync(process.execPath, [entry], {
@@ -225,5 +285,6 @@ test('incomplete gateway configuration and container MCP fail before listening',
     expect(result.status).toBe(1);
     expect(result.stdout.length).toBe(0);
     expect(result.stderr.includes(expected)).toBe(true);
+    expect(existsSync(join(directory, 'prism.db'))).toBe(false);
   }
 });

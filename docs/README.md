@@ -10,7 +10,7 @@
 
 | 想了解什么 | 文档 |
 | --- | --- |
-| 在 Ubuntu 验证 Docker 测试包 | [部署、首次登录与停止](DEPLOY-VERIFY.md) |
+| 在 Ubuntu 验证 Docker 测试包 | [Ubuntu 一键部署、HTTPS、OAuth 与远程 MCP](DEPLOY-VERIFY.md) |
 | 正式发布前的验证结果与待验项 | [本机专项验收](RELEASE-ACCEPTANCE.md) · [真实跨厂商交接要求](PLAN-1.0.0.md#外部验收记录要求) |
 | 产品边界、首要验收和后续目标 | [产品定位](PRODUCT.md) · [使用场景](SCENARIOS.md) · [路线图](ROADMAP.md) |
 | Web 与 MCP 如何共用业务逻辑 | [Core 服务装配与依赖边界](ARCHITECTURE.md#core-服务装配与依赖边界) · [目标架构](design/server-architecture.md) |

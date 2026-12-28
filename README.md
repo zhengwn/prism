@@ -10,9 +10,17 @@ Prism 是一个自托管的个人知识库。你可以在浏览器中编辑 Mark
 | 发布状态 | **尚未正式发布。** [1.0.0 稳定交付评估](docs/PLAN-1.0.0.md)已补做[发布前本机专项验收](docs/RELEASE-ACCEPTANCE.md)，覆盖浏览器、数据恢复、容器和持续读写。真实跨厂商离线交接与远端 CI 仍待验证。 |
 | 工程版本 | 当前为 [`0.1.0`](package.json)，与 `/health` 返回值一致。完成里程碑后不会[自动升版](docs/ROADMAP.md#版本规则)。 |
 
-**Ubuntu Docker 验证包**　从[私有预发布页](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1)下载 `verify-20261228-1` 对应架构的镜像包，按[部署验证说明](docs/DEPLOY-VERIFY.md)启动。验证包使用独立卷和回环端口 18787。下文源码与常规 Compose 的默认端口仍为 8787。
+## 在 Ubuntu 上验证远程 MCP
 
-**仅限本机验证，请勿暴露到公网。** MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
+[公开预发布 verify-20261228-2](https://github.com/zhengwn/prism/releases/tag/verify-20261228-2)提供 AMD64 和 ARM64 镜像。使用独立测试域名，提前配置 DNS 并确认 TCP 80、443 可用。把下面的域名改为自己的域名，明确开启 HTTPS 和 MCP。
+
+```sh
+curl -fsSL --retry 3 https://github.com/zhengwn/prism/releases/download/verify-20261228-2/install.sh | sh -s -- --https prism.example.com --mcp
+```
+
+在 `https://prism.example.com` 创建所有者和测试文档，分别授权两个 Agent。两者都接入 `https://prism.example.com/mcp`，分别使用自己的 Bearer Token。已有 Nginx 或 Caddy 时改用 `--proxy`，不要占用其端口。请先读[安装、代理、OAuth 与交接验证](docs/DEPLOY-VERIFY.md)。首次使用合成资料。
+
+无参数安装只在本机 18788 端口提供 Web，使用新卷，旧包的 18787 端口和数据保持不变。MCP 默认关闭。桌面版单独归档，服务版不自动导入桌面数据。
 
 初次使用可跟着[上手教程](docs/USER-GUIDE.md)写一篇项目复盘。接入 Agent 时可参考[资料收录、关联、固定引文与重试示例](docs/design/mcp.md#资料收录与引文示例)。
 
@@ -51,7 +59,7 @@ Agent 从搜索或写入结果取得版号后，可以在 `prism_read_document` 
 
 持久库使用 `PRISM_LOCAL_MCP=1 pnpm start`。当前服务需要 Schema 16。升级前先复核现有 write 连接，再按[升级与恢复](docs/OPERATIONS.md)停服并运行 `pnpm db:upgrade`。升级命令先核验备份。回退时请用配套旧程序和升级前的完整备份独立恢复。默认 Compose 配置不提供 MCP 接入。
 
-[OAuth 授权演练](docs/PLAN-0.2.0.md#本机-oauth-演练)支持内存测试版和持久服务。预登记可信客户端的准确回调，登录 Web 后选择入口和权限。持久服务重启后，配置未变的有效令牌仍可用。恢复后旧连接凭据只在恢复副本失效，原实例上的授权须单独撤销。HTTPS 网关仅做了[隔离验收](docs/OPERATIONS.md#https-代理的隔离验收)，不要对外部署。
+[OAuth 授权演练](docs/PLAN-0.2.0.md#本机-oauth-演练)支持内存测试版和持久服务。预登记可信客户端的准确回调，登录 Web 后选择入口和权限。持久服务重启后，配置未变的有效令牌仍可用。恢复后旧连接凭据只在恢复副本失效，原实例上的授权须单独撤销。Docker 网关模式已在[隔离环境](docs/OPERATIONS.md#https-代理的隔离验收)验证，真实域名的公网证书及不同厂商客户端仍需部署者核对。
 
 ## 首次登录与恢复访问
 

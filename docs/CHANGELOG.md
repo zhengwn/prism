@@ -4,7 +4,8 @@
 
 ## Ubuntu Docker 部署验证
 
-- [验证批次 verify-20261228-1](DEPLOY-VERIFY.md)提供私有预发布部署包和校验值，保持工程版本 0.1.0、Schema 16 和既有授权边界。使用独立卷，不自动升级已有实例。
+- [verify-20261228-2](DEPLOY-VERIFY.md) 增加显式容器网关、Caddy 自动 HTTPS、自备证书、已有代理接入、远程 MCP、诊断和独立恢复。默认只在本机提供 Web。独立的 HTTPS 合成验收覆盖 API Key、OAuth、固定引文与撤权。
+- [verify-20261228-1](https://github.com/zhengwn/prism/releases/tag/verify-20261228-1) 提供本机预发布部署包和校验值，保持工程版本 0.1.0、Schema 16 和既有授权边界。使用独立卷，不自动升级已有实例。
 
 ## 发布前本机专项验收（未发布）
 
