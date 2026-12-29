@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        6716f7b2ab1c19688d8ac405e1ab71b7ad34c3d12dcf0e972d16e8df408a67dd|\
+        0ff3f18b010df3b70ff36c7f14fa646786905645da0d7574212d56cb32ebfd45) echo ac4b7cd ;;
         c05de0fe057f6a550876382061cb73471ccdeb6e0a0ab5b86dffcba5eacbca15|\
         3b722b8161d3ba12655ff50f1ee5ae4f7ed8527284270a871a39698c0aff7500) echo 74a5e3e ;;
         a7af423cd31b8de2f4395fccb47e3591d1dccbb5cc2bfabdbc0ac2bd2c335823|\
@@ -38,10 +40,13 @@ previous_steps() {
                 '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径"'
         elif [ ! -e compose.yaml ] && [ ! -L compose.yaml ] && [ ! -L .compose.pending ] &&
             { [ ! -e .compose.pending ] || regular_file .compose.pending; }; then
-            say '请将末尾占位符替换为上次的完整部署参数，核对入口、端口、证书、MCP 和 OAuth 设置。' \
+            say '旧脚本可能覆盖待提交配置。请先核对 .compose.pending（如有）和原部署记录，无法确认时请停止。' \
+                '自备证书请核对 ports 的监听地址。原来仅本机演练时必须保留 --bind 127.0.0.1，省略会监听所有 IPv4 接口。' \
+                '宿主机反代请保留 --upstream 原上游端口，对照 PRISM_SERVER_PORT 核对。' \
+                '请将末尾占位符替换为上次的完整部署参数，包括域名、端口、证书、MCP 和 OAuth 设置。' \
                 '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径" 原部署参数' \
                 '不要传入 --interactive、--non-interactive 或重复填写 --restore。' \
-                '仅在原来使用默认本机 Web 时省略部署参数。无法确认原配置时请先停止。'
+                '仅在原来使用默认本机 Web 时省略部署参数。'
         else
             say '配置文件状态异常。请先核对原配置和数据卷，勿删除恢复标记。'
         fi
@@ -229,28 +234,36 @@ menu_state() (
     if [ -L "$target" ]; then echo saved:link; exit 0; fi
     if [ ! -e "$target" ]; then echo absent; exit 0; fi
     stat -c '%d:%i' "$target" || exit 1
+    retry=0
     for name in compose.yaml .compose.pending .restore-pending; do
         if [ -e "$target/$name" ] || [ -L "$target/$name" ]; then
             metadata=$(stat -c '%d:%i:%s:%Y:%Z' "$target/$name") || exit 1
-            # An in-place edit can leave every field unchanged within one
-            # second. Require ctime to predate the prompt, even on coarse stat.
-            if [ "$#" -gt 0 ] && ! [ "${metadata##*:}" -lt "$1" ]; then exit 2; fi
-            printf 'saved:%s %s\n' "$name" "$metadata"
+            # Keep fractional timestamps when available. A file server's
+            # clock may lag behind the host even on a high-resolution volume.
+            detail=$(LC_ALL=C TZ=UTC0 stat -c '%y:%z' "$target/$name" 2>/dev/null) || detail=''
+            if [ "$#" -gt 0 ] && ! [ "${metadata##*:}" -lt "$1" ]; then retry=2; fi
+            if [ "${2:-}" = initial ] && ! printf '%s\n' "$detail" | grep -Eq '\.[0-9]*[1-9]'; then
+                retry=2
+            fi
+            printf 'saved:%s %s %s\n' "$name" "$metadata" "$detail"
         fi
     done
+    exit "$retry"
 )
 capture_menu() {
-    # Sample the clock before stat. Retry a recent change just once. A
-    # continuously changing deployment must still allow check-only and quit.
-    before=$(date +%s) || return 1
-    initial_menu=$(menu_state "$before") && return 0
+    # Require a stable sample across a real second for coarse or recent
+    # timestamps. Never read configuration contents to display the menu.
+    menu_second=$(date +%s) || return 1
+    initial_menu=$(menu_state "$menu_second" initial) && return 0
     [ "$?" = 2 ] || return 1
     sleep 1 || return 1
-    before=$(date +%s) || return 1
-    initial_menu=$(menu_state "$before")
+    menu_second=$(date +%s) || return 1
+    current=$(menu_state "$menu_second") || return 1
+    [ "$current" = "$initial_menu" ]
 }
 menu_unchanged() {
-    [ "$initial_menu" != unavailable ] || fail '无法确认首屏状态，请等其他操作结束并核对目录权限后重跑向导。'
+    now=$(date +%s) || fail '无法核对主机时钟，请重跑向导。'
+    [ "$now" -ge "$menu_second" ] || fail '检测到主机时钟回拨，请核对时间后重跑向导。'
     current=$(menu_state) || fail '无法核对安装目录，请检查权限后重跑向导。'
     [ "$current" = "$initial_menu" ] || fail '配置或恢复状态已变化，请重新运行向导核对。'
 }
@@ -320,9 +333,21 @@ start_menu() {
     say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
         '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
     entry=''
-    capture_menu 2>/dev/null || initial_menu=unavailable
+    until capture_menu 2>/dev/null; do
+        say '' '暂时无法确认首屏状态。请等其他部署结束，核对主机时钟和目录权限。' \
+            '   r) 重新检查安装目录' \
+            '   5) 仅检查环境并退出' \
+            '   q) 退出向导'
+        while :; do
+            ask '选择操作 [r]' r
+            case "$answer" in
+                r|R) break ;;
+                5) check_only ;;
+                *) say '请输入 r、5 或 q。' ;;
+            esac
+        done
+    done
     case "$initial_menu" in
-        unavailable) say '' '暂时无法核对安装目录。' ;;
         *saved:*) say '' '检测到已有安装或未完成的操作' ;;
         *) choose_entry; return ;;
     esac
@@ -350,6 +375,9 @@ wizard() {
         volumes=$(docker volume ls --format '{{.Name}}') || fail '无法核对 Docker 数据卷，请稍后重试。'
         if printf '%s\n' "$volumes" | grep -Fxq "${project}_verification-data"; then
             config=$target/.compose.pending
+        else
+            say '数据卷尚未创建。请按 .compose.pending 中的原选项重填，保留监听地址和代理上游端口。' \
+                '如需更换端口等设置，请先退出向导，在安装目录执行 sh prism.sh archive-pending 保存原配置。'
         fi
     fi
     if [ -e "$config" ] || [ -L "$config" ]; then

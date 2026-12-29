@@ -44,6 +44,7 @@ case "$1 $2" in
   'volume create')
     if [ "$#" = 2 ]; then echo stage
     elif [ ! -f "$STATE/$last" ]; then
+      case "$last" in *_verification-data) test "$FAIL" != before-data ;; esac
       echo "$4" | cut -d= -f2 > "$STATE/$last"
       case "$last" in *_verification-data) test "$FAIL" != lost-reply ;; esac
     fi ;;
@@ -153,6 +154,7 @@ function fixture(session = 'anonymous', build: 'current' | 'previous' = 'current
       %a) exec /usr/bin/stat -f %Lp "$3" ;;
       %d:%i) exec /usr/bin/stat -f '%d:%i' "$3" ;;
       %d:%i:%s:%Y:%Z) exec /usr/bin/stat -f '%d:%i:%z:%m:%c' "$3" ;;
+      %y:%z) exec /usr/bin/stat -f '%Fm:%Fc' "$3" ;;
       *) exit 1 ;;
     esac`);
     tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
@@ -319,18 +321,49 @@ test('a same-size edit during the first prompt is detected even with whole-secon
   expect(readdirSync(home)).toEqual([basename(cwd)]);
 });
 
-test('a clock behind the configuration blocks deployment but never blocks check-only or quit', () => {
+test.each(['skew', 'rollback'])('a same-second edit with clock %s invalidates the menu', clock => {
+  const { kit, tool } = fixture();
+  const { cwd, wizard, home } = kit();
+  writeFileSync(join(cwd, 'compose.yaml'), JSON.stringify({
+    mode: 'local', origin: 'http://127.0.0.1:18788', mcp: 'false', oauth: 'false',
+  }, null, 4));
+  tool('date', clock === 'skew' ? 'echo 102' : 'if [ -f "$KIT/edited" ]; then echo 100; else echo 101; fi');
+  tool('stat', `case "$2" in
+    %h) echo 1 ;; %a) echo 600 ;; %d:%i) echo 1:2 ;;
+    %y:%z)
+      if [ -f "$KIT/edited" ] && [ "${clock}" = skew ]; then echo 100.800:100.800
+      else echo 100.300:100.300; fi ;;
+    *) echo 1:3:120:100:100 ;;
+  esac`);
+  const result = wizard(['1'], [], 'menu-in-place');
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toContain('18789');
+  expect(result.stdout).toMatch(/配置或恢复状态已变化|时钟回拨/);
+  expect(result.stdout).not.toContain('按原配置继续');
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('an unavailable menu offers a genuine retry, check-only and quit', { timeout: 10_000 }, () => {
   const { state, kit, tool } = fixture();
   const { home, cwd, wizard } = kit();
   writeFileSync(join(cwd, 'compose.yaml'), 'saved');
   tool('date', 'echo 100');
   tool('sleep', 'echo tick >> "$STATE/waits"');
-  const blocked = wizard(['1'], [], 'clock');
-  expect(blocked.stdout).toContain('无法确认首屏状态');
-  expect(blocked.calls).not.toMatch(/volume |image |load | up -d/);
+  const blocked = wizard(['1', 'q']);
+  expect(blocked.stdout).toContain('重新检查');
+  expect(blocked.stdout).not.toContain('1) 核对已有配置或恢复进度');
+  expect(blocked.calls).toBe('');
   expect(readFileSync(join(state, 'waits'), 'utf8')).toBe('tick\n');
   expect(wizard(['5']).stdout).toContain('环境自检通过');
   expect(wizard(['q']).calls).toBe('');
+  // The first two samples fail. Only the user's retry sees a stable clock.
+  tool('date', `echo tick >> "$STATE/samples"
+    if [ "$(wc -l < "$STATE/samples")" -gt 2 ]; then echo ${Math.floor(Date.now() / 1000) + 60}; else echo 100; fi`);
+  for (const key of ['r', '']) {
+    writeFileSync(join(state, 'samples'), '');
+    const result = wizard([key, 'q']);
+    expect(result.stdout).toMatch(/重新检查.*1\) 核对已有配置或恢复进度/s);
+    expect(result.calls).toBe('');
+  }
   expect(readdirSync(home)).toEqual([basename(cwd)]);
 });
 
@@ -370,6 +403,9 @@ test('a verified previous build explains how to manage the original installation
   const unconfigured = wizard(['1'], [], 'previous');
   expect(unconfigured.stdout).toContain('sh prism.sh up --restore');
   expect(unconfigured.stdout).toContain('完整部署参数');
+  expect(unconfigured.stdout).toContain('--bind 127.0.0.1');
+  expect(unconfigured.stdout).toContain('--upstream');
+  expect(unconfigured.stdout).toContain('.compose.pending');
   expect(unconfigured.stdout).toContain('不要传入 --interactive、--non-interactive');
   expect(unconfigured.stdout).not.toContain('sh prism.sh status');
   const unattended = run(['install', '--non-interactive'], 'previous');
@@ -412,7 +448,9 @@ test('scripted installs only need basic stat fields even when menu probes would 
   expect(run(['install', '--non-interactive', '--port', '19888']).calls).toContain(' up -d');
   expect(wizard([], ['--port', '19888']).calls).toContain(' up -d');
   expect(compose()['x-prism'].publicPort).toBe('19888');
-  expect(wizard(['1'], [], 'stat').stdout).toContain('stat -c');
+  const menu = wizard(['5'], [], 'stat');
+  expect(menu.stdout).toContain('重新检查');
+  expect(menu.stdout).toContain('stat -c');
 });
 
 test('a concurrent deployment between confirmation and lock acquisition blocks startup', () => {
@@ -806,6 +844,62 @@ test('interactive certificate and restore paths reach the packaged script before
   expect(result.calls).not.toContain('owner.js setup');
 });
 
+test.each(['bind', 'upstream'])('a retry before volume creation must preserve --%s', { timeout: 20_000 }, option => {
+  const { state, kit } = fixture();
+  const { cwd, run, volume } = kit();
+  const source = savedSnapshot(state);
+  for (const name of ['privkey.pem', 'fullchain.pem']) writeFileSync(join(state, name), 'synthetic', { mode: 0o600 });
+  const entry = option === 'bind'
+    ? ['--https', 'prism.test', '--cert-dir', state, '--port', '18443']
+    : ['--proxy', 'prism.test'];
+  const base = ['up', '--restore', source, ...entry, '--mcp'];
+  const complete = [...base, '--' + option, option === 'bind' ? '127.0.0.1' : '19888'];
+  run(complete, 'before-data');
+  const file = join(cwd, '.compose.pending');
+  const original = readFileSync(file, 'utf8');
+  const marker = join(cwd, '.restore-pending');
+  const binding = readdirSync(marker);
+  expect(existsSync(volume)).toBe(false);
+  for (const args of [base, ['up', '--restore', source]]) {
+    const blocked = run(args, 'missing-setting');
+    expect(blocked.stderr).toContain('待提交配置');
+    expect(blocked.calls).not.toMatch(/PRISM_PROVISION=1|volume create --label| restore \/snapshot | up -d/);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(readdirSync(marker)).toEqual(binding);
+    expect(existsSync(volume)).toBe(false);
+    expect(existsSync(join(cwd, 'compose.yaml'))).toBe(false);
+  }
+  const retry = run(complete);
+  expect(retry.calls).toContain(' restore /snapshot ');
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(original);
+  expect(existsSync(file)).toBe(false);
+  expect(existsSync(marker)).toBe(false);
+});
+
+test('explicitly archiving a pending configuration allows a new port without losing the snapshot binding',
+  { timeout: 20_000 }, () => {
+    const { state, kit } = fixture();
+    const { cwd, run, compose } = kit();
+    const restore = ['up', '--restore', savedSnapshot(state)];
+    run([...restore, '--port', '19888'], 'before-data');
+    const pending = join(cwd, '.compose.pending');
+    const saved = readFileSync(pending, 'utf8');
+    const binding = readdirSync(join(cwd, '.restore-pending'));
+    expect(run([...restore, '--port', '19889'], 'conflict').stderr).toContain('archive-pending');
+    expect(run(['archive-pending'], 'unavailable').stderr).toContain('无法核对 Docker 数据卷');
+    expect(readFileSync(pending, 'utf8')).toBe(saved);
+    const archived = run(['archive-pending']);
+    expect(archived.calls).not.toMatch(/volume create|volume rm| up -d/);
+    expect(existsSync(pending)).toBe(false);
+    const dir = readdirSync(cwd).find(name => name.startsWith('.pending-saved.'));
+    expect(readFileSync(join(cwd, dir!, 'compose.yaml'), 'utf8')).toBe(saved);
+    expect(readdirSync(join(cwd, '.restore-pending'))).toEqual(binding);
+    run(['up', '--restore', savedSnapshot(state, 'other', 'different')], 'wrong');
+    run([...restore, '--port', '19889']);
+    expect(compose().services.prism.ports).toEqual(['127.0.0.1:19889:8787']);
+    expect(run(['archive-pending'], 'blocked').stderr).toContain('已有卷或配置');
+  });
+
 test('an unpublished configuration resumes only with the rehearsed snapshot, even at a new path', { timeout: 20_000 }, () => {
   const { state, kit } = fixture();
   const { cwd, wizard, run } = kit();
@@ -813,6 +907,8 @@ test('an unpublished configuration resumes only with the rehearsed snapshot, eve
   run(['up', '--restore', source, '--port', '19888'], 'lost-reply');
   const pending = readFileSync(join(cwd, '.compose.pending'), 'utf8');
   const marker = join(cwd, '.restore-pending');
+  expect(run(['archive-pending'], 'blocked').stderr).toContain('已有卷或配置');
+  expect(readFileSync(join(cwd, '.compose.pending'), 'utf8')).toBe(pending);
   const binding = 'sha256-' + readFileSync(join(source, 'sha256'), 'utf8').trim();
   expect(readdirSync(marker)).toEqual([binding]);
   const other = savedSnapshot(state, 'wrong', 'a different database');
