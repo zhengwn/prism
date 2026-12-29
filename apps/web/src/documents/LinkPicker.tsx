@@ -5,7 +5,7 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { findPages, getReferences, listRevisions, RequestError } from './api';
 import { referencePath } from './referencePath';
 
-type Props = { expired: () => void; onClose: () => void; onInsert: (markdown: string) => void };
+type Props = { expired: () => void; onClose: () => void; onInsert: (caption: string, href: string) => void };
 type Match = DocumentMatches['items'][number];
 type Batch<T, C> = { items: T[]; next: C | null };
 const field = 'w-full min-w-0 rounded-lg border border-line bg-paper px-3 py-2 text-ink';
@@ -128,7 +128,7 @@ function Address({ item, expired, onInsert, version, fixed, title }: TargetProps
     if (!text.trim()) return;
     // This is the literal label of one Markdown link, including when inserted in a table.
     const caption = text.trim().replace(/[\\[\]`*_~<>&|]/g, '\\$&');
-    onInsert('[' + caption + '](' + referencePath(item.id, fixed ? version : undefined, anchorId) + ')');
+    onInsert(caption, referencePath(item.id, fixed ? version : undefined, anchorId));
   }}>
     <label className="grid min-w-0 gap-1.5 font-medium">{t('refs.position')}
       <select className={field} value={anchorId} onChange={event => setAnchorId(event.target.value)}>

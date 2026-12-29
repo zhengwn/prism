@@ -1,18 +1,17 @@
-import { createElement, Fragment, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { createElement, Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Bold, Code2, Heading2, Italic, Link2, Plus, Strikethrough } from 'lucide-react';
 import { editText, parseMarkdown, projectText, sourceOffset } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
+import { clearText, emptyTask, replacementLink, selectionPath, textRange, type LinkSelection, type MarkdownNode } from './visualText';
 import './markdown.css';
 
-type MarkdownNode = ReturnType<typeof parseMarkdown>['children'][number];
 type TableRow = Extract<MarkdownNode, { type: 'table' }>['children'][number];
-type EmptyEdit = { start: number; end: number; leading?: boolean; trailing?: boolean };
 type Props = {
   value: string;
   busy: boolean;
   update: (value: string) => void;
   source: (start: number, end: number) => void;
-  link: (selection: { start: number; end: number; gap?: string }) => void;
+  link: (selection: LinkSelection) => void;
 };
 
 const commands = [
@@ -22,22 +21,6 @@ const commands = [
 
 const markTypes = { '**': 'strong', '*': 'emphasis', '~~': 'delete', '`': 'inlineCode', '## ': 'heading' } as const;
 type Marker = keyof typeof markTypes;
-
-function selectionPath(source: string, left: number, right: number) {
-  let nodes: MarkdownNode[];
-  try { nodes = parseMarkdown(source).children; }
-  catch { return []; }
-  const path: MarkdownNode[] = [];
-  while (nodes.length) {
-    const parent = nodes.find(node => (node.position?.start.offset ?? Infinity) <= left
-      && (node.position?.end.offset ?? -1) >= right);
-    if (!parent) break;
-    path.push(parent);
-    if (!('children' in parent)) break;
-    nodes = parent.children;
-  }
-  return path;
-}
 
 function formatting(path: MarkdownNode[]) {
   return path.filter(node => node.type !== 'paragraph' && node.type !== 'text')
@@ -82,8 +65,14 @@ function toggleFormat(value: string, left: number, right: number, marker: Marker
   return { next, delta };
 }
 
-function caption(node: MarkdownNode): string {
-  if ('children' in node) return node.children.map(caption).join('');
+function caption(node: MarkdownNode): ReactNode {
+  if ('children' in node) {
+    const content = node.children.map((item, i) => <Fragment key={i}>{caption(item)}</Fragment>);
+    if (node.type === 'strong') return <strong>{content}</strong>;
+    if (node.type === 'emphasis') return <em>{content}</em>;
+    if (node.type === 'delete') return <del>{content}</del>;
+    return content.length ? content : null;
+  }
   if (node.type === 'text' || node.type === 'inlineCode') return node.value;
   if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? '';
   return node.type === 'break' ? ' ' : '';
@@ -140,6 +129,14 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
   const selection = useRef<{ start: number; end: number; atEnd: boolean } | undefined>(undefined);
   const filler = useRef<Node | null>(null);
   const [hint, setHint] = useState(false);
+  const clearedLink = useRef<LinkSelection | undefined>(undefined);
+  const clearedBlock = useRef<number | undefined>(undefined);
+  const insertedColumns = useRef(new WeakMap<HTMLElement, string>());
+  // A click blurs the previous span before the browser focuses the new one.
+  // Keep the following DOM nodes when the cleared paragraph disappears.
+  const [blockKeys, setBlockKeys] = useState<number[]>([]);
+  const nextBlockKey = (blockKeys.at(-1) ?? -1) + 1;
+  const blockKey = (i: number) => blockKeys[i] ?? nextBlockKey + (i - blockKeys.length);
   // While a leaf owns the caret, keep the rendered tree stable, including during IME composition.
   // Every input still updates the same raw Markdown draft that the source view saves.
   const [frozen, setFrozen] = useState<string | null>(null);
@@ -148,6 +145,30 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     try { return parseMarkdown(original); }
     catch { return undefined; }
   }, [original]);
+
+  const hasTree = Boolean(ast);
+  useEffect(() => {
+    const root = editor.current;
+    if (!root) return;
+    // WebKit may send historyUndo to two different cells for a single keystroke.
+    // Let the browser update only the first cell in this native editing operation.
+    let cell: Element | null = null;
+    let timer: number | undefined;
+    function limitHistory(event: InputEvent) {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return;
+      const target = event.target instanceof Element ? event.target.closest('td,th') : null;
+      if (!target) return;
+      if (cell && cell !== target) return event.preventDefault();
+      if (cell) return;
+      cell = target;
+      timer = window.setTimeout(() => { cell = null; }, 0);
+    }
+    root.addEventListener('beforeinput', limitHistory);
+    return () => {
+      window.clearTimeout(timer);
+      root.removeEventListener('beforeinput', limitHistory);
+    };
+  }, [hasTree]);
 
   function format(marker: Marker) {
     const element = document.activeElement;
@@ -193,6 +214,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
   function chooseLink() {
     const element = document.activeElement;
     if (element instanceof HTMLElement && element.hasAttribute('data-leaf') && editor.current?.contains(element)) {
+      if (clearedLink.current) return link(clearedLink.current);
       const range = selectionOffsets(element);
       const start = Number(element.dataset.leaf);
       if (range && start <= value.length) {
@@ -211,37 +233,38 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     selection.current = selected && { ...selected, atEnd: selected.end === length };
   }
 
-  function leaf(start: number, end: number, { append, cell, empty, separators = '' }: {
-    append?: boolean; cell?: string; empty?: EmptyEdit | undefined; separators?: string;
+  function leaf(start: number, end: number, { append, cell, separators = '', blank = false }: {
+    append?: boolean; cell?: string; separators?: string; blank?: boolean;
   } = {}) {
     const tail = original.length - end;
     const raw = original.slice(start, end);
-    const rendered = cell ?? projectText(raw);
+    const rendered = blank ? '' : cell ?? projectText(raw);
     const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: separators };
     const pending = gap && value === original ? gap : undefined;
-    const left = empty ? empty.start + Number(!!empty.leading) : start;
-    const right = empty ? original.length - empty.end + Number(!!empty.trailing) : tail;
-    const cleared = empty && value !== original && value.length === left + right
-      && (!empty.leading || value[left - 1] === '|') && (!empty.trailing || value[left] === '|');
-    return <VisualLeaf data-leaf={cleared ? left : pending ? start : start + gap.length} data-gap={pending}
-      data-tail={cleared ? right : tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
+    return <VisualLeaf data-leaf={pending ? start : start + gap.length} data-gap={pending}
+      data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
       split={() => {
         if (original === value) return false;
-        if (cleared) return true;
         const nextStart = start + separators.length;
         const nextEnd = value.length - tail;
+        if (cell !== undefined && nextEnd < nextStart) return false;
         const node = selectionPath(value, nextStart, nextEnd).at(-1);
         return node?.type !== 'text' || node.position?.start.offset !== nextStart || node.position.end.offset !== nextEnd;
       }}
       role="textbox" aria-label={t(append ? 'visual.newParagraph' : 'visual.text')} aria-multiline="true"
       data-placeholder={t(append ? 'visual.newParagraph' : 'pages.placeholder')}
       contentEditable={busy ? false : 'plaintext-only'} suppressContentEditableWarning
-      className="visual-text whitespace-pre-wrap" onFocus={() => { setFrozen(value); setHint(false); }}
+      className={blank ? 'visual-text visual-blank whitespace-pre-wrap' : 'visual-text whitespace-pre-wrap'}
+      onFocus={() => {
+        setFrozen(value);
+        setHint(false);
+        if (blank && start < end) clearedLink.current = { start, end };
+      }}
       onBeforeInput={event => rememberSelection(event.currentTarget)}
       onInput={event => {
         const element = event.currentTarget;
         let text = element.textContent ?? '';
-        const segment = value.slice(start + gap.length, value.length - tail);
+        const segment = blank && original === value ? '' : value.slice(start + gap.length, value.length - tail);
         const input = event.nativeEvent;
         const range = selection.current;
         if (range?.atEnd && input instanceof InputEvent && (input.inputType === 'insertLineBreak' || input.inputType === 'insertParagraph')) {
@@ -267,21 +290,46 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
           : append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
         // The focused tree still describes the original source. Reuse its delimiters if
         // the user types again (or undoes a deletion) before leaving this span.
-        if (!text && empty) update(original.slice(0, empty.start) + (empty.leading ? '|' : '')
-          + (empty.trailing ? '|' : '') + original.slice(empty.end));
-        else update(original.slice(0, start) + (text ? gap + replacement : '') + original.slice(end));
+        clearedLink.current = undefined;
+        clearedBlock.current = undefined;
+        const erased = ast && rendered && (!text || text === '[[') ? textRange(ast, start, end) : undefined;
+        if (separators && text) insertedColumns.current.set(element, separators);
+        const inserted = insertedColumns.current.get(element);
+        if (!text && cell !== undefined && !separators && inserted && input instanceof InputEvent && input.inputType === 'historyUndo'
+            && original.slice(start - inserted.length, start) === inserted && /^[ \t]*\|?[ \t]*(?:[\r\n]|$)/.test(original.slice(end))) {
+          // Native undo removes the cell text. Remove only the separators created
+          // by that input, and only while no later column depends on them.
+          update(original.slice(0, start - inserted.length) + original.slice(end));
+          clearedLink.current = { start: start - inserted.length, end: start - inserted.length, gap: inserted };
+        } else if (!text && erased) {
+          const block = erased.path[0];
+          if (erased.index === 1 && block?.type === 'paragraph' && block.children.length === 1) {
+            clearedBlock.current = ast?.children.indexOf(block);
+          }
+          clearedLink.current = replacementLink(original, erased);
+          update(clearText(original, erased));
+        } else if (!text && !rendered) {
+          if (blank && start < end) clearedLink.current = { start, end };
+          update(original);
+        } else update(original.slice(0, start) + gap + replacement + original.slice(end));
         selection.current = undefined;
         const caret = selectionOffsets(event.currentTarget)?.end ?? text.length;
         if (caret >= 2 && text.slice(caret - 2, caret) === '[[' && event.nativeEvent instanceof InputEvent
             && !event.nativeEvent.isComposing && event.nativeEvent.inputType === 'insertText') {
-          const end = start + gap.length + leafOffset(element, replacement, caret);
-          link({ start: end - 2, end });
+          const cursor = start + gap.length + leafOffset(element, replacement, caret);
+          link(erased ? replacementLink(original, erased) : { start: cursor - 2, end: cursor });
         }
       }}
       onBlur={event => {
         // Give React back the DOM it rendered. A pasted link or trailing break may
         // leave this parsed leaf unchanged, so React would skip replacing its text.
         const element = event.currentTarget;
+        const removed = clearedBlock.current;
+        if (ast && removed !== undefined && removed >= 0) {
+          setBlockKeys(ast.children.map((_, i) => blockKey(i)).filter((_, i) => i !== removed));
+        }
+        clearedBlock.current = undefined;
+        clearedLink.current = undefined;
         if (element.textContent !== rendered) {
           // Native undo commands retain the text node that received the edit.
           const child = element.firstChild;
@@ -315,19 +363,8 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         const at = start + Number(raw.startsWith('|')) + Math.floor(padding / 2);
         return leaf(at, at, { cell: '' });
       }
-      // If a row omits its outer pipes, keep the first and last cells distinct
-      // when their only content is removed. This also preserves the header width.
-      if (cell.children.length > 1) return cell.children.map((child, i) => <Fragment key={i}>{render(child, true)}</Fragment>);
-      const only = cell.children[0]!;
-      const from = only.position?.start.offset;
-      const to = only.position?.end.offset;
-      let empty: EmptyEdit | undefined;
-      if (from !== undefined && to !== undefined) {
-        const leading = column === 0 && !raw.startsWith('|');
-        const trailing = column === row.children.length - 1 && !original.slice(to, end).includes('|');
-        if (leading || trailing) empty = { start: from, end: to, leading, trailing };
-      }
-      return render(only, true, empty);
+      if (cell.children.length === 1) return render(cell.children[0]!, true);
+      return cell.children.map((child, i) => <Fragment key={i}>{render(child, true)}</Fragment>);
     }
 
     const last = row.children.at(-1);
@@ -344,27 +381,34 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     return leaf(at, at, { cell: '', separators });
   }
 
-  function render(node: MarkdownNode, inCell = false, empty?: EmptyEdit): ReactNode {
+  function render(node: MarkdownNode, inCell = false, taskBody = false): ReactNode {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return null;
     const raw = original.slice(start, end);
-    const children = (onClear?: EmptyEdit) => 'children' in node && node.children.map((child, i) =>
-      <Fragment key={i}>{render(child, inCell, node.children.length === 1 ? onClear : undefined)}</Fragment>);
+    const children = () => 'children' in node && node.children.map((child, i) =>
+      <Fragment key={i}>{render(child, inCell, node.type === 'listItem' && typeof node.checked === 'boolean' && i === 0)}</Fragment>);
     const fallback = (content: ReactNode) => <button type="button" disabled={busy}
       className="visual-fragment max-w-full text-left" title={t('visual.editSource')}
       onClick={() => source(start, end)}>{content}</button>;
     switch (node.type) {
-      case 'paragraph': return <p>{children()}</p>;
-      case 'heading': return createElement('h' + node.depth, {}, children());
+      case 'paragraph': return <p>{taskBody && raw.trim() === emptyTask
+        ? leaf(start, end, { blank: true }) : children()}</p>;
+      case 'heading': {
+        if (node.children.length) return createElement('h' + node.depth, {}, children());
+        const prefix = /^#+[ \t]*/.exec(raw)?.[0] ?? '';
+        // Keep the space before optional closing hashes, even for an empty "## ##".
+        const at = start + prefix.length - Number(raw[prefix.length] === '#');
+        return createElement('h' + node.depth, {}, leaf(at, at, { blank: true, separators: original[at - 1] === '#' ? ' ' : '' }));
+      }
       case 'text':
-        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, { cell: node.value, empty });
-        return node.value === raw ? leaf(start, end, { empty }) : fallback(node.value);
+        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, { cell: node.value });
+        return node.value === raw ? leaf(start, end) : fallback(node.value);
       case 'strong':
       case 'emphasis':
       case 'delete': {
         const tag = node.type === 'strong' ? 'strong' : node.type === 'emphasis' ? 'em' : 'del';
-        return createElement(tag, {}, children(empty ?? { start, end }));
+        return createElement(tag, {}, children());
       }
       case 'break': return <br />;
       case 'thematicBreak': return <hr />;
@@ -428,7 +472,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     </div>
     {hint && <p role="status" className="mb-3 text-sm text-muted">{t('visual.selection')}</p>}
     <div ref={editor} role="region" aria-label={t('visual.body')} className="markdown min-h-[45vh]">
-      {ast.children.map((node, i) => <Fragment key={i}>{render(node)}</Fragment>)}
+      {ast.children.map((node, i) => <Fragment key={blockKey(i)}>{render(node)}</Fragment>)}
       <p className="visual-last">{leaf(original.length, original.length, { append: original.length > 0 })}</p>
     </div>
   </>;

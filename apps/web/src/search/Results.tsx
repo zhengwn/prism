@@ -9,6 +9,7 @@ type Props = {
   request: SearchRequest;
   expired: () => void;
   choose?: (item: SearchHit) => void;
+  onRetry?: () => void;
 };
 
 type Failure = 'failed' | 'missing' | 'invalid' | 'cursor_changed' | 'limited';
@@ -77,7 +78,7 @@ function Result({ hit, query, choose }: { hit: SearchHit; query: string; choose:
   </div>;
 }
 
-export function Results({ request, expired, choose }: Props) {
+export function Results({ request, expired, choose, onRetry }: Props) {
   const { t } = useLanguage();
   const [data, setData] = useState<SearchResults>();
   const [failure, setFailure] = useState<Failure>();
@@ -139,6 +140,7 @@ export function Results({ request, expired, choose }: Props) {
     {failure ? <p role="alert" className="my-4 text-warning">
       {t('search.' + failure)}{' '}
       <button type="button" className="text-accent underline" onClick={() => {
+        onRetry?.();
         setLoad(data ? { ...load } : {});
         setFailure(undefined);
       }}>{t(failure === 'cursor_changed' ? 'search.restart' : 'auth.retry')}</button>

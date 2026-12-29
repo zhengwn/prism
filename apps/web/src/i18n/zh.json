@@ -252,6 +252,11 @@
       "root": "移除文档范围",
       "related": "移除关联对象"
     },
+    "titleUnavailable": "暂时无法读取标题",
+    "retryTitle": {
+      "root": "重试读取文档范围标题",
+      "related": "重试读取关联对象标题"
+    },
     "close": "关闭选择窗口",
     "findTarget": "按关键词查找条目",
     "options": "可选条目",

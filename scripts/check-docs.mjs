@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 
-const read = file => readFileSync(file, 'utf8');
+const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const json = file => JSON.parse(read(file));
 const version = json('package.json').version;
 for (const obsolete of ['package-lock.json', 'python/uv.lock']) {

@@ -8,7 +8,7 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) fixes table editing, search and revision comparison. You can now fill empty cells even in Markdown tables without outer pipes. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md) and [local tests before the merge](PLAN-1.0.0.md#编辑检索和恢复回归). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) fixes cursor placement after clearing a paragraph and undo in tables. If a title in a search filter fails to load, you can retry without losing the results you already loaded. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md) and [local tests before the merge](PLAN-1.0.0.md#连续编辑与搜索重试). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 
