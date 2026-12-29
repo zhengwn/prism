@@ -236,6 +236,9 @@ test.each([
   'DROP VIEW live_documents',
   'DROP TRIGGER agent_root_permission',
   'ALTER TABLE tree_requests RENAME COLUMN result TO unusable',
+  'ALTER TABLE owner_code ADD COLUMN legacy INTEGER',
+  'ALTER TABLE documents ADD COLUMN legacy TEXT NOT NULL',
+  'ALTER TABLE schema_migrations DROP COLUMN applied_at',
 ])('a copy with valid SQLite pages but incomplete service schema cannot become a recovery point: %s', damage => {
   const { data, archive, db, scratch, root } = fixture();
   db.exec(damage);
@@ -253,17 +256,77 @@ test.each([
   expect(fs.readdirSync(scratch)).toEqual([]);
 });
 
-test('an upgrade rolls back if the result lacks a required object, preserving its pre-upgrade snapshot', () => {
-  const { data, db, scratch } = fixture();
+test.each(['DROP TABLE tree_requests', 'ALTER TABLE owner_code ADD COLUMN legacy INTEGER'])(
+  'an upgrade rolls back an unusable result and preserves its pre-upgrade snapshot: %s', damage => {
+    const { data, db, scratch } = fixture();
+    schemaFifteen(db);
+    db.exec(damage);
+    expect(() => upgradeStorage(data)).toThrow();
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
+    expect(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version).toBe(15);
+    const backups = join(data, 'backups');
+    const dirs = fs.readdirSync(backups);
+    expect(dirs).toHaveLength(1);
+    expect(rehearseBackup(join(backups, dirs[0]!), scratch).schema).toBe(15);
+  },
+);
+
+test('local extensions do not change the layout of service tables', () => {
+  const { data, db, scratch, root } = fixture();
+  db.exec('CREATE TABLE local_notes (value TEXT); CREATE INDEX local_titles ON revisions(title)');
+  const saved = createCheckedBackup(data, scratch);
+  const target = join(root, 'restored');
+  restoreStorage(saved, target);
+  const restored = openStorage(target, { create: false });
+  try {
+    restored.auth.issue('recover', 'digest', 123);
+    expect(restored.auth.accepts('recover', 'digest', 1)).toBe(true);
+  } finally {
+    restored.close();
+  }
+});
+
+test('manual and pre-upgrade backups return reusable physical paths through a linked backup root', () => {
+  const { data, db, scratch, root, archive } = fixture();
+  const alias = join(data, 'backups');
+  fs.symlinkSync(archive, alias);
+  const current = backupStorage(data, join(alias, 'nested'));
+  expect(current).toBe(fs.realpathSync.native(current));
+  expect(rehearseBackup(current, scratch).schema).toBe(16);
+  restoreStorage(current, join(root, 'recovered'));
   schemaFifteen(db);
-  db.exec('DROP TABLE tree_requests');
-  expect(() => upgradeStorage(data)).toThrow();
-  expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-  expect(db.prepare('SELECT max(version) AS version FROM schema_migrations').get()?.version).toBe(15);
-  const backups = join(data, 'backups');
-  const dirs = fs.readdirSync(backups);
-  expect(dirs).toHaveLength(1);
-  expect(rehearseBackup(join(backups, dirs[0]!), scratch).schema).toBe(15);
+  const prior = upgradeStorage(data)!;
+  expect(prior).toBe(fs.realpathSync.native(prior));
+  expect(rehearseBackup(prior, scratch).schema).toBe(15);
+  restoreStorage(prior, join(root, 'prior'));
+  expect(inspectStorage(join(root, 'prior'), scratch).schema).toBe(15);
+});
+
+test('a different snapshot cannot be used as a restore, backup or scratch directory', () => {
+  const { data, root, archive } = fixture();
+  const source = backupStorage(data, archive);
+  const other = createCheckedBackup(data, archive);
+  const before = fs.readdirSync(other);
+  const alias = join(root, 'backup-link');
+  fs.symlinkSync(other, alias);
+  failure('backup', () => restoreStorage(source, join(other, 'new')));
+  failure('backup', () => backupStorage(data, join(alias, 'new', 'nested')));
+  failure('backup', () => createCheckedBackup(data, other));
+  failure('backup', () => rehearseBackup(source, other));
+  failure('backup', () => inspectStorage(data, other));
+  expect(fs.readdirSync(other)).toEqual(before);
+  expect(rehearseBackup(other).schema).toBe(16);
+});
+
+test('a malformed 65-byte checksum is rejected consistently with the Ubuntu restore kit', () => {
+  const { data, root, scratch } = fixture();
+  const source = backupStorage(data);
+  const file = join(source, 'sha256');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').trimEnd() + ' ');
+  failure('backup', () => rehearseBackup(source, scratch));
+  const target = join(root, 'failed');
+  expect(() => restoreStorage(source, target)).toThrow(/checksum/);
+  expect(fs.existsSync(join(target, 'prism.db'))).toBe(false);
 });
 
 test('manual recovery keeps the snapshot tree read-only and requires a separate real directory', () => {
@@ -350,3 +413,35 @@ test('space failures from restore and attachment writes are redacted and incompl
   expect(fs.readdirSync(archive)).toEqual([basename(folder)]);
   expect(fs.readdirSync(scratch)).toEqual([]);
 });
+
+test.each(['missing owner library', 'missing middle template version', 'unreadable request receipt'])(
+  'a manual diagnostic snapshot cannot become a recovery point: %s', damage => {
+    const { data, root, archive, scratch, db, docs } = fixture();
+    if (damage === 'missing owner library') {
+      expect(db.prepare('DELETE FROM libraries WHERE owner_id=?').run(owner).changes).toBe(1);
+    } else {
+      const template = { name: 'Report', markdown: 'Draft' };
+      const first = docs.templates.write(owner, null, { ...stamp(), ...template });
+      const second = stamp(1);
+      docs.templates.write(owner, first.id, { ...second, ...template, markdown: 'Review' });
+      docs.templates.write(owner, first.id, { ...stamp(2), ...template, markdown: 'Final' });
+      expect(inspectStorage(data, scratch).schema).toBe(16);
+      if (damage === 'missing middle template version') {
+        expect(db.prepare('DELETE FROM template_versions WHERE id=? AND version=2').run(first.id).changes).toBe(1);
+      } else {
+        expect(db.prepare("UPDATE tree_requests SET result='{' WHERE request_id=?").run(second.requestId).changes).toBe(1);
+      }
+    }
+    expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    const saved = backupStorage(data, archive);
+    failure('database', () => inspectStorage(data, scratch));
+    failure('database', () => createCheckedBackup(data, archive));
+    failure('database', () => rehearseBackup(saved, scratch));
+    const target = join(root, 'failed');
+    expect(() => restoreStorage(saved, target)).toThrow();
+    expect(fs.existsSync(join(target, 'prism.db'))).toBe(false);
+    expect(fs.readdirSync(archive)).toEqual([basename(saved)]);
+    expect(fs.readdirSync(scratch)).toEqual([]);
+  },
+);

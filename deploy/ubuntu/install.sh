@@ -225,9 +225,11 @@ wizard() {
     config=$target/compose.yaml
     existing=no
     approved_config=''
-    if [ ! -e "$config" ] && [ -f "$target/.compose.pending" ] &&
-        docker volume inspect "${project}_verification-data" >/dev/null 2>&1; then
-        config=$target/.compose.pending
+    if [ ! -e "$config" ] && [ -f "$target/.compose.pending" ]; then
+        volumes=$(docker volume ls --format '{{.Name}}') || fail '无法核对 Docker 数据卷，请稍后重试。'
+        if printf '%s\n' "$volumes" | grep -Fxq "${project}_verification-data"; then
+            config=$target/.compose.pending
+        fi
     fi
     if [ -e "$config" ] || [ -L "$config" ]; then
         [ -f "$config" ] && [ ! -L "$config" ] || fail '已有配置文件无效。'
