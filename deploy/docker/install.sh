@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        c05de0fe057f6a550876382061cb73471ccdeb6e0a0ab5b86dffcba5eacbca15|\
+        3b722b8161d3ba12655ff50f1ee5ae4f7ed8527284270a871a39698c0aff7500) echo 74a5e3e ;;
         a7af423cd31b8de2f4395fccb47e3591d1dccbb5cc2bfabdbc0ac2bd2c335823|\
         2bde3b874bccdd1b353e7a7c450c9fc37cb50fd099e3af6134272d041a3cfa32) echo ed355d0 ;;
         0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b|\
@@ -26,8 +28,23 @@ previous_build() {
 
 previous_steps() {
     say "Prism: 原目录是 $tag 的构建 $1，安装包校验通过。此安装器不会升级或启动旧构建，请保留原目录和卷。"
-    if [ -e .restore-pending ] || [ -L .restore-pending ]; then
-        say '恢复尚未完成。请保留恢复标记和原快照，按原目录 README.md 的“恢复中断”说明继续。'
+    if [ -L .restore-pending ] || { [ -e .restore-pending ] && [ ! -d .restore-pending ]; }; then
+        say '恢复标记异常。请保留原目录和快照，核对备份后再处理。'
+    elif [ -d .restore-pending ]; then
+        say '恢复尚未完成。请保留恢复标记和原快照，用原安装账号执行。无需重新下载安装器。' \
+            '请将示例路径换成原快照目录的绝对路径。'
+        if regular_file compose.yaml && [ ! -e .compose.pending ] && [ ! -L .compose.pending ]; then
+            say '核对已保存的配置后，按原配置继续恢复：' \
+                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径"'
+        elif [ ! -e compose.yaml ] && [ ! -L compose.yaml ] && [ ! -L .compose.pending ] &&
+            { [ ! -e .compose.pending ] || regular_file .compose.pending; }; then
+            say '请将末尾占位符替换为上次的完整部署参数，核对入口、端口、证书、MCP 和 OAuth 设置。' \
+                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径" 原部署参数' \
+                '不要传入 --interactive、--non-interactive 或重复填写 --restore。' \
+                '仅在原来使用默认本机 Web 时省略部署参数。无法确认原配置时请先停止。'
+        else
+            say '配置文件状态异常。请先核对原配置和数据卷，勿删除恢复标记。'
+        fi
     elif [ -e .compose.pending ] || [ -L .compose.pending ] || ! regular_file compose.yaml; then
         say '未找到完整的部署配置。请按原目录 README.md 核对安装进度，若已有数据卷请先找回原配置。'
     else
@@ -214,12 +231,26 @@ menu_state() (
     stat -c '%d:%i' "$target" || exit 1
     for name in compose.yaml .compose.pending .restore-pending; do
         if [ -e "$target/$name" ] || [ -L "$target/$name" ]; then
-            printf 'saved:%s ' "$name"
-            stat -c '%d:%i:%s:%y:%z' "$target/$name" || exit 1
+            metadata=$(stat -c '%d:%i:%s:%Y:%Z' "$target/$name") || exit 1
+            # An in-place edit can leave every field unchanged within one
+            # second. Require ctime to predate the prompt, even on coarse stat.
+            if [ "$#" -gt 0 ] && ! [ "${metadata##*:}" -lt "$1" ]; then exit 2; fi
+            printf 'saved:%s %s\n' "$name" "$metadata"
         fi
     done
 )
+capture_menu() {
+    # Sample the clock before stat. Retry a recent change just once. A
+    # continuously changing deployment must still allow check-only and quit.
+    before=$(date +%s) || return 1
+    initial_menu=$(menu_state "$before") && return 0
+    [ "$?" = 2 ] || return 1
+    sleep 1 || return 1
+    before=$(date +%s) || return 1
+    initial_menu=$(menu_state "$before")
+}
 menu_unchanged() {
+    [ "$initial_menu" != unavailable ] || fail '无法确认首屏状态，请等其他操作结束并核对目录权限后重跑向导。'
     current=$(menu_state) || fail '无法核对安装目录，请检查权限后重跑向导。'
     [ "$current" = "$initial_menu" ] || fail '配置或恢复状态已变化，请重新运行向导核对。'
 }
@@ -289,7 +320,7 @@ start_menu() {
     say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
         '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
     entry=''
-    initial_menu=$(menu_state 2>/dev/null) || initial_menu=unavailable
+    capture_menu 2>/dev/null || initial_menu=unavailable
     case "$initial_menu" in
         unavailable) say '' '暂时无法核对安装目录。' ;;
         *saved:*) say '' '检测到已有安装或未完成的操作' ;;
@@ -651,10 +682,8 @@ host_tools() {
         sha256sum --check --strict --status - 2>/dev/null ||
         fail 'sha256sum 需要 --check --strict --status。请在 PATH 中优先使用 GNU coreutils，部分 BusyBox 版本不支持。'
     stat -c %h /dev/null 2>/dev/null | grep -Eq '^[0-9]+$' &&
-        stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' &&
-        stat -c '%d:%i' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+$' &&
-        stat -c '%d:%i:%s:%y:%z' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+:[0-9]+:[^%?]+:[^%?]+$' ||
-        fail 'stat -c 需支持文件权限、链接数、设备号、inode、大小及修改和变更时间。请使用 GNU coreutils。'
+        stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' ||
+        fail '需要支持 stat -c %h 和 %a 的工具。请使用 GNU coreutils。'
     [ "$(realpath -e / 2>/dev/null)" = / ] || fail '需要 realpath -e。请使用 GNU coreutils。'
     mv -Tn --help >/dev/null 2>&1 || fail '需要 mv -Tn 防止覆盖已有目录。请使用 GNU coreutils。'
     find /dev/null -mindepth 0 -maxdepth 0 -exec true {} + >/dev/null 2>&1 ||
@@ -681,13 +710,19 @@ docker_host() {
 
 check_environment() {
     host_tools
+    if [ "$1" = wizard ]; then
+        stat -c '%d:%i' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+$' &&
+            stat -c '%d:%i:%s:%Y:%Z' /dev/null 2>/dev/null | grep -Eq '^[0-9]+(:[0-9]+){4}$' ||
+            fail '向导需要 stat -c 支持设备号、inode、大小及修改和变更时间。请使用 GNU coreutils。'
+        date +%s 2>/dev/null | grep -Eq '^[0-9]+$' || fail '向导需要支持 date +%s 的工具。请使用 GNU coreutils。'
+    fi
     docker_host
     case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
     [ -d "$HOME" ] && [ -w "$HOME" ] && [ -x "$HOME" ] || fail '请用对 HOME 目录有写入和进入权限的安装账号运行。'
 }
 
 check_only() {
-    check_environment
+    check_environment wizard
     say "环境自检通过  ·  本机 Docker $platform  ·  Compose 支持 up --wait-timeout" \
         '安装工具和 HOME 目录权限检查通过。未检查网络、证书、端口和现有部署，未下载或安装。'
     exit 0
@@ -738,7 +773,7 @@ main() {
         # A detached job may still inherit terminal outputs.
         invocation=unattended
     fi
-    check_environment
+    check_environment "$invocation"
     case "$platform" in
         linux/amd64)
             arch=amd64

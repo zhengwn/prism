@@ -152,7 +152,7 @@ function fixture(session = 'anonymous', build: 'current' | 'previous' = 'current
       %h) exec /usr/bin/stat -f %l "$3" ;;
       %a) exec /usr/bin/stat -f %Lp "$3" ;;
       %d:%i) exec /usr/bin/stat -f '%d:%i' "$3" ;;
-      %d:%i:%s:%y:%z) exec /usr/bin/stat -f '%d:%i:%z:%Fm:%Fc' "$3" ;;
+      %d:%i:%s:%Y:%Z) exec /usr/bin/stat -f '%d:%i:%z:%m:%c' "$3" ;;
       *) exit 1 ;;
     esac`);
     tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
@@ -294,6 +294,46 @@ test.each(['menu-created', 'menu-replaced', 'menu-removed', 'menu-bound'])(
     expect(readdirSync(home)).toEqual([basename(cwd)]);
   });
 
+test('a same-size edit during the first prompt is detected even with whole-second file times', () => {
+  const { kit, tool } = fixture();
+  const { home, cwd, wizard } = kit();
+  const file = join(cwd, 'compose.yaml');
+  writeFileSync(file, JSON.stringify({
+    mode: 'local', origin: 'http://127.0.0.1:18788', mcp: 'false', oauth: 'false',
+  }, null, 4));
+  // A file just saved in second 100. A new write in the same second would
+  // produce identical metadata. Only waiting advances this simulated clock.
+  tool('date', 'if [ -f "$STATE/tick" ]; then echo 101; else echo 100; fi');
+  tool('sleep', 'test "$1" = 1 && touch "$STATE/tick"');
+  tool('stat', `case "$2" in
+    %h) echo 1 ;; %a) echo 600 ;; %d:%i) echo 1:2 ;;
+    *) stamp=100
+       if [ -f "$KIT/edited" ] && [ -f "$STATE/tick" ]; then stamp=101; fi
+       echo "1:3:120:$stamp:$stamp" ;;
+  esac`);
+  const result = wizard(['1'], [], 'menu-in-place');
+  expect(readFileSync(file, 'utf8')).toContain('18789');
+  expect(result.stdout).toContain('配置或恢复状态已变化');
+  expect(result.stdout).not.toContain('按原配置继续');
+  expect(result.calls).not.toMatch(/volume | up -d|owner\.js setup/);
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('a clock behind the configuration blocks deployment but never blocks check-only or quit', () => {
+  const { state, kit, tool } = fixture();
+  const { home, cwd, wizard } = kit();
+  writeFileSync(join(cwd, 'compose.yaml'), 'saved');
+  tool('date', 'echo 100');
+  tool('sleep', 'echo tick >> "$STATE/waits"');
+  const blocked = wizard(['1'], [], 'clock');
+  expect(blocked.stdout).toContain('无法确认首屏状态');
+  expect(blocked.calls).not.toMatch(/volume |image |load | up -d/);
+  expect(readFileSync(join(state, 'waits'), 'utf8')).toBe('tick\n');
+  expect(wizard(['5']).stdout).toContain('环境自检通过');
+  expect(wizard(['q']).calls).toBe('');
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
 test('a pending configuration committed during the volume lookup invalidates the first choice', () => {
   const { kit, tool } = fixture();
   const { home, cwd, wizard } = kit();
@@ -322,8 +362,16 @@ test('a verified previous build explains how to manage the original installation
   mkdirSync(join(cwd, '.restore-pending'));
   const pending = wizard(['1'], [], 'previous');
   expect(pending.stdout).toContain('原快照');
-  expect(pending.stdout).toContain('README.md');
-  expect(pending.stdout).not.toContain('sh prism.sh up');
+  expect(pending.stdout).toContain('sh prism.sh up --restore');
+  expect(pending.stdout).not.toContain('sh prism.sh status');
+  expect(pending.stdout).not.toContain('sh prism.sh up 启动');
+  expect(pending.calls).not.toMatch(/volume |image |load | up -d/);
+  rmSync(join(cwd, 'compose.yaml'));
+  const unconfigured = wizard(['1'], [], 'previous');
+  expect(unconfigured.stdout).toContain('sh prism.sh up --restore');
+  expect(unconfigured.stdout).toContain('完整部署参数');
+  expect(unconfigured.stdout).toContain('不要传入 --interactive、--non-interactive');
+  expect(unconfigured.stdout).not.toContain('sh prism.sh status');
   const unattended = run(['install', '--non-interactive'], 'previous');
   expect(unattended.stderr).toContain('57dccc4');
   expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
@@ -354,6 +402,17 @@ test('preflight explains when stat cannot report the metadata used by the first 
     expect(output).toMatch(/stat -c.*GNU coreutils/);
   }
   expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('scripted installs only need basic stat fields even when menu probes would fail', { timeout: 15_000 }, () => {
+  const { kit, tool } = fixture();
+  const { run, wizard, compose } = kit();
+  tool('stat', 'case "$2" in %h) echo 1 ;; %a) echo 600 ;; *) exit 1 ;; esac');
+  tool('date', 'exit 1');
+  expect(run(['install', '--non-interactive', '--port', '19888']).calls).toContain(' up -d');
+  expect(wizard([], ['--port', '19888']).calls).toContain(' up -d');
+  expect(compose()['x-prism'].publicPort).toBe('19888');
+  expect(wizard(['1'], [], 'stat').stdout).toContain('stat -c');
 });
 
 test('a concurrent deployment between confirmation and lock acquisition blocks startup', () => {
