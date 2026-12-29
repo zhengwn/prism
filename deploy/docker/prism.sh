@@ -71,7 +71,12 @@ has_data_volume() {
     # A failed inspect can also mean the daemon is temporarily unavailable.
     # Only an actual listing can establish that this is a new installation.
     volumes=$(docker volume ls --format '{{.Name}}') || fail '无法核对 Docker 数据卷，请稍后重试。'
-    printf '%s\n' "$volumes" | grep -Fxq "$volume"
+    # This function is called in conditionals, where set -e cannot protect
+    # us. Only grep's explicit "no match" may authorize the no-volume path.
+    printf '%s\n' "$volumes" | grep -Fxq "$volume" || {
+        [ "$?" -eq 1 ] || fail '无法核对 Docker 数据卷，请检查 grep 是否支持 -Fxq 后重试。'
+        return 1
+    }
 }
 verify_certs() {
     [ -n "$1" ] || return 0

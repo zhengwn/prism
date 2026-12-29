@@ -342,6 +342,40 @@ test.each(['skew', 'rollback'])('a same-second edit with clock %s invalidates th
   expect(readdirSync(home)).toEqual([basename(cwd)]);
 });
 
+test.each([
+  ['before bundle verification', '100 120 110 110'],
+  ['before showing the configuration', '100 100 120 110'],
+])('the wizard rejects a partial clock rollback %s', (_, seconds) => {
+  const { kit, tool } = fixture();
+  const { home, cwd, wizard } = kit();
+  // No saved files, so the four reads are capture, preflight and both rechecks.
+  tool('date', `echo read >> "$STATE/times"
+    set -- ${seconds}
+    shift $(( $(wc -l < "$STATE/times") - 1 ))
+    echo "$1"`);
+  const result = wizard(['1', 'q'], [], 'rollback');
+  expect(result.stdout).toContain('时钟回拨');
+  expect(result.stdout).not.toContain('本机 Web 端口');
+  expect(result.calls).not.toMatch(/volume |image |load | up -d/);
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('automatic resampling keeps the prior clock, explicit retry and check-only start fresh', () => {
+  const { state, kit, tool } = fixture();
+  const { cwd, wizard } = kit();
+  writeFileSync(join(cwd, 'compose.yaml'), 'saved');
+  tool('stat', 'case "$2" in %h) echo 1 ;; %a) echo 600 ;; %d:%i) echo 1:2 ;; %y:%z) exit 1 ;; *) echo 1:2:5:90:90 ;; esac');
+  tool('sleep', 'touch "$STATE/tick"');
+  tool('date', 'if [ -e "$STATE/tick" ]; then echo 100; else echo 120; fi');
+  const retry = wizard(['r', 'q']);
+  expect(retry.stdout).toMatch(/重新检查.*1\) 核对已有配置或恢复进度/s);
+  expect(retry.calls).toBe('');
+  rmSync(join(state, 'tick'));
+  const check = wizard(['5']);
+  expect(check.stdout).toMatch(/重新检查.*环境自检通过/s);
+  expect(check.calls).not.toMatch(/volume |image |load | up -d/);
+});
+
 test('an unavailable menu offers a genuine retry, check-only and quit', { timeout: 10_000 }, () => {
   const { state, kit, tool } = fixture();
   const { home, cwd, wizard } = kit();
@@ -899,6 +933,37 @@ test('explicitly archiving a pending configuration allows a new port without los
     expect(compose().services.prism.ports).toEqual(['127.0.0.1:19889:8787']);
     expect(run(['archive-pending'], 'blocked').stderr).toContain('已有卷或配置');
   });
+
+test.each([2, 127])('a volume name lookup error (%i) preserves the pending deployment', { timeout: 20_000 }, code => {
+  const { state, kit, tool } = fixture();
+  const { cwd, volume, run, wizard } = kit();
+  const source = savedSnapshot(state);
+  run(['up', '--restore', source, '--port', '19888'], 'lost-reply');
+  const pending = join(cwd, '.compose.pending');
+  const saved = readFileSync(pending, 'utf8');
+  const marker = join(cwd, '.restore-pending');
+  const binding = readdirSync(marker);
+  expect(existsSync(volume)).toBe(true);
+  tool('grep', `if [ "$FAIL" = lookup ] && [ "$1" = -Fxq ] && [ "$2" = "${basename(volume)}" ]; then
+      cat > "$STATE/listing"
+      exit ${code}
+    fi
+    PATH=/usr/bin:/bin exec grep "$@"`);
+  for (const command of ['archive-pending', 'cancel-restore', 'up', 'wizard']) {
+    const result = command === 'wizard' ? wizard(['1'], [], 'lookup') : run([command], 'lookup');
+    const output = result.stdout + result.stderr;
+    expect(output).toContain('无法核对 Docker 数据卷');
+    expect(output).not.toMatch(/数据卷尚未创建|原配置已保存在|已取消首次恢复/);
+    expect(readFileSync(join(state, 'listing'), 'utf8').split('\n')).toContain(basename(volume));
+    expect(result.calls).not.toMatch(/volume create|volume rm| up -d| restore \/snapshot /);
+    expect(readFileSync(pending, 'utf8')).toBe(saved);
+    expect(readdirSync(marker)).toEqual(binding);
+    expect(existsSync(join(cwd, 'compose.yaml'))).toBe(false);
+    expect(readdirSync(cwd).some(name => name.startsWith('.pending-saved.'))).toBe(false);
+  }
+  expect(run(['up', '--restore', source]).calls).toContain(' up -d');
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(saved);
+});
 
 test('an unpublished configuration resumes only with the rehearsed snapshot, even at a new path', { timeout: 20_000 }, () => {
   const { state, kit } = fixture();
