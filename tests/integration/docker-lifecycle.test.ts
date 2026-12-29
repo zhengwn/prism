@@ -141,6 +141,7 @@ const previousManifests = {
   '494c004': '1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde',
   'cd8768b': '28e81a03df7a5b1ce64c6f3e7150d441172e51a1d52007330469ca775a845306',
   '4615e11': 'ad2261c1a85e8dac01de6009eb03ad87ad77e593a9cc4053b5a3c56116b4eb28',
+  'bec1a73': '1261fe8e3dd6098fe5eef9d6dd981e6104eeea670b610e79eb21037f2c27fa87',
 };
 
 function fixture(session = 'anonymous', build: 'current' | keyof typeof previousManifests = 'current') {
@@ -457,7 +458,7 @@ test('a verified previous build explains how to manage the original installation
   expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
 });
 
-test.each(['494c004', 'cd8768b', '4615e11'] as const)(
+test.each(['494c004', 'cd8768b', '4615e11', 'bec1a73'] as const)(
   'after archive-pending the new installer points to the matching wizard or the original manager (%s)',
   { timeout: 20_000 }, build => {
     const { state, kit } = fixture('anonymous', build);
@@ -484,11 +485,21 @@ test.each(['494c004', 'cd8768b', '4615e11'] as const)(
     expect(existsSync(marker)).toBe(false);
   });
 
+function restoreExamples(guide: string) {
+  return [...guide.replaceAll('\r\n', '\n').matchAll(/^```sh\n([\s\S]*?)\n```$/gm)]
+    .map(match => match[1]!).filter(code => code.includes('sh prism.sh up --restore'));
+}
+
+test('LF and CRLF copies of the deployment guide yield the same restore commands', () => {
+  const guide = readFileSync('docs/DEPLOY-VERIFY.md', 'utf8').replaceAll('\r\n', '\n');
+  const commands = restoreExamples(guide);
+  expect(commands.length).toBeGreaterThan(0);
+  expect(restoreExamples(guide.replaceAll('\n', '\r\n'))).toEqual(commands);
+});
+
 test.each(['/bin/sh', '/bin/zsh'].filter(existsSync))(
   'pasted restore examples preserve a quoted snapshot path through %s', { timeout: 30_000 }, shell => {
-    const guide = readFileSync('docs/DEPLOY-VERIFY.md', 'utf8');
-    const examples = [...guide.matchAll(/^```sh\n([\s\S]*?)\n```$/gm)]
-      .map(match => match[1]!).filter(code => code.includes('sh prism.sh up --restore'));
+    const examples = restoreExamples(readFileSync('docs/DEPLOY-VERIFY.md', 'utf8'));
     for (const configured of [true, false]) {
       const { state, kit } = fixture('anonymous', '4615e11');
       const { home, cwd, env, wizard, run, compose } = kit();

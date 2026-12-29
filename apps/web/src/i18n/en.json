@@ -252,6 +252,11 @@
       "root": "Remove document scope",
       "related": "Remove related item"
     },
+    "titleUnavailable": "Could not load the title.",
+    "retryTitle": {
+      "root": "Retry loading the document scope title",
+      "related": "Retry loading the related item title"
+    },
     "close": "Close picker",
     "findTarget": "Find an item by keyword",
     "options": "Available items",

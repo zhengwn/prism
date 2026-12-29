@@ -7,6 +7,7 @@ import { useSourceText } from '@/hooks/useSourceText';
 import { Preview } from './Markdown';
 import { RevisionInfo } from './RevisionInfo';
 import { VisualEditor } from './VisualEditor';
+import type { LinkSelection } from './visualText';
 import { LinkPicker } from './LinkPicker';
 import { Metadata, MetadataEditor } from './Metadata';
 import type { ChooseTemplate } from './Templates';
@@ -67,7 +68,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
   const { t } = useLanguage();
   const [mode, setMode] = useState<'visual' | 'source' | 'preview'>('visual');
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [link, setLink] = useState<{ start: number; end: number; gap?: string }>();
+  const [link, setLink] = useState<LinkSelection>();
   const [invalidLink, setInvalidLink] = useState(false);
   const { markdown, title } = draft;
   const tooLarge = new TextEncoder().encode(markdown).length > markdownBytes;
@@ -101,12 +102,15 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
       setLink({ start: end - 2, end });
     }
   });
-  function insertLink(text: string) {
+  function insertLink(caption: string, href: string) {
     if (!link) return;
     setLink(undefined);
+    const { replacement } = link;
+    const label = replacement ? replacement.open + caption + replacement.close : caption;
+    const text = '[' + label + '](' + href + ')';
     let next: string | undefined;
     try {
-      next = insertMarkdownLink(markdown, link, text);
+      next = insertMarkdownLink(replacement?.source ?? markdown, link, text);
     } catch {
       next = undefined;
     }

@@ -23,6 +23,7 @@
 .markdown hr { border-color: var(--line); }
 
 .markdown .visual-text { cursor: text; outline: none; }
+.markdown .visual-blank { display: inline-block; min-width: 4em; min-height: 1.45em; vertical-align: middle; border-bottom: 1px dotted var(--muted); }
 .markdown .visual-text:focus { box-shadow: 0 2px var(--accent); }
 .markdown .visual-fragment { color: var(--muted); border-bottom: 1px dotted var(--line); }
 .markdown .visual-fragment:hover { color: var(--accent); }

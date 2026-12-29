@@ -318,6 +318,27 @@ test('negated current labels do not promote drafts ahead of an explicitly curren
   expect(result.items.every(hit => !hit.historical)).toBe(true);
 });
 
+test('quoted and compound negations stay neutral without hiding a separate current or retired label', async () => {
+  const { add, library } = fixture();
+  const mention = '编写产品手册。';
+  const current = add('产品手册（正式版）');
+  const separate = add('产品手册（非正式版）', '', null, { tags: ['现行'] });
+  const later = add('产品手册（非「现行」，已生效）');
+  const retired = add('产品手册（正式版）', mention, null, { tags: ['已废弃'] });
+  for (const label of ['不是“正式版”', '非「现行」', '并非现行正式版', '不属正式版', '不再属于正式版']) {
+    add('产品手册（' + label + '）', mention);
+  }
+  add('产品手册（内测）', mention, null, { tags: ['非 "现行"'] });
+  add('产品手册（初稿）', mention, null, {
+    properties: [{ name: '状态', state: 'value', value: '不再是『当前有效』' }],
+  });
+  const { items } = await library.discovery.run(owner, { query: '产品手册' });
+  expect(items).toHaveLength(11);
+  expect(items.slice(0, 3).map(hit => hit.id).sort()).toEqual([current.id, separate.id, later.id].sort());
+  expect(items.filter(hit => hit.historical).map(hit => hit.id)).toEqual([retired.id]);
+  expect(items.at(-1)?.id).toBe(retired.id);
+});
+
 test('retired labels are visible but do not penalize a request for that historical status', async () => {
   const { add, root, search } = fixture();
   const former = add('度假制度已废止', '', root.id);

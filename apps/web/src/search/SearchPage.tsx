@@ -31,6 +31,12 @@ function targetRef({ kind, id }: Target): SearchTarget {
   return { kind, id };
 }
 
+// A fresh selection asks for the current title even when the ID has not changed.
+// Keep this separate from the submitted request so retrying a title preserves pagination.
+function refreshTargets(input: SearchInput): SearchInput {
+  return { ...input, root: input.root && targetRef(input.root), related: input.related && targetRef(input.related) };
+}
+
 function parameters(input: SearchInput): SearchRequest {
   const query = input.query.trim();
   const documents = input.kind !== 'source';
@@ -89,27 +95,33 @@ function Selected({ target, mode, clear, expired }: Session & {
   target: Target; mode: Picker; clear: () => void;
 }) {
   const { t } = useLanguage();
-  const [title, setTitle] = useState<string>();
+  const [loaded, setLoaded] = useState<{ target: Target; title?: string }>();
+  const current = loaded?.target === target ? loaded : undefined;
   const document = target.kind === 'document';
   useEffect(() => {
-    if (target.title) return;
+    if (target.title || current) return;
     const controller = new AbortController();
     const request = document ? readOrigin(target.id, controller.signal) : readSource(target.id, undefined, controller.signal);
     void request.then(item => {
-      if (!controller.signal.aborted) setTitle(item.title);
+      if (!controller.signal.aborted) setLoaded({ target, title: item.title });
     }, reason => {
       if (controller.signal.aborted) return;
       if (reason instanceof SourceError && reason.reason === 'expired') expired();
+      else setLoaded({ target });
     });
     return () => controller.abort();
-  }, [document, target, expired]);
+  }, [document, target, current, expired]);
   const Icon = mode === 'root' ? FolderTree : Network;
   return <div className="inline-flex max-w-full items-center gap-2 rounded-lg bg-selected py-1 pl-3 pr-1 text-xs text-accent">
     <Icon size={14} className="shrink-0" />
-    <span className="min-w-0 wrap-anywhere">{t('search.filter.' + mode)}{' · '}
-      <a href={(document ? '#doc/' : '#source/') + target.id} className="font-semibold hover:underline">
-        <bdi>{target.title || title || target.id}</bdi>
-      </a>
+    <span className="min-w-0 wrap-anywhere" aria-live="polite">{t('search.filter.' + mode)}{' · '}
+      {current && !current.title ? <>
+        <span className="text-warning">{t('search.titleUnavailable')}</span>{' '}
+        <button type="button" className="underline" aria-label={t('search.retryTitle.' + mode)}
+          onClick={() => setLoaded(undefined)}>{t('auth.retry')}</button>
+      </> : <a href={(document ? '#doc/' : '#source/') + target.id} className="font-semibold hover:underline">
+        <bdi>{target.title || current?.title || t('pages.loading')}</bdi>
+      </a>}
     </span>
     <button type="button" className="shrink-0 rounded-md p-1 hover:bg-paper"
       aria-label={t('search.clear.' + mode)} onClick={clear}><X size={14} /></button>
@@ -143,12 +155,11 @@ export function SearchPage({ route, previous, remember, expired }: Props) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    setSubmitted(parameters(input));
+    const selection = refreshTargets(input);
+    setInput(selection);
+    setSubmitted(parameters(selection));
     setAttempt(n => n + 1);
-    // Remember filter identities in the workspace. Read their current titles on return.
-    if (!linked) remember({
-      ...input, root: input.root && targetRef(input.root), related: input.related && targetRef(input.related),
-    });
+    if (!linked) remember(selection);
   }
 
   function reset() {
@@ -254,7 +265,7 @@ export function SearchPage({ route, previous, remember, expired }: Props) {
       {input.strict && <p className="text-xs leading-5 text-muted">{t('search.strictHint')}</p>}
       {semantic && <p className="text-xs leading-5 text-muted">{t('search.hybridHint')}</p>}
     </form>
-    {submitted ? <Results key={attempt} request={submitted} expired={expired} /> :
+    {submitted ? <Results key={attempt} request={submitted} expired={expired} onRetry={() => setInput(refreshTargets)} /> :
       !input.strict && <p className="border-t border-line pt-5 text-sm leading-6 text-muted">{t('search.hint')}</p>}
     {picker && <TargetPicker mode={picker} expired={expired} close={() => setPicker(undefined)}
       choose={({ kind, id, title }) => {

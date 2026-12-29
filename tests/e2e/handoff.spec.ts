@@ -86,7 +86,7 @@ async function requiresLogin(browser: Browser, address: string, api: string, pri
 test('the Atlas walkthrough distinguishes an empty project, the first agent note and the full demo', async ({ page, library }) => {
   const { origin, root, author, reader } = library;
   const example = readFileSync('docs/DEPLOY-VERIFY.md', 'utf8').match(/标题为“([^”]+)”，正文为“([^”]+)”/);
-  const demo = readFileSync('README.md', 'utf8').match(/^ +> (只重建前端[^\n]+)/m)?.[1];
+  const demo = readFileSync('README.md', 'utf8').match(/^ +> (只重建前端[^\r\n]+)/m)?.[1];
   const title = example?.[1];
   const body = example?.[2];
   if (!title || !body || !demo) throw new Error('Missing Atlas walkthrough text');

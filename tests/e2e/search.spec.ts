@@ -274,8 +274,71 @@ test('scope and related document titles follow renames on return and same-ID res
   await chooseFilter(page, '选择关联对象', '最终说明');
   await expect(scope).toHaveText('项目丙');
   await expect(relation).toHaveText('最终说明');
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 3, title: '项目丁' });
+  docs.write(owner, related.id, { requestId: randomUUID(), baseVersion: 3, title: '已发布说明' });
   await button(page, '搜索').click();
+  await expect(scope).toHaveText('项目丁');
+  await expect(relation).toHaveText('已发布说明');
   await expect(rows(page).getByRole('heading')).toHaveText(child.title);
+});
+
+test('retrying a missing scope after restore reloads both results and title', async ({ page, library }) => {
+  const { add, docs, owner, url } = library;
+  const root = add('临时项目');
+  const filters = page.getByRole('search');
+  const scope = filters.locator('a[href="#doc/' + root.id + '"]');
+  await page.goto(url + '/#search');
+  await button(page, '筛选条件').click();
+  await chooseFilter(page, '选择文档范围', root.title);
+  await button(page, '搜索').click();
+  await expect(rows(page).getByRole('heading')).toHaveText(root.title);
+  await scope.click();
+  await button(page, '移入回收站').click();
+  await button(page, '确认移入回收站').click();
+  await expect(page).toHaveURL(url + '/#trash');
+  await page.getByRole('link', { name: '全局搜索' }).click();
+  await expect(filters).toContainText('暂时无法读取标题');
+  await expect(filters).not.toContainText(root.id);
+  await expect(results(page).getByRole('alert')).toContainText('指定文档或资料已不可用');
+
+  const { operation, treeVersion, baseVersion, sourceVersion, previewToken } = docs.trash.preview(owner, root.id, 'restore');
+  docs.trash.apply(owner, root.id, { operation, treeVersion, baseVersion, sourceVersion, previewToken, requestId: randomUUID() });
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion, title: '复原项目' });
+  await results(page).getByRole('button', { name: '重试' }).click();
+  await expect(scope).toHaveText('复原项目');
+  await expect(rows(page).getByRole('heading')).toHaveText('复原项目');
+  await expect(filters).not.toContainText('暂时无法读取标题');
+});
+
+test('a related source title recovers independently and on search resubmission', async ({ page, library }) => {
+  const { add, docs, owner, url } = library;
+  const doc = add('项目记录');
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, documentId: doc.id, documentVersion: 1, title: '初版报告', text: '初测',
+  });
+  const detail = url + '/api/v1/sources/' + source.id;
+  const filters = page.getByRole('search');
+  const relation = filters.locator('a[href="#source/' + source.id + '"]');
+  await page.route(detail, route => route.abort());
+  await page.goto(url + '/#search/source/' + source.id);
+  await expect(rows(page).getByRole('heading')).toHaveText(doc.title);
+  await expect(filters).toContainText('暂时无法读取标题');
+  await expect(filters).not.toContainText(source.id);
+  await page.unroute(detail);
+  docs.sources.write(owner, source.id, { requestId: randomUUID(), baseVersion: 1, title: '复测报告', text: '复测' });
+  await button(page, '重试读取关联对象标题').click();
+  await expect(relation).toHaveText('复测报告');
+  await expect(rows(page).getByRole('heading')).toHaveText(doc.title);
+
+  await page.route(detail, route => route.abort());
+  await button(page, '搜索').click();
+  await expect(filters).toContainText('暂时无法读取标题');
+  await page.unroute(detail);
+  docs.sources.write(owner, source.id, { requestId: randomUUID(), baseVersion: 2, title: '终版报告', text: '完成' });
+  await button(page, '搜索').click();
+  await expect(relation).toHaveText('终版报告');
+  await expect(filters).not.toContainText('暂时无法读取标题');
+  await expect(rows(page).getByRole('heading')).toHaveText(doc.title);
 });
 
 test('a remembered related source uses the latest snapshot title', async ({ page, library }) => {
