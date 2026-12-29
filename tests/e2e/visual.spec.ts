@@ -164,6 +164,180 @@ test('literal pipes stay in their original table cell across editing, preview an
   expect(library.read(doc.id).markdown).toBe(expected);
 });
 
+test('visual regression: deleting the only bold text preserves adjacent prose and existing rules', async ({ page, library }) => {
+  const markdown = '前一段。\r\n\r\n**完成**\r\n\r\n后一段。\n\n---\n\n结尾。';
+  const doc = library.add('删除粗体段落', markdown);
+  await edit(page, library, doc);
+  const bold = leaf(page, 'strong', '完成');
+  await bold.focus();
+  await bold.evaluate(el => window.getSelection()!.selectAllChildren(el));
+  await page.keyboard.press('Backspace');
+  await page.getByLabel('文档标题').focus();
+  await expect(visual(page).locator('hr')).toHaveCount(1);
+  await expect(visual(page).locator('strong')).toHaveCount(0);
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  await expect(page.locator('article .markdown hr')).toHaveCount(1);
+  await expect(page.locator('article .markdown p')).toHaveText(['前一段。', '后一段。', '结尾。']);
+  expect(library.read(doc.id).markdown).toBe(markdown.replace('**完成**', ''));
+});
+
+test('visual regression: empty and cleared table cells accept new text after blur', async ({ page, library }) => {
+  const markdown = '| 平台 | 结果 | 备注 |\r\n| --- | --- | --- |\r\n| Mac | 待定 |  |\r\n';
+  const doc = library.add('补填表格', markdown);
+  await edit(page, library, doc);
+  const cells = visual(page).locator('tbody td');
+  await cells.nth(1).locator(editable).fill('');
+  await page.getByLabel('文档标题').focus();
+  await expect(cells).toHaveText(['Mac', '', '']);
+  for (const [column, text] of [[1, '通过'], [2, 'M1|M2']] as const) {
+    const field = cells.nth(column).locator(editable);
+    await field.click();
+    await expect(field).toBeFocused();
+    await page.keyboard.insertText(text);
+    await page.getByLabel('文档标题').focus();
+    await expect(cells.nth(column)).toHaveText(text);
+  }
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  await expect(page.locator('article tbody td')).toHaveText(['Mac', '通过', 'M1|M2']);
+  expect(library.read(doc.id).markdown).toContain('M1\\|M2');
+});
+
+test('clearing nested marks allows retyping before blur and saving directly from the empty span', async ({ page, library }) => {
+  const markdown = '保留 ***原文*** 后文\r\n\r\n~~删除~~';
+  const doc = library.add('嵌套格式', markdown);
+  await edit(page, library, doc);
+  await leaf(page, 'strong', '原文').fill('');
+  await page.keyboard.insertText('新文');
+  await leaf(page, 'del', '删除').fill('');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  expect(library.read(doc.id).markdown).toBe('保留 ***新文*** 后文\r\n\r\n');
+});
+
+test('tables without outer pipes keep edge cells and skipped columns when editing', async ({ page, library }) => {
+  const markdown = '甲|乙|丙\r\n---|---|---\r\n苹果|梨|桃\r\nA\\|';
+  const doc = library.add('简写表格', markdown);
+  await edit(page, library, doc);
+  const header = visual(page).locator('th');
+  const cells = visual(page).locator('tbody td');
+  await expect(cells).toHaveText(['苹果', '梨', '桃', 'A|', '', '']);
+  await cells.last().locator(editable).focus();
+  await button(page, 'Markdown 源码').click();
+  await expect(page.getByLabel('文档正文')).toHaveValue(markdown.replaceAll('\r\n', '\n'));
+  await button(page, '可视化编辑').click();
+  await cells.last().locator(editable).fill('C');
+  await cells.first().locator(editable).fill('');
+  await page.getByLabel('文档标题').focus();
+  await expect(cells).toHaveText(['', '梨', '桃', 'A|', '', 'C']);
+  await header.last().locator(editable).fill('');
+  await page.getByLabel('文档标题').focus();
+  await expect(header).toHaveText(['甲', '乙', '']);
+  await header.last().locator(editable).fill('日期');
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  await expect(page.locator('article th')).toHaveText(['甲', '乙', '日期']);
+  await expect(page.locator('article tbody td')).toHaveText(['', '梨', '桃', 'A|', '', 'C']);
+  expect(library.read(doc.id).markdown).toContain('\r\nA\\|');
+});
+
+test('a trailing backslash in a short row stays in its column when another cell is added', async ({ page, library }) => {
+  const markdown = '路径 | 结果\n--- | ---\nC:\\Reports\\';
+  const doc = library.add('目录', markdown);
+  await edit(page, library, doc);
+  const cells = visual(page).locator('tbody td');
+  await cells.last().locator(editable).fill('正常');
+  await button(page, '保存').click();
+  await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+  await expect(page.locator('article tbody td')).toHaveText(['C:\\Reports\\', '正常']);
+  expect(library.read(doc.id).markdown).toBe(markdown + ' | 正常');
+});
+
+test('an initially empty cell retains native undo after switching focus', async ({ page, library }) => {
+  const doc = library.add('表格撤销', '| A | B |\n| --- | --- |\n| x |  |');
+  await edit(page, library, doc);
+  const field = visual(page).locator('td').last().locator(editable);
+  await field.click();
+  await page.keyboard.type('XYZ');
+  await page.getByLabel('文档标题').focus();
+  await field.focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(field).toHaveText('');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(field).toHaveText('XYZ');
+});
+
+test('visual regression: table alignment and row widths match reading with a source shortcut for overflow',
+  async ({ page, library }) => {
+    const markdown = '| 姓名 | 成绩 | 名次 |\n| :--- | ---: | :---: |\n| 小燕 | 85 |\n| 小陆 | 98 | 1 | 并列 |';
+    const doc = library.add('成绩表', markdown);
+    await edit(page, library, doc);
+    const table = page.locator('article .markdown table');
+    const warning = page.getByRole('alert').filter({ hasText: '有超出表头的单元格' });
+    async function checkGrid(rank: string, firstPlace: string) {
+      await expect(table.locator('th')).toHaveText(['姓名', '成绩', '名次']);
+      await expect(table.locator('tbody td')).toHaveText(['小燕', '85', rank, '小陆', '98', firstPlace]);
+      const alignment = ['left', 'right', 'center'];
+      expect(await table.locator('tr').evaluateAll(rows => rows.map(row =>
+        Array.from(row.querySelectorAll('th, td'), cell => getComputedStyle(cell).textAlign))))
+        .toEqual([alignment, alignment, alignment]);
+    }
+    await checkGrid('', '1');
+    await expect(warning).toContainText('有超出表头的单元格，预览和阅读时会隐藏。请切换到 Markdown 源码修正。');
+    await table.locator('tbody td').nth(2).locator(editable).click();
+    await page.keyboard.insertText('2');
+    await button(page, '预览').click();
+    await expect(visual(page)).toHaveCount(0);
+    await checkGrid('2', '1');
+    await button(page, '可视化编辑').click();
+    await warning.getByRole('button').click();
+    const body = page.getByLabel('文档正文');
+    await expect(body).toBeFocused();
+    await expect.poll(() => body.evaluate(el => el instanceof HTMLTextAreaElement
+      ? el.value.slice(el.selectionStart, el.selectionEnd) : '')).toContain('并列');
+    const source = await body.inputValue();
+    expect(source).toContain('| 小陆 | 98 | 1 | 并列 |');
+    const corrected = source.replace('1 | 并列 |', '1（并列） |');
+    await body.fill(corrected);
+    await button(page, '可视化编辑').click();
+    await checkGrid('2', '1（并列）');
+    await expect(warning).toHaveCount(0);
+    await button(page, '保存').click();
+    await expect(page.getByText(/更新 · 第 2 版$/)).toBeVisible();
+    await checkGrid('2', '1（并列）');
+    expect(library.read(doc.id).markdown).toBe(corrected);
+  });
+
+test('visual regression: line breaks inside table cells stay visible in preview and reading', async ({ page, library }) => {
+  const markdown = '| Device | Result |\n| --- | --- |\n| Mac | Pass |';
+  const doc = library.add('Line breaks', markdown);
+  await edit(page, library, doc);
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const cell = page.locator('article tbody td').nth(1);
+  const field = cell.locator(editable);
+  await field.click();
+  await field.evaluate(el => window.getSelection()!.collapse(el.firstChild!, el.textContent!.length));
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('Offline');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.insertText('First run');
+  await page.getByLabel('Document title').focus();
+  // innerText distinguishes a rendered line break from a collapsed space.
+  const lines = 'Pass\nOffline\nFirst run';
+  await expect.poll(() => cell.innerText()).toBe(lines);
+  await button(page, 'Preview').click();
+  await expect(field).toHaveCount(0);
+  await expect.poll(() => cell.innerText()).toBe(lines);
+  await button(page, 'Save').click();
+  await expect(page.getByText(/Version 2/)).toBeVisible();
+  await expect.poll(() => cell.innerText()).toBe(lines);
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  expect(library.read(doc.id).markdown).toBe(markdown.replace('Pass', 'Pass&#10;Offline&#10;First run'));
+});
+
 test('a visual line break at the end of bold text retains the marker and the following paragraph', async ({ page, library }) => {
   const doc = library.add('换行', '**alpha**\r\n\r\n**bravo** 结尾\n\n下一段。');
   await edit(page, library, doc);

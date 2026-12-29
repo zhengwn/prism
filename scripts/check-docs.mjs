@@ -45,6 +45,22 @@ for (const file of ['README.md', 'docs/README.en.md']) {
   assert.deepEqual(overview(file), roadmap, file + ' overview milestones differ from the roadmap');
 }
 
+// The cloud walkthrough and the local demo deliberately store different evidence.
+// Check the quoted text against the linked exercise, independent of the answer wording.
+const home = read('README.md');
+function atlasExcerpt(href) {
+  const row = home.split('\n').find(line => line.startsWith('|') && line.includes('](' + href + ')'));
+  const excerpt = row?.split('|')[2]?.trim();
+  assert(excerpt, 'Missing Atlas evidence for ' + href);
+  return excerpt;
+}
+const firstWrite = [...read('docs/DEPLOY-VERIFY.md').matchAll(/```text\n([\s\S]*?)\n *```/g)]
+  .map(match => match[1]).find(code => code.includes('prism_create_document'));
+const demo = atlasExcerpt('#在本机试用');
+assert(firstWrite?.includes(atlasExcerpt('docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档')), 'Missing evidence in first write');
+assert(home.split('\n').some(line => line.trimStart().startsWith('> ') && line.includes(demo))
+  && !firstWrite.includes(demo), 'The longer Atlas excerpt must come from the local demo');
+
 const schema = read('packages/database/src/schema.ts').match(/export const schemaVersion = (\d+);/)?.[1];
 assert(schema, 'Could not determine current SQLite schema');
 for (const file of ['README.md', 'docs/README.en.md', 'docs/OPERATIONS.md', 'docs/ARCHITECTURE.md']) {

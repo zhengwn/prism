@@ -8,7 +8,7 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) explains how to resume a restore after archiving pending settings. Use the wizard from the original build or run `prism.sh` in the original installation directory. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) fixes table editing, search and revision comparison. You can now fill empty cells even in Markdown tables without outer pipes. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md) and [local tests before the merge](PLAN-1.0.0.md#编辑检索和恢复回归). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 
@@ -42,11 +42,13 @@ The [full tutorial](USER-GUIDE.md) walks through the child document in the scree
 
 ## Connect an AI client
 
-The demo address only works on the same computer. Open **Agent connections** to copy the local setup instructions. On Atlas, select **Grant access**, name the connection, keep **Read only** and choose **Generate API key**. Enter the key as the **Bearer Token** in the client’s credential settings. Clients may forward what they read to a model provider. See [Codex CLI setup](MCP-SETUP.md#codex-cli-示例). Once connected, start a new conversation.
+**Check which Atlas the agent can read.** The cloud library and local demo are separate. If the cloud document has only a title, paste and save the [demo text](#try-it-locally) before asking the question below. If you followed the [Docker walkthrough](#deploy-with-docker), ask what happened in “Launch test” instead. That note records an offline start on machine A and gives no details about the fix or upgrades.
+
+**For the local demo**, use a client on the same computer. Open **Agent connections** to copy the local setup instructions. On Atlas, select **Grant access**, name the connection, keep **Read only** and choose **Generate API key**. Enter the key as the **Bearer Token** in the client’s credential settings. Clients may forward what they read to a model provider. See [Codex CLI setup](MCP-SETUP.md#codex-cli-示例). Once connected, start a new conversation.
 
 > How did we fix the Atlas startup problem? Did we test upgrades? Please cite the evidence.
 
-Look for a `prism_search` call and open the cited revision while signed in. The answer should distinguish a successful offline launch on machine A from an untested upgrade. If there is no call, ask the client to search Prism explicitly. Clients decide whether to pass initialization instructions to the model, and models may skip tools. For clients that require a local file, choose **Prism skills → Download official SKILL.md**. Update that copy manually.
+Look for a `prism_search` call and open the cited revision while signed in. With the full demo text, the answer should distinguish a successful offline launch on machine A from an untested upgrade. If there is no call, ask the client to search Prism explicitly. Clients decide whether to pass initialization instructions to the model, and models may skip tools. For clients that require a local file, choose **Prism skills → Download official SKILL.md**. Update that copy manually.
 
 ### Optional project rules
 

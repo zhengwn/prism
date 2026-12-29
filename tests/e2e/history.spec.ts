@@ -149,11 +149,28 @@ test('long revisions with unchanged titles support independent source paging', a
   const before = diff.getByRole('region', { name: '原版本 · 第 4 版', exact: true });
   const after = diff.getByRole('region', { name: '对照版本 · 第 5 版', exact: true });
   await expect(before.getByText('版本4行1', { exact: true })).toBeVisible();
+  const left = before.getByRole('list');
+  const right = after.getByRole('list');
+  const bottom = (element: HTMLElement | SVGElement) => { element.scrollTop = element.scrollHeight; };
+  await left.evaluate(bottom);
+  await right.evaluate(bottom);
+  const rightOffset = await right.evaluate(element => element.scrollTop);
+  expect(rightOffset).toBeGreaterThan(0);
   await before.getByRole('button', { name: '下一页' }).click();
   await expect(before.getByText('版本4行1', { exact: true })).toHaveCount(0);
   await expect(before.getByRole('spinbutton')).toHaveValue('2');
   await expect(after.getByRole('spinbutton')).toHaveValue('1');
   await expect(after.getByText('版本5行1', { exact: true })).toBeVisible();
+  await expect(left).toHaveJSProperty('scrollTop', 0);
+  await expect(before.getByText('版本4行97', { exact: true })).toBeInViewport();
+  await left.evaluate(bottom);
+  await before.getByRole('button', { name: '上一页' }).click();
+  await expect(left).toHaveJSProperty('scrollTop', 0);
+  await left.evaluate(bottom);
+  await before.getByRole('spinbutton').fill('3');
+  await expect(left).toHaveJSProperty('scrollTop', 0);
+  await expect(before.getByText('版本4行193', { exact: true })).toBeInViewport();
+  await expect(right).toHaveJSProperty('scrollTop', rightOffset);
 });
 
 test('history pagination keeps the selected row and protects an open draft from restoration', async ({ page, review }) => {

@@ -37,7 +37,7 @@ function SourcePages({ label, pages }: { label: string; pages: SourceBlock[] }) 
           onClick={() => setIndex(index + 1)}>{t('diff.next')}</button>
       </div>}
     </div>
-    {block ? <ol start={block.firstLine} className="max-h-72 list-decimal overflow-auto pl-14 text-xs leading-6 marker:text-muted">
+    {block ? <ol key={index} start={block.firstLine} className="max-h-72 list-decimal overflow-auto pl-14 text-xs leading-6 marker:text-muted">
       {rawLines(block.source).map((raw, i) =>
         <li key={i}>{sourceLine(raw, t, block.continues && !/[\r\n]$/.test(raw))}</li>)}
     </ol> : <p className="text-muted">{t('pages.emptyBody')}</p>}

@@ -301,6 +301,23 @@ test('mixed queries keep whole identifiers, preserve original snippet characters
   expect(await search({ query: 'XR-20安装' })).toMatchObject({ expanded: true, total: 1, items: [{ id: doc.id }] });
 });
 
+test('negated current labels do not promote drafts ahead of an explicitly current document', async () => {
+  const { add, library } = fixture();
+  const current = add('产品手册（正式版）');
+  // The extra literal hit in each draft would win a tie on status, independent of ID ordering.
+  const mention = '正在编写产品手册。';
+  add('产品手册（非正式版）', mention);
+  add('产品手册（不是正式版）', mention);
+  add('产品手册（初稿）', mention, null, { tags: ['非现行'] });
+  add('产品手册（草稿）', mention, null, {
+    properties: [{ name: '状态', state: 'value', value: '非当前有效' }],
+  });
+  const result = await library.discovery.run(owner, { query: '产品手册' });
+  expect(result.total).toBe(5);
+  expect(result.items[0]?.id).toBe(current.id);
+  expect(result.items.every(hit => !hit.historical)).toBe(true);
+});
+
 test('retired labels are visible but do not penalize a request for that historical status', async () => {
   const { add, root, search } = fixture();
   const former = add('度假制度已废止', '', root.id);

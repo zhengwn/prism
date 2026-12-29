@@ -18,7 +18,8 @@
 .markdown :not(pre) > code { padding: .16em .32em; }
 .markdown table { width: 100%; font-size: .94em; }
 .markdown th { background: var(--sidebar); text-align: start; }
-.markdown :is(th,td) { border: 1px solid var(--line); padding: .4em .8em; }
+.markdown :is(th,td) { border: 1px solid var(--line); padding: .4em .8em; white-space: pre-wrap; }
+.markdown :is(th,td) > .visual-text:only-child { display: block; min-width: 1em; min-height: 1.95em; }
 .markdown hr { border-color: var(--line); }
 
 .markdown .visual-text { cursor: text; outline: none; }

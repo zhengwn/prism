@@ -150,6 +150,32 @@ test('dense overlapping matches count distinct words without normalizing each ca
   }
 });
 
+test('filter-only hits show the requested property even when tags and other properties share its text', async () => {
+  const { add, root, owner, docs } = await fixture();
+  const properties = [
+    { name: '别名', state: 'value', value: 'OS' },
+    { name: '测试机', state: 'value', value: 'LINUX' },
+    { name: 'ＯＳ', state: 'value', value: 'Linux' },
+    { name: '网络', state: 'unverified' },
+  ];
+  const tagged = add('带标签', root.id, '', { properties, tags: ['OS', 'linux', '网络'] });
+  add('仅属性', root.id, '', { properties });
+  add('仅标签', root.id, '', { tags: ['OS', 'linux', '网络'] });
+  const search = (input: object) => docs.discovery.run(owner, input);
+  for (const [property, snippet] of [
+    [{ name: 'os' }, 'ＯＳ'],
+    [{ name: 'os', value: 'linux' }, 'Linux'],
+    [{ name: '网络', state: 'unverified' }, '网络'],
+  ] as const) {
+    const result = await search({ property });
+    expect(result.total).toBe(2);
+    for (const hit of result.items) expect(hit).toMatchObject({ field: 'property', snippet });
+  }
+  expect(await search({ tag: 'LINUX', property: { name: 'os', value: 'linux' } }))
+    .toMatchObject({ total: 1, items: [{ id: tagged.id, field: 'property', snippet: 'Linux' }] });
+  for (const hit of (await search({ tag: 'LINUX' })).items) expect(hit).toMatchObject({ field: 'tag', snippet: 'linux' });
+});
+
 test('explicit property states differ from missing fields, and tags do not stand in for a property', async () => {
   const { add, root, query } = await fixture();
   add('未记录', root.id, '', { tags: ['Windows'] });

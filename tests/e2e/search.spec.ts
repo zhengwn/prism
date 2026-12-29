@@ -194,7 +194,7 @@ test('same-title results preserve path, revision and paragraph without using the
 test('document scope, tag and exact properties distinguish states and pause for sources', async ({ page, library }) => {
   const { add, docs, owner, url } = library;
   const root = add('开发机');
-  const data: PageMetadata = { tags: ['复核'], properties: [{ name: '平台', state: 'value', value: 'macOS' }] };
+  const data: PageMetadata = { tags: ['复核', '平台', 'MACOS'], properties: [{ name: '平台', state: 'value', value: 'macOS' }] };
   add('符合条件', '', root.id, data);
   add('其他父级', '', add('测试机').id, data);
   add('其他标签', '', root.id, { ...data, tags: ['完成'] });
@@ -219,6 +219,7 @@ test('document scope, tag and exact properties distinguish states and pause for 
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText('符合条件');
   await expect(rows(page)).toContainText('属性');
+  await expect(rows(page).locator('p')).toHaveText('macOS');
   for (const state of ['unset', 'unverified', 'not_applicable']) {
     await page.getByLabel('属性状态').selectOption(state);
     await expect(page.getByLabel('属性值')).toBeDisabled();
@@ -234,6 +235,67 @@ test('document scope, tag and exact properties distinguish states and pause for 
   await button(page, '重置').click();
   await button(page, '搜索').click();
   await expect(rows(page)).toHaveCount(10);
+});
+
+async function chooseFilter(page: Page, label: '选择文档范围' | '选择关联对象', title: string) {
+  await button(page, label).click();
+  const picker = page.getByRole('dialog', { name: label });
+  await picker.getByRole('button', { name: new RegExp('^' + title) }).click();
+}
+
+test('scope and related document titles follow renames on return and same-ID reselection', async ({ page, library }) => {
+  const { add, docs, owner, url } = library;
+  const root = add('项目甲');
+  const related = add('发布说明');
+  const child = add('部署复盘', '[原文](#doc/' + related.id + ')', root.id);
+  const filters = page.getByRole('search');
+  const scope = filters.locator('a[href="#doc/' + root.id + '"]');
+  const relation = filters.locator('a[href="#doc/' + related.id + '"]');
+  await page.goto(url + '/#search');
+  await button(page, '筛选条件').click();
+  await chooseFilter(page, '选择文档范围', root.title);
+  await chooseFilter(page, '选择关联对象', related.title);
+  await button(page, '搜索').click();
+  await expect(rows(page).getByRole('heading')).toHaveText(child.title);
+  await scope.click();
+  await button(page, '编辑').click();
+  await page.getByLabel('文档标题').fill('项目乙');
+  await button(page, '保存').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('项目乙');
+  docs.write(owner, related.id, { requestId: randomUUID(), baseVersion: 1, title: '新版说明' });
+  await page.getByRole('link', { name: '全局搜索' }).click();
+  await expect(scope).toHaveText('项目乙');
+  await expect(relation).toHaveText('新版说明');
+  await expect(rows(page).getByRole('heading')).toHaveText(child.title);
+
+  docs.write(owner, root.id, { requestId: randomUUID(), baseVersion: 2, title: '项目丙' });
+  docs.write(owner, related.id, { requestId: randomUUID(), baseVersion: 2, title: '最终说明' });
+  await chooseFilter(page, '选择文档范围', '项目丙');
+  await chooseFilter(page, '选择关联对象', '最终说明');
+  await expect(scope).toHaveText('项目丙');
+  await expect(relation).toHaveText('最终说明');
+  await button(page, '搜索').click();
+  await expect(rows(page).getByRole('heading')).toHaveText(child.title);
+});
+
+test('a remembered related source uses the latest snapshot title', async ({ page, library }) => {
+  const { add, docs, owner, url } = library;
+  const doc = add('项目复盘');
+  const source = docs.sources.write(owner, null, {
+    requestId: randomUUID(), baseVersion: 0, documentId: doc.id, documentVersion: 1, title: '初版报告', text: '初测',
+  });
+  await page.goto(url + '/#search');
+  await button(page, '筛选条件').click();
+  await chooseFilter(page, '选择关联对象', '初版报告');
+  await button(page, '搜索').click();
+  await expect(rows(page).getByRole('heading')).toHaveText(doc.title);
+  const relation = page.getByRole('search').locator('a[href="#source/' + source.id + '"]');
+  await relation.click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('初版报告');
+  docs.sources.write(owner, source.id, { requestId: randomUUID(), baseVersion: 1, title: '修订报告', text: '复测' });
+  await page.goBack();
+  await expect(relation).toHaveText('修订报告');
+  await expect(rows(page).getByRole('heading')).toHaveText(doc.title);
 });
 
 test('document and source shortcuts follow both link directions and pin the matched snapshot', async ({ page, library }) => {

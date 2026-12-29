@@ -924,6 +924,7 @@
     "heading": "Heading 2",
     "selection": "Select text on one line within a single segment. For a heading, select from the start of the line.",
     "editSource": "Edit this part in Markdown source",
+    "tableOverflow": "Some rows have more cells than the header. Preview and reading views hide the extra cells. Fix them in Markdown source.",
     "toggleTask": "Toggle task completion",
     "fallback": "Visual editing is unavailable. Open Markdown source."
   },

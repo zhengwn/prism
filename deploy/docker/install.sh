@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        ad2261c1a85e8dac01de6009eb03ad87ad77e593a9cc4053b5a3c56116b4eb28|\
+        d986e5aa63a9b0d50b15fa93ede1a1cc759fdc8a885df15027a52ec0a93f7a65) echo 4615e11 ;;
         6abdb80026fba05df04cef20d1de2132fed37f45ca5119d2fac21b7ed3fd96d0|\
         28e81a03df7a5b1ce64c6f3e7150d441172e51a1d52007330469ca775a845306) echo cd8768b ;;
         1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde|\
@@ -32,6 +34,18 @@ previous_build() {
     esac
 }
 
+# Print a complete shell block. The path is read by the user's shell as
+# data after pasting, so quotes and backslashes remain part of the name.
+restore_example() {
+    say '整段复制运行，看到提示后再原样粘贴原快照目录的绝对路径，不要另加引号或转义。' \
+        '(' \
+        '  printf "原快照目录的绝对路径 > "' \
+        '  IFS= read -r snapshot && [ -n "$snapshot" ] &&' \
+        '    cd "$HOME/prism-v0.9.1" &&'
+    printf '    sh prism.sh up --restore "$snapshot"%s\n' "$1"
+    say ')'
+}
+
 previous_steps() {
     say "Prism: 原目录是 $tag 的构建 $1，安装包校验通过。此安装器不会升级或启动旧构建，请保留原目录和卷。"
     if [ -L .restore-pending ] || { [ -e .restore-pending ] && [ ! -d .restore-pending ]; }; then
@@ -39,15 +53,15 @@ previous_steps() {
     elif [ -d .restore-pending ]; then
         say '恢复尚未完成。请用原安装账号，保留恢复标记和原快照。' \
             "只有已核验且与构建 $1 配套的 install.sh 才能继续向导。" \
-            '未保留配套向导时，直接用原目录的 prism.sh。请替换下方的原快照路径。'
+            '未保留配套向导时，直接用原目录的 prism.sh。'
         if regular_file compose.yaml && [ ! -e .compose.pending ] && [ ! -L .compose.pending ]; then
-            say '核对已保存的配置后，按原配置继续恢复：' \
-                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径"'
+            say '核对已保存的配置后，按原配置继续恢复。'
+            restore_example ''
         elif [ ! -e compose.yaml ] && [ ! -L compose.yaml ] && [ ! -L .compose.pending ] &&
             { [ ! -e .compose.pending ] || regular_file .compose.pending; }; then
             say '请先核对 .compose.pending（如有）和原部署记录，无法确认时请停止。'
             case "$1" in
-                494c004|cd8768b)
+                494c004|cd8768b|4615e11)
                     if [ -f .compose.pending ]; then
                         say '待提交配置仍在，请按上次的完整部署参数重试。'
                     else
@@ -57,10 +71,10 @@ previous_steps() {
             esac
             say '自备证书请核对 ports 的监听地址。原来仅本机演练时必须保留 --bind 127.0.0.1，省略会监听所有 IPv4 接口。' \
                 '宿主机反代请保留 --upstream 原上游端口，对照 PRISM_SERVER_PORT 核对。' \
-                '请将末尾占位符替换为完整部署参数，包括域名、端口、证书、MCP 和 OAuth 设置。' \
-                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径" 完整部署参数' \
+                '先将命令中的“完整部署参数”替换为实际选项，包括域名、端口、证书、MCP 和 OAuth 设置。' \
                 '不要传入 --interactive、--non-interactive 或重复填写 --restore。' \
                 '仅在原来使用默认本机 Web 时省略部署参数。'
+            restore_example ' 完整部署参数'
         else
             say '配置文件状态异常。请先核对原配置和数据卷，勿删除恢复标记。'
         fi

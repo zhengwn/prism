@@ -8,7 +8,7 @@
 
 [![Atlas 项目的启动故障复盘。第 3 版修正了验证范围，文末的引文仍指向测试记录 17 的第 1 份快照。](assets/atlas-zh.png)](docs/USER-GUIDE.md)
 
-[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新完善了[归档配置后的恢复提示](docs/DEPLOY-VERIFY.md#归档后继续恢复)。可使用与原构建配套的向导，或直接用原目录的管理脚本继续恢复。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
+[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新修复了表格编辑、检索和版本比较等问题。省略外侧竖线的 Markdown 表格也能直接补写空白单元格。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [合并前本机回归](docs/PLAN-1.0.0.md#编辑检索和恢复回归) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
 
 ## 连接云端 Agent
 
@@ -42,11 +42,18 @@ PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin
 
 ## 让 AI 查一次 Prism
 
-已在浏览器授权过的云端 Agent 可以直接提问。使用上面的本机试用实例时，在侧栏点“Agent 接入”，复制指令发给同机客户端。打开 Atlas 最新版，点“授权 Agent”，填连接名称，保留“只读”，点“生成 API Key”。把只显示一次的密钥填入客户端的 **Bearer Token** 设置。若 MCP 已关闭，先按[部署方式](docs/MCP-SETUP.md#1-确认-mcp-已开启)开启。
+**先看 Agent 连到了哪一份 Atlas。** 云端实例和本机临时库的数据各自独立。如果云端 Atlas 只有标题，先在网页里填入[示例正文](#在本机试用)并保存，或让已获新增权限的 Agent [写一篇复盘](docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档)。已经完成浏览器授权的连接无需再生成密钥。
+
+使用上面的本机试用实例时，在侧栏点“Agent 接入”，复制指令发给同机客户端。打开 Atlas 最新版，点“授权 Agent”，填连接名称，保留“只读”，点“生成 API Key”。把只显示一次的密钥填入客户端的 **Bearer Token** 设置。若 MCP 已关闭，先按[部署方式](docs/MCP-SETUP.md#1-确认-mcp-已开启)开启。
 
 > Atlas 安装后打不开的问题最后怎么解决的？升级安装也验证过了吗？请附上依据。
 
-检查客户端的工具记录，确认调用过 `prism_search`。回答应区分“测试机 A 首次离线启动成功”和“升级安装未验证”。点开引用链接，应能在登录后的 Prism 里看到对应版本。
+检查客户端的工具记录，确认调用过 `prism_search`。登录 Prism，点开引用链接，对照实际写入的版本。
+
+| 写入的内容 | 可核对的原文 | 升级安装测过吗？ |
+| --- | --- | --- |
+| [首次写入](docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档)的短复盘 | 把运行时打入安装包后可以启动。 | 复盘没提测试设备或升级安装，无法判断 |
+| [本机试用](#在本机试用)的完整正文 | 仅验证测试机 A 首次离线启动。其他设备和升级安装未验证。 | 原文明确写了升级安装未验证 |
 
 **如果 AI 没有查库**，试着说“请先查 Prism 再回答”。客户端决定是否把初始化指引交给模型，模型也可能没有主动调用工具。参阅[手动配置和 Codex CLI 示例](docs/MCP-SETUP.md#3-在客户端添加-mcp-服务器)以及[验证步骤](docs/MCP-SETUP.md#4-用新会话验证)。需要本地文件时，可到“Prism 规则”点“下载官方 SKILL.md”。
 

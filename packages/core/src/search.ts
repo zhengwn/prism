@@ -57,12 +57,21 @@ function hashRows(prefix: unknown[], rows: object[]) {
   return digest.update(']]').digest('base64url');
 }
 
-function accepts(page: PageMetadata, input: SearchInput) {
+// Preserve the original spelling of the field that satisfied the filter. A tag or
+// another property's name/value can normalize to the same text.
+function matchedFilter(page: PageMetadata, input: SearchInput): Field | undefined {
   const { tag, property } = input;
-  if (tag && !page.tags?.some(value => normalize(clean(value)) === normalize(tag))) return false;
-  return !property || page.properties?.some(item => normalize(clean(item.name)) === normalize(property.name)
-    && (!property.state || property.state === item.state)
-    && (!property.value || (item.state === 'value' && normalize(clean(item.value)) === normalize(property.value))));
+  if (tag) {
+    const match = page.tags?.find(value => normalize(clean(value)) === normalize(tag));
+    if (!match) return;
+    if (!property) return { name: 'tag', value: clean(match) };
+  }
+  if (property) {
+    const match = page.properties?.find(item => normalize(clean(item.name)) === normalize(property.name)
+      && (!property.state || property.state === item.state)
+      && (!property.value || (item.state === 'value' && normalize(clean(item.value)) === normalize(property.value))));
+    if (match) return { name: 'property', value: clean(property.value && match.state === 'value' ? match.value : match.name) };
+  }
 }
 
 // Keep each ancestor once. Only the owner can load missing parents. For agents
@@ -289,11 +298,8 @@ function literal(card: Card, input: SearchInput, foldedFields?: string[]) {
     score = Math.max(2, score + statusAdjustment(card.status, phrase)) + Math.min(1.5, supportingFields / 20) + proximity;
     return { hit: { ...card.head, field, snippet, ...(anchorId && { anchorId }) }, score };
   }
-  const filter = input.property?.value ?? input.property?.name ?? input.tag;
-  const best = filter ? card.fields.find(field => (field.name === 'property' || field.name === 'tag')
-    && normalize(field.value) === normalize(filter)) : undefined;
-  const hit: SearchHit = { ...card.head, field: best?.name ?? (input.related ? 'relation' : 'body'),
-    snippet: excerpt((best?.value ?? clean(card.body)) || card.head.title) };
+  const hit: SearchHit = { ...card.head, field: input.related ? 'relation' : 'body',
+    snippet: excerpt(clean(card.body) || card.head.title) };
   return { hit, score };
 }
 
@@ -474,13 +480,14 @@ export class Search {
       ...documents.map(id => ({ kind: 'document' as const, id })),
       ...materials.map(id => ({ kind: 'source' as const, id })),
     ] : matches;
-    const filtered = new Map<string, PageMetadata>();
+    const filtered = new Map<string, { metadata: PageMetadata; field: Field }>();
     const hasFilter = input.tag || input.property;
     if (hasFilter) {
       // Metadata filters apply to documents only. Match normalized, masked values
       // in core for identical behavior on text and hybrid requests.
       for (const item of searchIndex.metadata(library, targets.map(target => target.id))) {
-        if (accepts(item, input)) filtered.set(item.id, item);
+        const field = matchedFilter(item, input);
+        if (field) filtered.set(item.id, { metadata: item, field });
       }
       if (whole && !input.query && filtered.size) {
         for (const item of this.store.summaries(library, [...filtered.keys()])) pages.set(item.id, item);
@@ -489,8 +496,10 @@ export class Search {
     const path = pathResolver(pages, whole ? parent => this.store.ancestors(library, parent) : undefined);
     const cards: Card[] = [];
     const ranked: Ranked[] = [];
-    function collect(card: Card) {
-      if (hybrid) cards.push(card);
+    function collect(card: Card, filterOnly?: Field) {
+      if (filterOnly) {
+        ranked.push({ hit: { ...card.head, field: filterOnly.name, snippet: excerpt(filterOnly.value) }, score: 0 });
+      } else if (hybrid) cards.push(card);
       else {
         // Discard the full Markdown, metadata and anchors as soon as the excerpt is known.
         const match = expansion ? approximate(card, input, expansion) : literal(card, input);
@@ -510,13 +519,15 @@ export class Search {
       const { id } = target;
       if (target.kind === 'document') {
         if (stream || (hasFilter && !filtered.has(id))) continue;
-        const page = hasFilter && !input.query
-          ? { ...pages.get(id)!, ...filtered.get(id), markdown: '' }
+        const filterOnly = !input.query ? filtered.get(id) : undefined;
+        const page = filterOnly
+          ? { ...pages.get(id)!, ...filterOnly.metadata, markdown: '' }
           : this.store.read(library, id);
         if (!page) continue;
         let paragraphs: Paragraph[] | undefined;
         collect(documentCard(page, path(page),
-          () => paragraphs ??= this.store.references.anchors(library, id, page.version).filter(item => item.kind === 'paragraph')));
+          () => paragraphs ??= this.store.references.anchors(library, id, page.version).filter(item => item.kind === 'paragraph')),
+          filterOnly?.field);
       } else {
         const page = sources.get(library, id);
         if (!page) continue;

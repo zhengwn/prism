@@ -924,6 +924,7 @@
     "heading": "二级标题",
     "selection": "请选中同一段中的单行文字。设置标题时请从行首开始选择。",
     "editSource": "在 Markdown 源码中编辑此处",
+    "tableOverflow": "有超出表头的单元格，预览和阅读时会隐藏。请切换到 Markdown 源码修正。",
     "toggleTask": "切换任务完成状态",
     "fallback": "无法以可视化方式打开。转到 Markdown 源码。"
   },
