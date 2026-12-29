@@ -1,5 +1,6 @@
 import { expect, test as base, type APIRequestContext, type Browser } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildApp } from '../../apps/server/dist/app.js';
 import { Agents, Documents, OwnerAuth } from '../../packages/core/dist/index.js';
@@ -81,6 +82,39 @@ async function requiresLogin(browser: Browser, address: string, api: string, pri
     await visitor.close();
   }
 }
+
+test('the Atlas walkthrough distinguishes an empty project, the first agent note and the full demo', async ({ page, library }) => {
+  const { origin, root, author, reader } = library;
+  const example = readFileSync('docs/DEPLOY-VERIFY.md', 'utf8').match(/标题为“([^”]+)”，正文为“([^”]+)”/);
+  const demo = readFileSync('README.md', 'utf8').match(/^ +> (只重建前端[^\n]+)/m)?.[1];
+  const title = example?.[1];
+  const body = example?.[2];
+  if (!title || !body || !demo) throw new Error('Missing Atlas walkthrough text');
+  const project = { document_id: root };
+  expect(await author('prism_list_roots', {})).toMatchObject({
+    items: [{ documentId: root, title: 'Atlas', actions: expect.arrayContaining(['createChild']) }],
+  });
+  expect(await author('prism_list_children', project)).toMatchObject({ items: [] });
+  const search = (query: string) => reader('prism_search', { root_id: root, query, strict: true });
+  expect(await search('运行时')).toMatchObject({ total: 0 });
+  const created = await author<Version>('prism_create_document', { request_id: randomUUID(), parent_id: root, title, body });
+  expect(await author('prism_list_children', project)).toMatchObject({ items: [{ documentId: created.documentId, title }] });
+  expect(await search('运行时')).toMatchObject({ total: 1, items: [{ id: created.documentId, version: 1 }] });
+  expect(await search('升级安装')).toMatchObject({ total: 0 });
+  expect(await reader('prism_read_document', { document_id: created.documentId, revision: 1 }))
+    .toMatchObject({ url: created.url, body });
+  await page.goto(created.url);
+  await expect(page.locator('article .markdown')).toContainText(body);
+
+  await page.goto(origin + '/#doc/' + root);
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
+  await page.getByLabel('文档正文').fill(demo);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.locator('article .markdown')).toContainText(demo);
+  expect(await search('重建 离线')).toMatchObject({ total: 1, items: [{ id: root, version: 2 }] });
+  expect(await reader('prism_read_document', project)).toMatchObject({ body: demo });
+});
 
 test('MCP receipts pin the actual revisions and paragraph while the owner corrects the document in Web', async ({ page, browser, library }) => {
   const { origin, root, author, reader, editor, outside } = library;

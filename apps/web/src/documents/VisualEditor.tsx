@@ -5,6 +5,8 @@ import { useLanguage } from '@/hooks/useLanguage';
 import './markdown.css';
 
 type MarkdownNode = ReturnType<typeof parseMarkdown>['children'][number];
+type TableRow = Extract<MarkdownNode, { type: 'table' }>['children'][number];
+type EmptyEdit = { start: number; end: number; leading?: boolean; trailing?: boolean };
 type Props = {
   value: string;
   busy: boolean;
@@ -195,7 +197,8 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
       const start = Number(element.dataset.leaf);
       if (range && start <= value.length) {
         const raw = value.slice(start, value.length - Number(element.dataset.tail));
-        link({ start: start + leafOffset(element, raw, range.start), end: start + leafOffset(element, raw, range.end) });
+        link({ start: start + leafOffset(element, raw, range.start), end: start + leafOffset(element, raw, range.end),
+          gap: element.dataset.gap ?? '' });
         return;
       }
     }
@@ -208,17 +211,27 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     selection.current = selected && { ...selected, atEnd: selected.end === length };
   }
 
-  function leaf(start: number, end: number, append = false, cell?: string) {
+  function leaf(start: number, end: number, { append, cell, empty, separators = '' }: {
+    append?: boolean; cell?: string; empty?: EmptyEdit | undefined; separators?: string;
+  } = {}) {
     const tail = original.length - end;
     const raw = original.slice(start, end);
     const rendered = cell ?? projectText(raw);
-    const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: '' };
-    return <VisualLeaf data-leaf={start + gap.length} data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
+    const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: separators };
+    const pending = gap && value === original ? gap : undefined;
+    const left = empty ? empty.start + Number(!!empty.leading) : start;
+    const right = empty ? original.length - empty.end + Number(!!empty.trailing) : tail;
+    const cleared = empty && value !== original && value.length === left + right
+      && (!empty.leading || value[left - 1] === '|') && (!empty.trailing || value[left] === '|');
+    return <VisualLeaf data-leaf={cleared ? left : pending ? start : start + gap.length} data-gap={pending}
+      data-tail={cleared ? right : tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
       split={() => {
         if (original === value) return false;
+        if (cleared) return true;
+        const nextStart = start + separators.length;
         const nextEnd = value.length - tail;
-        const node = selectionPath(value, start, nextEnd).at(-1);
-        return node?.type !== 'text' || node.position?.start.offset !== start || node.position.end.offset !== nextEnd;
+        const node = selectionPath(value, nextStart, nextEnd).at(-1);
+        return node?.type !== 'text' || node.position?.start.offset !== nextStart || node.position.end.offset !== nextEnd;
       }}
       role="textbox" aria-label={t(append ? 'visual.newParagraph' : 'visual.text')} aria-multiline="true"
       data-placeholder={t(append ? 'visual.newParagraph' : 'pages.placeholder')}
@@ -252,8 +265,11 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         if (filler.current && filler.current === element.lastChild && text.endsWith('\n')) text = text.slice(0, -1);
         const replacement = cell !== undefined ? text === cell ? raw : cellSource(text)
           : append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
-        update(append ? (text ? original + gap + replacement : original)
-          : value.slice(0, start) + replacement + value.slice(value.length - tail));
+        // The focused tree still describes the original source. Reuse its delimiters if
+        // the user types again (or undoes a deletion) before leaving this span.
+        if (!text && empty) update(original.slice(0, empty.start) + (empty.leading ? '|' : '')
+          + (empty.trailing ? '|' : '') + original.slice(empty.end));
+        else update(original.slice(0, start) + (text ? gap + replacement : '') + original.slice(end));
         selection.current = undefined;
         const caret = selectionOffsets(event.currentTarget)?.end ?? text.length;
         if (caret >= 2 && text.slice(caret - 2, caret) === '[[' && event.nativeEvent instanceof InputEvent
@@ -269,7 +285,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         if (element.textContent !== rendered) {
           // Native undo commands retain the text node that received the edit.
           const child = element.firstChild;
-          if (rendered && child instanceof Text && child === element.lastChild) child.data = rendered;
+          if ((rendered || cell !== undefined) && child instanceof Text && child === element.lastChild) child.data = rendered;
           else element.textContent = rendered;
         }
         filler.current = null;
@@ -287,13 +303,54 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     >{rendered}</VisualLeaf>;
   }
 
-  function render(node: MarkdownNode, inCell = false): ReactNode {
+  function tableCell(row: TableRow, column: number) {
+    const cell = row.children[column];
+    if (cell) {
+      const start = cell.position?.start.offset;
+      const end = cell.position?.end.offset;
+      if (start === undefined || end === undefined) return null;
+      const raw = original.slice(start, end);
+      if (!cell.children.length) {
+        const padding = raw.match(/^\|?([ \t]*)/)?.[1]?.length ?? 0;
+        const at = start + Number(raw.startsWith('|')) + Math.floor(padding / 2);
+        return leaf(at, at, { cell: '' });
+      }
+      // If a row omits its outer pipes, keep the first and last cells distinct
+      // when their only content is removed. This also preserves the header width.
+      if (cell.children.length > 1) return cell.children.map((child, i) => <Fragment key={i}>{render(child, true)}</Fragment>);
+      const only = cell.children[0]!;
+      const from = only.position?.start.offset;
+      const to = only.position?.end.offset;
+      let empty: EmptyEdit | undefined;
+      if (from !== undefined && to !== undefined) {
+        const leading = column === 0 && !raw.startsWith('|');
+        const trailing = column === row.children.length - 1 && !original.slice(to, end).includes('|');
+        if (leading || trailing) empty = { start: from, end: to, leading, trailing };
+      }
+      return render(only, true, empty);
+    }
+
+    const last = row.children.at(-1);
+    const start = last?.position?.start.offset;
+    const end = row.position?.end.offset;
+    if (!last || start === undefined || end === undefined) return null;
+    // A final pipe inside text (e.g. a literal escaped pipe) is not a row delimiter.
+    const after = last.children.at(-1)?.position?.end.offset ?? start + 1;
+    const closing = original.slice(after, end).indexOf('|');
+    const at = closing < 0 ? end : after + closing;
+    // Leave a trailing backslash in the previous cell instead of escaping the new pipe.
+    const space = original[at - 1] === '\\' ? ' ' : '';
+    const separators = space + '| '.repeat(column - row.children.length + 1);
+    return leaf(at, at, { cell: '', separators });
+  }
+
+  function render(node: MarkdownNode, inCell = false, empty?: EmptyEdit): ReactNode {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return null;
     const raw = original.slice(start, end);
-    const children = () => 'children' in node && node.children.map((child, i) =>
-      <Fragment key={i}>{render(child, inCell || node.type === 'tableCell')}</Fragment>);
+    const children = (onClear?: EmptyEdit) => 'children' in node && node.children.map((child, i) =>
+      <Fragment key={i}>{render(child, inCell, node.children.length === 1 ? onClear : undefined)}</Fragment>);
     const fallback = (content: ReactNode) => <button type="button" disabled={busy}
       className="visual-fragment max-w-full text-left" title={t('visual.editSource')}
       onClick={() => source(start, end)}>{content}</button>;
@@ -301,11 +358,14 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
       case 'paragraph': return <p>{children()}</p>;
       case 'heading': return createElement('h' + node.depth, {}, children());
       case 'text':
-        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, false, node.value);
-        return node.value === raw ? leaf(start, end) : fallback(node.value);
-      case 'strong': return <strong>{children()}</strong>;
-      case 'emphasis': return <em>{children()}</em>;
-      case 'delete': return <del>{children()}</del>;
+        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, { cell: node.value, empty });
+        return node.value === raw ? leaf(start, end, { empty }) : fallback(node.value);
+      case 'strong':
+      case 'emphasis':
+      case 'delete': {
+        const tag = node.type === 'strong' ? 'strong' : node.type === 'emphasis' ? 'em' : 'del';
+        return createElement(tag, {}, children(empty ?? { start, end }));
+      }
       case 'break': return <br />;
       case 'thematicBreak': return <hr />;
       case 'blockquote': return <blockquote>{children()}</blockquote>;
@@ -331,13 +391,22 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
       }
       case 'table': {
         const [head, ...rows] = node.children;
-        return <div className="overflow-auto"><table>
-          {head && <thead><tr>{head.children.map((cell, i) => <th key={i}>{render(cell)}</th>)}</tr></thead>}
-          <tbody>{rows.map((row, i) =>
-            <tr key={i}>{row.children.map((cell, j) => <td key={j}>{render(cell)}</td>)}</tr>)}</tbody>
-        </table></div>;
+        if (!head) return fallback(raw);
+        const overflow = rows.find(row => row.children.length > head.children.length);
+        const cells = (row: TableRow, tag: 'th' | 'td') => head.children.map((_, i) =>
+          createElement(tag, { key: i, style: { textAlign: node.align?.[i] ?? undefined } }, tableCell(row, i)));
+        return <div>
+          {overflow && <p role="alert" className="mb-2 text-sm text-warning">{t('visual.tableOverflow')}{' '}
+            <button type="button" disabled={busy} className="text-accent underline" onClick={() =>
+              source(overflow.children[head.children.length]?.position?.start.offset ?? start, overflow.position?.end.offset ?? end)
+            }>{t('visual.editSource')}</button>
+          </p>}
+          <div className="overflow-auto"><table>
+            <thead><tr>{cells(head, 'th')}</tr></thead>
+            <tbody>{rows.map((row, i) => <tr key={i}>{cells(row, 'td')}</tr>)}</tbody>
+          </table></div>
+        </div>;
       }
-      case 'tableCell': return children();
       default: return fallback(<code className="whitespace-pre-wrap wrap-anywhere">{raw}</code>);
     }
   }
@@ -360,7 +429,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     {hint && <p role="status" className="mb-3 text-sm text-muted">{t('visual.selection')}</p>}
     <div ref={editor} role="region" aria-label={t('visual.body')} className="markdown min-h-[45vh]">
       {ast.children.map((node, i) => <Fragment key={i}>{render(node)}</Fragment>)}
-      <p className="visual-last">{leaf(original.length, original.length, original.length > 0)}</p>
+      <p className="visual-last">{leaf(original.length, original.length, { append: original.length > 0 })}</p>
     </div>
   </>;
 }

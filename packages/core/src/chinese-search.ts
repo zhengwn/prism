@@ -29,7 +29,8 @@ const filler = /上次|这次|最后|之前|之后|后来|哪里|哪儿|多久|�
 const token = /\p{Script=Han}+|[a-z0-9_]+(?:[.:/-][a-z0-9_]+|[+#]+[a-z0-9_]*)*/gu;
 const durations = /(?:[零〇一二两三四五六七八九十百千万]+|\d+)(?:天|周|个月|小时|分钟)半?/gu;
 const retired = /已废弃|已作废|已废止|已停用|已撤销|已失效|不再适用|过期版本|历史草案|(?:^|[（(【\s])(?:旧版|历史版本(?=$|[）)】\s]))|\b(?:deprecated|obsolete)\b/iu;
-const active = /现行|已生效|当前有效|正式版/u;
+// Keep a negated label neutral. A separate affirmative label can still mark the material current.
+const active = /(?<!(?:非|不|未|无|没有?|不是|不再是?|不算|不属于)\s*)(?:现行|已生效|当前有效|正式版)/u;
 
 export function materialStatus(title: string, metadata: string[] = []) {
   const labels = [title, ...metadata];

@@ -139,6 +139,8 @@ esac`;
 const previousManifests = {
   '57dccc4': '0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b',
   '494c004': '1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde',
+  'cd8768b': '28e81a03df7a5b1ce64c6f3e7150d441172e51a1d52007330469ca775a845306',
+  '4615e11': 'ad2261c1a85e8dac01de6009eb03ad87ad77e593a9cc4053b5a3c56116b4eb28',
 };
 
 function fixture(session = 'anonymous', build: 'current' | keyof typeof previousManifests = 'current') {
@@ -186,6 +188,10 @@ function fixture(session = 'anonymous', build: 'current' | keyof typeof previous
     const installer = source
       .replaceAll(/__\w+_MANIFEST__/g, build === 'current' ? manifest : '1'.repeat(64))
       .replaceAll(/__\w+_SHA256__/g, '0'.repeat(64));
+    const env = {
+      PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: home, STATE: state,
+      ARCH: arch, FAIL: '', SESSION: session, IMAGE: process.cwd(), KIT: cwd,
+    };
     function run(args: string[], fail = '', answers?: string[] | 'detached') {
       writeFileSync(join(state, 'calls'), '');
       const install = args[0] === 'install' || args[0] === 'template';
@@ -198,10 +204,9 @@ function fixture(session = 'anonymous', build: 'current' | keyof typeof previous
         cwd: install ? home : cwd, input: args[0] === 'template' ? template : install ? installer : '',
         encoding: 'utf8', timeout: 10000,
         env: {
-          PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: fail === 'home' ? 'relative' : home, STATE: state,
+          ...env, FAIL: fail, HOME: fail === 'home' ? 'relative' : home,
           ...(fail === 'tcp' ? { DOCKER_HOST: 'tcp://synthetic' } : {}),
           ARCH: fail === 'wrong-arch' ? (arch === 'amd64' ? 'arm64' : 'amd64') : arch,
-          FAIL: fail, SESSION: session, IMAGE: process.cwd(), KIT: cwd,
         },
       });
       const calls = readFileSync(join(state, 'calls'), 'utf8');
@@ -210,7 +215,7 @@ function fixture(session = 'anonymous', build: 'current' | keyof typeof previous
     }
     const wizard = (answers: string[], args: string[] = [], fail = '') => run(['install', ...args], fail, answers);
     const compose = () => JSON.parse(readFileSync(join(cwd, 'compose.yaml'), 'utf8'));
-    return { home, cwd, run, wizard, compose, volume: join(state, project + '_verification-data') };
+    return { home, cwd, env, run, wizard, compose, volume: join(state, project + '_verification-data') };
   }
   return { state, kit, tool };
 }
@@ -452,9 +457,10 @@ test('a verified previous build explains how to manage the original installation
   expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
 });
 
-test('after archive-pending the new installer points to the matching wizard or the original manager',
-  { timeout: 20_000 }, () => {
-    const { state, kit } = fixture('anonymous', '494c004');
+test.each(['494c004', 'cd8768b', '4615e11'] as const)(
+  'after archive-pending the new installer points to the matching wizard or the original manager (%s)',
+  { timeout: 20_000 }, build => {
+    const { state, kit } = fixture('anonymous', build);
     const { cwd, wizard, run, compose } = kit();
     const restore = ['up', '--restore', savedSnapshot(state)];
     run([...restore, '--port', '19888'], 'before-data');
@@ -466,7 +472,7 @@ test('after archive-pending the new installer points to the matching wizard or t
     expect(before.stdout).not.toMatch(/可能覆盖待提交配置|已归档/);
     run(['archive-pending']);
     const result = wizard(['1'], [], 'previous');
-    expect(result.stdout).toContain('与构建 494c004 配套');
+    expect(result.stdout).toContain('与构建 ' + build + ' 配套');
     expect(result.stdout).toContain('已归档');
     expect(result.stdout).toContain('新的完整部署参数');
     expect(result.stdout).toContain('sh prism.sh up --restore');
@@ -476,6 +482,39 @@ test('after archive-pending the new installer points to the matching wizard or t
     run([...restore, '--port', '19889']);
     expect(compose().services.prism.ports).toEqual(['127.0.0.1:19889:8787']);
     expect(existsSync(marker)).toBe(false);
+  });
+
+test.each(['/bin/sh', '/bin/zsh'].filter(existsSync))(
+  'pasted restore examples preserve a quoted snapshot path through %s', { timeout: 30_000 }, shell => {
+    const guide = readFileSync('docs/DEPLOY-VERIFY.md', 'utf8');
+    const examples = [...guide.matchAll(/^```sh\n([\s\S]*?)\n```$/gm)]
+      .map(match => match[1]!).filter(code => code.includes('sh prism.sh up --restore'));
+    for (const configured of [true, false]) {
+      const { state, kit } = fixture('anonymous', '4615e11');
+      const { home, cwd, env, wizard, run, compose } = kit();
+      const path = savedSnapshot(state, 'input "quoted": copy');
+      run(['up', '--restore', path, '--port', '19888'], configured ? 'restore' : 'before-data');
+      if (!configured) run(['archive-pending']);
+      const output = wizard(['1'], [], 'previous').stdout.replaceAll('\r', '');
+      const command = output.match(/^\(\n[\s\S]*?^\)$/m)?.[0]?.replace('完整部署参数', '--port 19788');
+      expect(command).toBeDefined();
+      expect(examples).toContain(command);
+
+      // Let the same shell parse the copied block and read the path from stdin.
+      // The real manager passes it to the Docker fixture's CSV mount parser.
+      const paste = (input: string) => spawnSync(shell, ['-c', command!], {
+        cwd: home, env, input, encoding: 'utf8', timeout: 10000,
+      });
+      writeFileSync(join(state, 'calls'), '');
+      expect(paste('\n').status).toBe(1);
+      expect(readFileSync(join(state, 'calls'), 'utf8')).toBe('');
+      const result = paste(path + '\n');
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(join(state, 'source'), 'utf8').trimEnd()).toBe(path);
+      expect(readFileSync(join(state, 'calls'), 'utf8')).toContain(' restore /snapshot ');
+      expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
+      expect(compose()['x-prism'].publicPort).toBe(configured ? '19888' : '19788');
+    }
   });
 
 test('foreign architectures, unknown manifests and damaged previous builds never suggest executing the kit', () => {

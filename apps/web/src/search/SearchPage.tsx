@@ -27,6 +27,10 @@ const empty: SearchInput = {
 const states = ['value', 'unset', 'unverified', 'not_applicable'] as const;
 const field = 'mt-1 block min-w-0 w-full rounded-lg border border-line bg-paper px-3 py-2 text-ink disabled:opacity-60';
 
+function targetRef({ kind, id }: Target): SearchTarget {
+  return { kind, id };
+}
+
 function parameters(input: SearchInput): SearchRequest {
   const query = input.query.trim();
   const documents = input.kind !== 'source';
@@ -36,7 +40,7 @@ function parameters(input: SearchInput): SearchRequest {
     ...(query && { query }), mode: !input.strict && input.hybrid && query ? 'hybrid' : 'text',
     ...(input.strict && { strict: true }),
     ...(input.kind !== 'all' && { kind: input.kind }),
-    ...(input.related && { related: { kind: input.related.kind, id: input.related.id } }),
+    ...(input.related && { related: targetRef(input.related) }),
     ...(documents && input.root && { rootId: input.root.id }),
     ...(documents && input.tag.trim() && { tag: input.tag.trim() }),
     ...(documents && name && { property: {
@@ -85,7 +89,7 @@ function Selected({ target, mode, clear, expired }: Session & {
   target: Target; mode: Picker; clear: () => void;
 }) {
   const { t } = useLanguage();
-  const [title, setTitle] = useState(target.title);
+  const [title, setTitle] = useState<string>();
   const document = target.kind === 'document';
   useEffect(() => {
     if (target.title) return;
@@ -104,7 +108,7 @@ function Selected({ target, mode, clear, expired }: Session & {
     <Icon size={14} className="shrink-0" />
     <span className="min-w-0 wrap-anywhere">{t('search.filter.' + mode)}{' · '}
       <a href={(document ? '#doc/' : '#source/') + target.id} className="font-semibold hover:underline">
-        <bdi>{title || target.id}</bdi>
+        <bdi>{target.title || title || target.id}</bdi>
       </a>
     </span>
     <button type="button" className="shrink-0 rounded-md p-1 hover:bg-paper"
@@ -141,8 +145,10 @@ export function SearchPage({ route, previous, remember, expired }: Props) {
     event.preventDefault();
     setSubmitted(parameters(input));
     setAttempt(n => n + 1);
-    // Only the signed-in workspace retains the last submitted search. No URL or browser storage.
-    if (!linked) remember(input);
+    // Remember filter identities in the workspace. Read their current titles on return.
+    if (!linked) remember({
+      ...input, root: input.root && targetRef(input.root), related: input.related && targetRef(input.related),
+    });
   }
 
   function reset() {
