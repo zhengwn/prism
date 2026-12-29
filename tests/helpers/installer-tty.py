@@ -42,7 +42,9 @@ if pid == 0:
 attrs = termios.tcgetattr(master)
 attrs[3] &= ~termios.ECHO
 termios.tcsetattr(master, termios.TCSANOW, attrs)
-prompt = {"changed-config": "按原配置继续", "changed-restore": "按原配置继续",
+prompt = {"menu-created": "部署方式 [1]", "menu-replaced": "选择操作 [1]",
+          "menu-removed": "选择操作 [1]", "menu-bound": "选择操作 [1]",
+          "changed-config": "按原配置继续", "changed-restore": "按原配置继续",
           "changed-setup": "重新生成"}.get(scenario)
 if prompt:
     reply = answers.pop()
@@ -65,6 +67,10 @@ while True:
             target = Path(os.environ["KIT"])
             if scenario == "changed-restore":
                 (target / ".restore-pending").mkdir()
+            elif scenario == "menu-bound":
+                (target / ".restore-pending" / ("sha256-" + "a" * 64)).mkdir()
+            elif scenario == "menu-removed":
+                (target / "compose.yaml").rename(target / "previous")
             else:
                 (target / "replacement").replace(target / "compose.yaml")
             os.write(master, reply.encode() + b"\n\x04")

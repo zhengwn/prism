@@ -135,7 +135,7 @@ case "$*" in
   *) exit 94 ;;
 esac`;
 
-function fixture(session = 'anonymous') {
+function fixture(session = 'anonymous', build: 'current' | 'previous' = 'current') {
   const state = mkdtempSync(join(realpathSync(tmpdir()), 'prism-cli-'));
   onTestFinished(() => rmSync(state, { recursive: true, force: true }));
   const tool = (name: string, body: string) =>
@@ -148,7 +148,13 @@ function fixture(session = 'anonymous') {
   fi`);
   if (process.platform === 'darwin') {
     tool('mv', 'if [ "$2" = --help ]; then exit 0; fi; if [ "$1" = -fT ]; then shift; fi; exec /bin/mv "$@"');
-    tool('stat', 'if [ "$2" = %h ]; then exec /usr/bin/stat -f %l "$3"; fi; exec /usr/bin/stat -f %Lp "$3"');
+    tool('stat', `case "$2" in
+      %h) exec /usr/bin/stat -f %l "$3" ;;
+      %a) exec /usr/bin/stat -f %Lp "$3" ;;
+      %d:%i) exec /usr/bin/stat -f '%d:%i' "$3" ;;
+      %d:%i:%s:%y:%z) exec /usr/bin/stat -f '%d:%i:%z:%Fm:%Fc' "$3" ;;
+      *) exit 1 ;;
+    esac`);
     tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
     if (!existsSync('/sbin/sha256sum')) tool('sha256sum', 'exec /usr/bin/shasum -a 256 "$@"');
   }
@@ -167,8 +173,13 @@ function fixture(session = 'anonymous') {
     const sums = readdirSync(cwd).map(name => digest(name) + '  ' + name);
     writeFileSync(join(cwd, 'CONTENTS.sha256'), sums.join('\n') + '\n');
     const template = readFileSync('deploy/docker/install.sh', 'utf8');
-    const installer = template
-      .replaceAll(/__\w+_MANIFEST__/g, digest('CONTENTS.sha256'))
+    // Stand in for the archived 57dccc4 manifest without storing a release image in Git.
+    const manifest = digest('CONTENTS.sha256');
+    const source = build === 'previous'
+      ? template.replace('0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b', manifest)
+      : template;
+    const installer = source
+      .replaceAll(/__\w+_MANIFEST__/g, build === 'previous' ? '1'.repeat(64) : manifest)
       .replaceAll(/__\w+_SHA256__/g, '0'.repeat(64));
     function run(args: string[], fail = '', answers?: string[] | 'detached') {
       writeFileSync(join(state, 'calls'), '');
@@ -184,7 +195,8 @@ function fixture(session = 'anonymous') {
         env: {
           PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: fail === 'home' ? 'relative' : home, STATE: state,
           ...(fail === 'tcp' ? { DOCKER_HOST: 'tcp://synthetic' } : {}),
-          ARCH: arch, FAIL: fail, SESSION: session, IMAGE: process.cwd(), KIT: cwd,
+          ARCH: fail === 'wrong-arch' ? (arch === 'amd64' ? 'arm64' : 'amd64') : arch,
+          FAIL: fail, SESSION: session, IMAGE: process.cwd(), KIT: cwd,
         },
       });
       const calls = readFileSync(join(state, 'calls'), 'utf8');
@@ -263,6 +275,84 @@ test('returning to the deployment menu can still exit without taking an install 
   const result = wizard(['1', '', '', 'r', '5']);
   expect(result.stdout).toContain('环境自检通过');
   expect(result.calls).not.toMatch(/volume |image |load | up -d/);
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test.each(['menu-created', 'menu-replaced', 'menu-removed', 'menu-bound'])(
+  'the first menu rejects a concurrent change before adopting another deployment (%s)', scenario => {
+    const { home, cwd, wizard } = fixture('setup').kit();
+    const config = (port: number) => JSON.stringify({
+      mode: 'local', origin: 'http://127.0.0.1:' + port, mcp: 'false', oauth: 'false',
+    }, null, 4);
+    if (scenario !== 'menu-created') writeFileSync(join(cwd, 'compose.yaml'), config(18788));
+    if (scenario === 'menu-bound') mkdirSync(join(cwd, '.restore-pending'));
+    writeFileSync(join(cwd, 'replacement'), config(18789));
+    const result = wizard(['1'], [], scenario);
+    expect(result.stdout).toContain('配置或恢复状态已变化');
+    expect(result.stdout).not.toMatch(/按原配置继续|本机 Web 端口|提供原快照|正在下载|首次设置码/);
+    expect(result.calls).not.toMatch(/volume |image |load | up -d|owner\.js setup/);
+    expect(readdirSync(home)).toEqual([basename(cwd)]);
+  });
+
+test('a pending configuration committed during the volume lookup invalidates the first choice', () => {
+  const { kit, tool } = fixture();
+  const { home, cwd, wizard } = kit();
+  writeFileSync(join(cwd, '.compose.pending'), 'pending');
+  tool('docker', 'if [ "$1 $2" = "volume ls" ]; then mv "$KIT/.compose.pending" "$KIT/compose.yaml"; fi\n' + docker);
+  const result = wizard(['1'], [], 'parallel-commit');
+  expect(result.stdout).toContain('配置或恢复状态已变化');
+  expect(result.stdout).not.toMatch(/按原配置继续|本机 Web 端口/);
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe('pending');
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('a verified previous build explains how to manage the original installation without running it', { timeout: 10_000 }, () => {
+  const { home, cwd, wizard, run } = fixture('setup', 'previous').kit();
+  const incomplete = wizard(['1'], [], 'previous');
+  expect(incomplete.stdout).toContain('未找到完整的部署配置');
+  expect(incomplete.stdout).not.toContain('sh prism.sh up');
+  writeFileSync(join(cwd, 'compose.yaml'), 'saved');
+  expect(wizard(['5']).stdout).toContain('环境自检通过');
+  const result = wizard(['1'], [], 'previous');
+  for (const step of ['57dccc4', 'cd "$HOME/prism-v0.9.1"', 'sh prism.sh status', 'sh prism.sh doctor', 'sh prism.sh up']) {
+    expect(result.stdout).toContain(step);
+  }
+  expect(result.calls).not.toMatch(/volume |image |load | up -d|owner\.js setup/);
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+  mkdirSync(join(cwd, '.restore-pending'));
+  const pending = wizard(['1'], [], 'previous');
+  expect(pending.stdout).toContain('原快照');
+  expect(pending.stdout).toContain('README.md');
+  expect(pending.stdout).not.toContain('sh prism.sh up');
+  const unattended = run(['install', '--non-interactive'], 'previous');
+  expect(unattended.stderr).toContain('57dccc4');
+  expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
+});
+
+test('foreign architectures, unknown manifests and damaged previous builds never suggest executing the kit', () => {
+  const { cwd, wizard } = fixture('setup', 'previous').kit();
+  writeFileSync(join(cwd, 'compose.yaml'), 'saved');
+  const foreign = wizard(['1'], [], 'wrong-arch');
+  expect(foreign.stdout).toContain('架构不匹配');
+  writeFileSync(join(cwd, 'prism.sh'), 'damaged');
+  const damaged = wizard(['1'], [], 'damaged');
+  expect(damaged.stdout).toContain('文件校验失败');
+  writeFileSync(join(cwd, 'CONTENTS.sha256'), 'unknown');
+  const unknown = wizard(['1'], [], 'unknown');
+  expect(unknown.stdout).toContain('文件清单');
+  for (const attempt of [foreign, damaged, unknown]) {
+    expect(attempt.stdout).not.toContain('sh prism.sh');
+    expect(attempt.calls).not.toMatch(/volume |image |load | up -d/);
+  }
+});
+
+test('preflight explains when stat cannot report the metadata used by the first menu', () => {
+  const { kit, tool } = fixture();
+  const { home, cwd, wizard, run } = kit();
+  tool('stat', 'case "$2" in %h) echo 1 ;; %a) echo 600 ;; %d:%i) echo 1:2 ;; *) echo "1:2:3:?:?" ;; esac');
+  for (const output of [wizard(['5'], [], 'stat').stdout, run(['install', '--check'], 'stat').stderr]) {
+    expect(output).toMatch(/stat -c.*GNU coreutils/);
+  }
   expect(readdirSync(home)).toEqual([basename(cwd)]);
 });
 
