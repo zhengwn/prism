@@ -43,6 +43,7 @@ attrs = termios.tcgetattr(master)
 attrs[3] &= ~termios.ECHO
 termios.tcsetattr(master, termios.TCSANOW, attrs)
 prompt = {"menu-created": "部署方式 [1]", "menu-replaced": "选择操作 [1]",
+          "menu-in-place": "选择操作 [1]",
           "menu-removed": "选择操作 [1]", "menu-bound": "选择操作 [1]",
           "changed-config": "按原配置继续", "changed-restore": "按原配置继续",
           "changed-setup": "重新生成"}.get(scenario)
@@ -71,6 +72,10 @@ while True:
                 (target / ".restore-pending" / ("sha256-" + "a" * 64)).mkdir()
             elif scenario == "menu-removed":
                 (target / "compose.yaml").rename(target / "previous")
+            elif scenario == "menu-in-place":
+                config = target / "compose.yaml"
+                config.write_bytes(config.read_bytes().replace(b"18788", b"18789"))
+                (target / "edited").touch()
             else:
                 (target / "replacement").replace(target / "compose.yaml")
             os.write(master, reply.encode() + b"\n\x04")
