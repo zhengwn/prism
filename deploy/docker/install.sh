@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde|\
+        1ab24dbd3c13d09bd85e5395a7146d224fc2546b8982bf58c6c8c9baa58ee6af) echo 494c004 ;;
         6716f7b2ab1c19688d8ac405e1ab71b7ad34c3d12dcf0e972d16e8df408a67dd|\
         0ff3f18b010df3b70ff36c7f14fa646786905645da0d7574212d56cb32ebfd45) echo ac4b7cd ;;
         c05de0fe057f6a550876382061cb73471ccdeb6e0a0ab5b86dffcba5eacbca15|\
@@ -250,20 +252,32 @@ menu_state() (
     done
     exit "$retry"
 )
+# Keep the most recent sample in the parent shell. Equal seconds are valid.
+sample_menu_clock() {
+    now=$(date +%s 2>/dev/null) || return 1
+    case "$now" in ''|*[!0-9]*) return 1 ;; esac
+    [ -z "$menu_second" ] || [ "$now" -ge "$menu_second" ] || return 2
+    menu_second=$now
+}
+check_menu_clock() {
+    sample_menu_clock && return 0
+    if [ "$?" -eq 2 ]; then fail '检测到主机时钟回拨，请核对时间后重跑向导。'; fi
+    fail '向导需要支持 date +%s 的工具。请使用 GNU coreutils。'
+}
 capture_menu() {
     # Require a stable sample across a real second for coarse or recent
     # timestamps. Never read configuration contents to display the menu.
-    menu_second=$(date +%s) || return 1
+    menu_second=''
+    sample_menu_clock || return 1
     initial_menu=$(menu_state "$menu_second" initial) && return 0
     [ "$?" = 2 ] || return 1
     sleep 1 || return 1
-    menu_second=$(date +%s) || return 1
+    sample_menu_clock || return 1
     current=$(menu_state "$menu_second") || return 1
     [ "$current" = "$initial_menu" ]
 }
 menu_unchanged() {
-    now=$(date +%s) || fail '无法核对主机时钟，请重跑向导。'
-    [ "$now" -ge "$menu_second" ] || fail '检测到主机时钟回拨，请核对时间后重跑向导。'
+    check_menu_clock
     current=$(menu_state) || fail '无法核对安装目录，请检查权限后重跑向导。'
     [ "$current" = "$initial_menu" ] || fail '配置或恢复状态已变化，请重新运行向导核对。'
 }
@@ -376,6 +390,7 @@ wizard() {
         if printf '%s\n' "$volumes" | grep -Fxq "${project}_verification-data"; then
             config=$target/.compose.pending
         else
+            [ "$?" -eq 1 ] || fail '无法核对 Docker 数据卷，请检查 grep 是否支持 -Fxq 后重试。'
             say '数据卷尚未创建。请按 .compose.pending 中的原选项重填，保留监听地址和代理上游端口。' \
                 '如需更换端口等设置，请先退出向导，在安装目录执行 sh prism.sh archive-pending 保存原配置。'
         fi
@@ -742,7 +757,7 @@ check_environment() {
         stat -c '%d:%i' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+$' &&
             stat -c '%d:%i:%s:%Y:%Z' /dev/null 2>/dev/null | grep -Eq '^[0-9]+(:[0-9]+){4}$' ||
             fail '向导需要 stat -c 支持设备号、inode、大小及修改和变更时间。请使用 GNU coreutils。'
-        date +%s 2>/dev/null | grep -Eq '^[0-9]+$' || fail '向导需要支持 date +%s 的工具。请使用 GNU coreutils。'
+        check_menu_clock
     fi
     docker_host
     case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
@@ -750,6 +765,7 @@ check_environment() {
 }
 
 check_only() {
+    menu_second=''
     check_environment wizard
     say "环境自检通过  ·  本机 Docker $platform  ·  Compose 支持 up --wait-timeout" \
         '安装工具和 HOME 目录权限检查通过。未检查网络、证书、端口和现有部署，未下载或安装。'
