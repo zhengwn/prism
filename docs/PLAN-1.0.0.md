@@ -2,9 +2,24 @@
 
 **本机验证通过，暂不建议发布 1.0.0。** 真实跨厂商离线交接尚未完成。本页记录服务版的稳定交付条件。对应[服务版路线图](ROADMAP.md)和[协作体验验收](PLAN-0.9.0.md)。[0.9.0 体验版](PLAN-0.9.0.md#ubuntu-体验版)与 [0.9.1 修订版](PLAN-0.9.1.md)单独交付。[重发版复审](PLAN-0.9.1.md#重发版复审)记录了本次 0.9.1 更新包含的修复与本地验收。本页保留各次验证时的版本号，1.0.0 稳定交付仍需进一步验收。
 
+## Linux Docker 部署验证
+
+[v0.9.1 本次更新](PLAN-0.9.1.md#linux-docker-部署更新)的[安装向导](../deploy/docker/install.sh)按工具和本机 Docker 能力检查环境。新增[本机 Web](../deploy/docker/compose.yaml)与[独立 HTTPS](../deploy/docker/compose.https.yaml)两种标准 Compose 模板。历史归档名中的 `ubuntu` 继续保留。下表记录合并前的合成演练，最终附件的验证范围见[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
+
+| ARM64 隔离测试环境 | Docker Engine | Compose | 验证结果 |
+| --- | --- | --- | --- |
+| Ubuntu 24.04.5 | 29.1.3 | 2.40.3 | 向导、本机 Web 和 HTTPS 模板通过 |
+| Debian 13 | 26.1.5 | 2.26.1 | 向导、本机 Web 和 HTTPS 模板通过 |
+
+- 用本轮源码构建的应用、发布镜像的系统层和冻结依赖制作一次性测试包。两台测试机在运行 `--check` 前后核对主目录及 Docker 卷清单不变。用回环 HTTPS 服务提供该包，安装向导检查自动 HTTPS 的确认页，再返回选择测试证书、回环监听和远程 MCP。首次发码、Web 安装类型、所有者创建、同配置重跑、暂停后启动、保留卷复建、`doctor`、`check` 和卷外备份均通过。
+- 独立模板还验证了前一构建 [c257afa](https://github.com/zhengwn/prism/commit/c257afa9e9d93705fdd2f29498866ff37f9d329b) ARM64 镜像。本机模板只发布 `127.0.0.1:18788`。HTTPS 模板用 Caddy 本地证书和回环端口，两种模板均验证 MCP 默认关闭、重启与保留卷复建。Debian 另验证缺少域名时拒绝启动 HTTPS、自选端口 19788、同项目切换模板后保留数据和网关卷隔离。
+- 向导与 HTTPS 模板显式开启 MCP 后，均用[合成交接](../scripts/verify-handoff.mjs)验证独立密钥连接、OAuth 动态注册、写入、回读、引文、隔离和撤权。Node 26.15.1 与 24.14.0 各通过 `pnpm check`（801 项）和 `pnpm test:e2e`（181 项）。[安装器回归](../tests/integration/docker-lifecycle.test.ts)另覆盖命令缺失、平台不兼容、非本机 Docker、Compose 能力不足和旧配置复用。
+
+以上是本机合成验证。没有在具体 NAS、宝塔或 1Panel 界面中实测，未验证公网 DNS、公共证书、真实云端 Agent 或本轮原生 AMD64。无需在用户服务器安装上述测试环境。
+
 ## 从 Ubuntu 安装到首次写入
 
-[v0.9.1 本次更新](PLAN-0.9.1.md#云端-agent-接入更新)把[安装向导](DEPLOY-VERIFY.md#一键安装)、首次设置和[接入用途](MCP-SETUP.md#云端-agent-的浏览器授权)串在一起。下面记录合并前的本机合成演练。最终附件和构建提交以[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)为准。
+[v0.9.1 构建 c257afa](PLAN-0.9.1.md#云端-agent-接入更新)把[安装向导](DEPLOY-VERIFY.md#一键安装)、首次设置和[接入用途](MCP-SETUP.md#云端-agent-的浏览器授权)串在一起。下面记录合并前的本机合成演练。最终附件和构建提交以[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)为准。
 
 - 在独立 Ubuntu 24.04.5 ARM64 虚拟机中按仓库 Dockerfile 构建，使用 Docker 29.1.3、Compose 2.40.3 和空卷。仓库默认 Compose 在首次启动、重启和保留卷复建时仅发布回环 Web，MCP、OAuth 发现和动态注册均关闭。Web 会话识别为 Compose。
 - 用回环 HTTPS 下载服务代替 GitHub 分发本轮合成安装包，保留向导的归档与内部清单校验。选择自动 HTTPS 和接入方式 2 核对确认页，输入 `r` 改用测试证书、`127.0.0.1:443` 和接入方式 2，未预登记客户端。Caddy 和 Prism 启动后，向导给出设置码和接入步骤。Chromium 在同一台虚拟机访问该实例，使用终端设置码创建所有者，只填标题保存 Atlas。
@@ -27,7 +42,7 @@
 
 ## 当前源码的官方 Skill
 
-[官方 Skill](design/skills.md#官方-skill-和自定义规则)随 [v0.9.1 本次更新](PLAN-0.9.1.md#云端-agent-接入更新)提供，数据库仍为 Schema 16。同版本旧构建保留原有简短引导，下方历次验收记录对应各自的构建。
+[官方 Skill](design/skills.md#官方-skill-和自定义规则)从 [v0.9.1 构建 c257afa](PLAN-0.9.1.md#云端-agent-接入更新)开始提供，数据库仍为 Schema 16。更早的同版本构建保留原有简短引导，下方历次验收记录对应各自的构建。
 
 本次在隔离目录与回环服务中使用虚构的 Atlas 项目。
 

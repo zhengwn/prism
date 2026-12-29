@@ -1,20 +1,30 @@
-# Prism Ubuntu Docker 与远程 MCP
+# 用 Docker 部署 Prism
 
-[一键安装](#一键安装) · [授权与首次写入](#让-agent-写第一篇文档) · [使用 API Key](#使用-api-key-接入) · [排查接入问题](#卡在哪一步) · [已装过 v0.9.1](#已装过-v091)
+[一键安装](#一键安装) · [标准 Docker Compose](#标准-docker-compose) · [授权与首次写入](#让-agent-写第一篇文档) · [使用 API Key](#使用-api-key-接入) · [排查接入问题](#卡在哪一步) · [已装过 v0.9.1](#已装过-v091)
 
-[v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 本次更新加入云端 Agent 自动注册、浏览器授权和内置官方 Skill，沿用 Schema 16。**已装过同版本，请先[核对构建](#已装过-v091)，不要覆盖原安装目录或卷。** 从 v0.9.0 或旧验证包迁移时，在首次启动新版前[备份旧库](#从旧版本迁移)。
+[v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 本次更新加入 [Linux 主机自检](#只检查环境)和两份[独立 Compose 模板](#标准-docker-compose)，保留云端 Agent 自动注册、浏览器授权和内置官方 Skill，沿用 Schema 16。**已装过同版本，请先[核对构建](#已装过-v091)，不要覆盖原安装目录或卷。** 从 v0.9.0 或旧验证包迁移时，在首次启动新版前[备份旧库](#从旧版本迁移)。
+
+**直接使用已有的 Linux Docker 主机，无需更换发行版。** 根据管理方式选择入口。
+
+| 使用环境 | 推荐入口 | 首次设置 |
+| --- | --- | --- |
+| 有服务器终端，想用域名连接 Agent | [一键安装](#一键安装)，也可只开本机 Web | 向导显示一次性码 |
+| NAS、宝塔、1Panel 或习惯自己管理 Compose | [导入发布镜像](#标准-docker-compose)，选本机 Web 或 HTTPS 模板 | 在 Prism 容器终端获取一次性码 |
+| 已有完整源码，只在本机使用 | [仓库根目录 Compose](#从源码构建镜像)，端口 8787 | 在项目目录执行 Compose 命令 |
 
 ## 一键安装
 
 **已有域名，想让 Agent 写下第一篇文档？** 下面用安装向导启用 HTTPS 和远程 MCP，在浏览器里给写作助手 A 授权，让它在 Atlas 下新增一篇复盘，再让只读助手 B 查到这篇复盘。已登录的用户可以直接[从授权开始](#让-agent-写第一篇文档)。
 
-- **服务器**　Ubuntu AMD64 或 ARM64，已安装本机 Docker Engine、支持 `up --wait-timeout` 的 Compose v2，以及 curl、tar、sha256sum 和 flock。用安装账号执行 `docker version` 应能看到 Server，`docker compose version` 应能显示版本。脚本不安装系统软件，无需 GitHub 登录、Node 或 pnpm。
+- **服务器**　Linux AMD64 或 ARM64，安装账号可以通过本机 Unix socket 使用 Docker Engine。运行 `docker version` 要能看到 Server，`docker compose up --help` 要有 `--wait-timeout`。只有旧版 `docker-compose` 命令时请安装 Compose 插件。优先验证 Ubuntu 和 Debian，其他发行版请先[检查环境](#只检查环境)。
+- **工具**　需要可写的用户主目录、`sh`、支持 HTTPS 的 curl、tar、gzip、flock 及常用 Linux 工具。推荐 GNU tar、coreutils、findutils。脚本不会自动安装系统软件，无需 GitHub 登录、Node 或 pnpm。精简系统缺少这些工具时，可改用[标准 Compose](#标准-docker-compose)。
+- **只想本机使用**　下一步选 1，打开宿主机上的 `http://127.0.0.1:18788`。无需域名、证书或 Agent，MCP 关闭。其他电脑上的 `127.0.0.1` 指向那台电脑自己。
 - **域名**　将专用子域名的 A 记录指向服务器公网 IPv4，确保云安全组和主机防火墙允许外部访问 TCP 80、443，两个端口都空闲。若有 AAAA 记录，也要保证对应地址能访问。自动 HTTPS 会从 Docker Hub 拉取 Caddy 并向证书机构申请证书。已有 Nginx 或 Caddy 占用端口时，改选[已有反向代理](#使用宿主机反向代理)。脚本不会替你改 DNS、防火墙或现有代理。
 - **Agent 客户端**　确认能添加 Streamable HTTP 类型的远程 MCP 服务。浏览器授权需要客户端支持 OAuth 动态注册、独立域名的 HTTPS 回调和 S256 PKCE。只支持 Bearer Token 或自定义认证头时，可[使用 API Key](#使用-api-key-接入)。必须使用固定 OAuth 客户端 ID 时，按[预登记步骤](#可选-oauth)在向导中选 3。
 
 ### 交互安装
 
-核对[安装条件](#一键安装)后，在 Ubuntu 服务器的私有 SSH 终端运行。下面的命令跟随 GitHub 最新版，本文按 v0.9.1 演示。要固定版本或先核对脚本，可用[校验安装](#先校验再执行)。
+核对[安装条件](#一键安装)后，在 Linux Docker 主机的私有终端运行。下面的命令跟随 GitHub 最新版，本文按 v0.9.1 演示。要固定版本或先核对脚本，可用[校验安装](#先校验再执行)。
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
@@ -58,16 +68,16 @@ curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh 
 
 ### 使用 API Key 接入
 
-适用于不支持浏览器授权的客户端、需要“仅建议”的任务和[此前的 v0.9.1 安装包](#已装过-v091)。每个 Agent 各用一个连接。
+适用于不支持浏览器授权的客户端、需要“仅建议”的任务和[没有动态注册的早期 v0.9.1 构建](#已装过-v091)。每个 Agent 各用一个连接。
 
-1. 打开已保存的 Atlas 最新版，点“授权 Agent” → “使用 API Key（兼容方式）”。旧包会直接显示表单。核对授权范围包含 Atlas 和现有及未来的子文档。
+1. 打开已保存的 Atlas 最新版，点“授权 Agent” → “使用 API Key（兼容方式）”。若早期构建直接显示表单，直接填写即可。核对授权范围包含 Atlas 和现有及未来的子文档。
 2. 连接名称填 `Atlas 写作助手`，在密钥表单里选“读取和新增”，点“生成 API Key”。给查阅助手 B 授权时另建 `Atlas 查阅助手`，保留“只读”。上方的“接入用途”只影响浏览器授权指令。
 3. 在对应客户端添加 MCP 服务器，名称可填 `prism`，传输选 `Streamable HTTP`，URL 填完整 **MCP 地址**，例如 `https://prism.example.com/mcp`。在 **Bearer Token** 栏只填 API Key 原值。若只支持自定义头，用客户端的凭据管理功能设置 `Authorization` 为 `Bearer <API Key>`，两种方式选一种。
 4. **完整密钥只显示一次。** 在客户端保存并重新连接，回到 Prism 点“已保存密钥”。不要将密钥写入网址或聊天。让 A 按[写入示例](#让-agent-写第一篇文档)第 4 步新建并回读复盘，B 用自己的连接查证。
 
 ### 卡在哪一步
 
-**没有设置码或已过期**　仅在尚未创建所有者时，用原安装账号在服务器私有终端运行下面的命令。新码会使旧码失效。
+**没有设置码或已过期**　仅在尚未创建所有者时，用原安装账号在服务器私有终端运行下面的命令。新码会使旧码失效。下方 `prism.sh` 命令只适用于向导或安装包管理的实例。使用独立 YAML 时请按[标准 Compose 的设置步骤](#创建所有者和日常管理)操作。
 
 ```sh
 cd "$HOME/prism-v0.9.1" && sh prism.sh doctor && sh prism.sh setup
@@ -90,7 +100,8 @@ cd "$HOME/prism-v0.9.1" && sh prism.sh doctor && sh prism.sh setup
 用原安装账号查看 `$HOME/prism-v0.9.1/REVISION`，和[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)标出的提交核对。同版本的安装包可能来自不同提交。
 
 - **提交一致**　用原目录的 `sh prism.sh doctor` 检查入口。已开启远程 MCP 时可直接[授权](#让-agent-写第一篇文档)。已有设置会沿用，若只开了 Web，请按[换配置步骤](#已装好网页但没开-mcp)启用 MCP。
-- **使用此前的安装包**　早期构建没有“接入用途”、动态注册和内置官方 Skill。可继续用原版的[独立 API Key](#使用-api-key-接入) 或[预登记 OAuth](#可选-oauth)。若设置页列出源码和 Docker 命令，已有向导设置码时直接填入即可。
+- **上一构建 `c257afa`**　已支持动态注册、选择接入用途、浏览器授权和内置官方 Skill，可继续[给 Agent 授权](#让-agent-写第一篇文档)。当时的安装器没有 `--check`，面板上也没有容器终端提示。想单独检查主机时，可使用本次发布的脚本[只做自检](#只检查环境)。
+- **更早的构建**　没有“接入用途”、动态注册和内置官方 Skill 时，可继续用原版的[独立 API Key](#使用-api-key-接入) 或[预登记 OAuth](#可选-oauth)。若设置页列出源码和 Docker 命令，已有向导设置码时直接填入即可。
 
 **重跑安装器不会自动升级旧构建。** 同版共用安装目录、Compose 项目、镜像标签和数据卷。新脚本校验旧目录时可能报告清单不一致。请保留原安装目录、镜像、卷和备份，不要混用两次下载的文件、覆盖旧目录或删除卷。要单独试用本次更新，可在没有同版实例的另一台 Docker 主机上新装测试库。
 
@@ -101,6 +112,25 @@ cd "$HOME/prism-v0.9.1" && sh prism.sh doctor && sh prism.sh setup
 - **端口和数据**　主机有 `ss` 时，首次确认安装后会先检查所选 IPv4 TCP 监听端口。已有代理模式只检查 Prism 上游端口。端口占用时可重选入口，向导会保留已选快照，输入 `r` 可重新选择。中断的恢复须指定原快照继续。最终以容器实际启动和入口检查为准。
 - **已有配置**　向导和[参数式安装](#参数式安装)共用目录 `$HOME/prism-v0.9.1`、Compose 项目 `prism-v0-9-1` 和卷。请勿同时在其他终端变更部署。等待确认期间若配置或恢复标记发生变化，向导会停止，请核对后重跑。重跑不会自动换码，未创建所有者时可确认重新发码。重发前会重新检查入口和会话状态，检查失败不会发码。
 - **版本**　同一版本号下的构建可能不同，请下载配套的安装器、归档和校验文件。安装目录中的 `REVISION` 应与[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)注明的提交一致。
+
+### 只检查环境
+
+本次发布的 [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) 支持 `--check`。已下载脚本时，在脚本所在目录运行 `sh install.sh --check`。也可以在目标主机执行下列命令，直接读取发布页上的脚本。
+
+```sh
+curl -fsSL https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh | sh -s -- --check
+```
+
+看到“环境自检通过”后再按[交互安装](#交互安装)继续。自检核对当前账号的主目录权限、常用工具选项、本机 Docker Unix socket、服务端平台和 Compose 的 `up --wait-timeout`。无需交互终端，不下载架构包、不创建安装目录或数据卷，也不检查现有部署、外部 DNS、端口或证书。正常安装会自动做相同检查。
+
+已有源码时，在仓库根目录执行 `sh deploy/docker/install.sh --check` 也能自检。源码模板只有打包时才会填入两种架构的摘要，实际安装请用发布附件。若手里的 `sh install.sh --help` 没列出 `--check`，请勿把该参数传给旧脚本。
+
+| 自检提示 | 处理方法 |
+| --- | --- |
+| 缺少 docker 或看不到 Server | 核对 Docker 客户端、引擎和当前账号的权限。Debian 13 精简安装时，`docker.io` 可能需要另配 `docker-cli` |
+| Docker 上下文不是本机 | 在目标主机的终端检查 `docker context show`、`DOCKER_HOST` 和 `DOCKER_CONTEXT`。远程控制台可改用面板的 Compose 项目 |
+| 缺少 Compose 或不支持等待参数 | 确认安装的是 `docker compose` 插件。只支持基础编排时用独立 YAML，在面板观察健康状态 |
+| BusyBox 缺选项或找不到 flock | 按提示安装对应 GNU 工具或 util-linux，或直接在面板导入镜像。不必更换系统 |
 
 ### 先校验再执行
 
@@ -130,7 +160,7 @@ sh install.sh --non-interactive
 
 | 使用场景 | `install.sh` 首次安装参数 | 生效范围 |
 | --- | --- | --- |
-| 本机 Web | `--non-interactive` 或 `--port 18788` | 仅 Ubuntu 的 `127.0.0.1:18788`，MCP 关闭 |
+| 本机 Web | `--non-interactive` 或 `--port 18788` | 仅宿主机的 `127.0.0.1:18788`，MCP 关闭 |
 | 独立域名，80 和 443 可用 | `--https prism.example.com --mcp` | Caddy 自动申请和续期证书，开放 Web 与受认证的 `/mcp` |
 | 有自己的证书 | `--https prism.example.com --cert-dir /srv/prism-tls --mcp` | Caddy 使用指定证书，可选 `--port 8443` |
 | 同机已有 Nginx 或 Caddy | `--proxy prism.example.com --mcp` | 保留宿主机现有 TLS 入口，Prism 在宿主机回环端口 18789 等待代理 |
@@ -154,6 +184,83 @@ sh install.sh --https prism.example.com --cert-dir /srv/prism-tls --port 8443 --
 ```
 
 该模式只发布所选 HTTPS 端口，默认绑定所有 IPv4 接口。仅本机演练时附加 `--bind 127.0.0.1`。首次只传 `--port 18788` 可直接启动本机 Web，端口可更换。
+
+## 标准 Docker Compose
+
+已有 NAS 或服务器管理面板时，可用 **一个独立的 Compose 项目** 管理 Prism。面板需要能导入本地镜像、编辑 Compose YAML、管理项目文件和打开容器终端。没有这些功能、已有代理占用 80 或 443，或需要从快照恢复时，优先用[一键安装向导](#一键安装)。
+
+**两种安装方式选一种。** 独立 YAML 只能放在单独的 Compose 项目目录中，不能覆盖向导生成的 `$HOME/prism-v0.9.1/compose.yaml`。请勿沿用向导的项目名 `prism-v0-9-1` 或数据卷。新项目不会自动继承向导中的资料。
+
+| 你希望怎样访问 | 选用一个文件 | 需要填写 |
+| --- | --- | --- |
+| 宿主机本机 Web | [compose.yaml](https://github.com/zhengwn/prism/releases/download/v0.9.1/compose.yaml) | AMD64 默认可用，ARM64 设置 `PRISM_ARCH=arm64` |
+| 从其他设备访问，或授权云端 Agent | [compose.https.yaml](https://github.com/zhengwn/prism/releases/download/v0.9.1/compose.https.yaml) | 同样选择架构，另填 `PRISM_DOMAIN`。只有需要远程 MCP 时才加 `PRISM_GATEWAY_MCP=1` |
+
+### 导入已有镜像
+
+1. 从同一 [v0.9.1 发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)下载上表中的一份 YAML、对应架构包和 `SHA256SUMS`，按清单核对 YAML 与架构包的 SHA-256。x86_64 选 `prism-ubuntu-amd64.tar.gz`，aarch64 选 `prism-ubuntu-arm64.tar.gz`。文件名中的 `ubuntu` 为兼容旧下载地址保留。
+2. 在独立的空目录解压外层归档。若已有同名镜像，先核对来源和归档中的 `image.id`，不要覆盖其他实例依赖的镜像。在面板中导入 **`prism-v0.9.1/image.tar.gz`**，确认镜像名是 `prism-local:v0.9.1-amd64` 或 `prism-local:v0.9.1-arm64`。模板直接使用本地镜像，无需登录镜像仓库或构建源码。
+3. 在另一空目录新建 Compose 项目，建议命名为 `prism-docker`。将选中的 YAML 存为项目的 **`compose.yaml`**。两份模板各自独立，不要叠加。**选 HTTPS 时还要从同一架构包复制 `prism-v0.9.1/configure.mjs` 到项目目录，放在 `compose.yaml` 旁。** 直接粘贴 YAML 时，确认面板支持变量替换，保留命名卷、端口绑定、`pull_policy: never` 和健康检查。
+
+有 Docker 终端时，可用下面的命令校验文件并导入镜像。从只放了三份下载文件的独立目录运行，先确认没有同名镜像。示例选择 HTTPS，仅需本机 Web 时，将第一行改成 `template=compose.yaml`。随后按第 3 步另建项目。
+
+```sh
+template=compose.https.yaml
+arch=$(docker version --format '{{.Server.Arch}}')
+archive=prism-ubuntu-${arch}.tar.gz
+awk -v name="$template" '$2 == name {print}' SHA256SUMS | sha256sum --strict -c - &&
+  awk -v name="$archive" '$2 == name {print}' SHA256SUMS | sha256sum --strict -c - &&
+  tar -xzf "$archive" &&
+  docker load -i prism-v0.9.1/image.tar.gz &&
+  docker image inspect --format '{{.Id}}' "prism-local:v0.9.1-$arch" |
+    grep -Fx -f prism-v0.9.1/image.id
+```
+
+### 启动网页或 HTTPS
+
+**本机 Web**　默认只监听宿主机的 `127.0.0.1:18788`，MCP 关闭。浏览器在别的设备上时，请选 HTTPS 模板。需要换宿主机端口时，只设置 `PRISM_WEB_PORT`，例如 `19788`。文档链接会跟随这个值。不要把内部 HTTP 端口直接映射到公网。
+
+**HTTPS**　确认域名指向本机且 TCP 80、443 可用。将归档中的 `configure.mjs` 放在所选 YAML 旁边，确保面板能按这个项目目录解析相对路径。模板从 Docker Hub 拉取固定摘要的 Caddy 镜像，并自动申请和续期证书，启动时会对外发布 80 和 443。网关初始化容器 `prepare-gateway` 成功退出（状态 0）属于正常现象。它只负责校验域名、创建网关凭据和私有配置，不读取知识库。
+
+把所需的变量填在面板项目的环境设置中，或放在项目目录的 `.env` 里。下面以 ARM64 主机开启 HTTPS 和远程 MCP 为例。用自己的专用域名替换示例，只填小写主机名。AMD64 删掉第一行，只想用网页就删掉第三行。
+
+```dotenv
+PRISM_ARCH=arm64
+PRISM_DOMAIN=prism.example.com
+PRISM_GATEWAY_MCP=1
+```
+
+在面板部署项目，等待 `prism` 健康。使用终端时，先进入放有 `compose.yaml` 的项目目录。请保留项目设置和 `.env`，以便后续停止或重建。只有 HTTPS 项目会启动 `prepare-gateway` 和 `caddy`。
+
+```sh
+docker compose config --quiet && docker compose up -d
+docker compose ps
+```
+
+### 创建所有者和日常管理
+
+打开 **`prism` 容器终端**，在 `/opt/prism` 执行以下命令获取一次性设置码。即使旧版网页只显示宿主机命令，在容器内也用这一条。
+
+```sh
+node apps/server/dist/owner.js setup
+```
+
+也可以在**宿主机的项目目录**执行 `docker compose exec prism node apps/server/dist/owner.js setup`。两种方式选一种，新码会使旧码失效。在本机 Web 地址或自己的 HTTPS 域名打开 Prism，10 分钟内填码并创建所有者。已有账号直接登录。忘记密码时将命令末尾的 `setup` 换为 `recover`。开启 MCP 后按[首次写入](#让-agent-写第一篇文档)授权，地址为 `https://你的域名/mcp`。
+
+- **检查访问范围**　确认 `/health` 返回 `"status":"ok"`。HTTPS 模板默认 MCP 关闭，未认证请求 `/mcp` 返回 404。只在明确设置 `PRISM_GATEWAY_MCP=1` 并重新部署后返回 401。证书和回调地址仍需在客户端核对。
+- **保留数据**　正文、历史和附件存于 `prism-data` 命名卷的 `/data`。保留项目名和卷。停服用 `docker compose stop`，再启动用 `docker compose up -d`。变更入口或配置前先[备份](https://github.com/zhengwn/prism/blob/v0.9.1/docs/OPERATIONS.md#终端命令)。在独立 Compose 项目内切换两份模板时，先用原文件执行 `docker compose down`，再在该项目目录更换 YAML 并启动，不能带 `-v`。撤销不再使用的 Agent 请在关停远程入口前操作。
+- **管理边界**　这些模板直接使用 Compose，不执行向导的 `sh prism.sh` 命令。使用 `-f` 或 `-p` 时，每次管理都带上同一文件和项目名。面板若不支持初始化依赖、只读挂载或共享网络命名空间，请改用向导，不要删除隔离配置。
+
+### 从源码构建镜像
+
+已有完整仓库时，无需下载发布包。在仓库根目录使用[源码自带的 compose.yaml](https://github.com/zhengwn/prism/blob/v0.9.1/compose.yaml)，请勿用同名发布附件覆盖它。
+
+```sh
+docker compose up --build --wait &&
+  docker compose exec prism node apps/server/dist/owner.js setup
+```
+
+用宿主机浏览器打开 `http://127.0.0.1:8787`。此方式默认项目名为 `prism-server`，仅提供本机 Web，使用独立数据卷。它需要构建镜像和下载依赖，不能只把根目录的 YAML 粘进面板。
 
 ## 使用宿主机反向代理
 
@@ -197,7 +304,7 @@ PRISM_GATEWAY_MCP=1 pnpm start
 
 ### 可选 OAuth
 
-本次更新的 v0.9.1 开启远程 MCP 后即支持动态注册，通常选 2 即可。客户端需要固定 ID 或使用此前的安装包时，在向导的“接入方式”选 3，或在首次安装参数中追加 `--oauth-client 客户端ID 完整回调URI`，可重复预登记最多 16 个不同的客户端。示例中的回调需换成实际客户端提供的地址。服务器使用授权码和 S256 PKCE，所有者登录后逐次核准范围。
+本次更新的 v0.9.1 和上一构建 `c257afa` 开启远程 MCP 后即支持动态注册，通常选 2 即可。客户端需要固定 ID 或使用没有动态注册的早期构建时，在向导的“接入方式”选 3，或在首次安装参数中追加 `--oauth-client 客户端ID 完整回调URI`，可重复预登记最多 16 个不同的客户端。示例中的回调需换成实际客户端提供的地址。服务器使用授权码和 S256 PKCE，所有者登录后逐次核准范围。
 
 ```sh
 sh install.sh --https prism.example.com --mcp --oauth-client reader https://client.example.com/callback

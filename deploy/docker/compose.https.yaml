@@ -1,0 +1,69 @@
+# Standalone alternative to compose.yaml. Use only with a dedicated DNS name.
+# Keep configure.mjs next to this file. Set PRISM_GATEWAY_MCP=1 to enable remote MCP.
+name: prism-docker
+services:
+  prepare-gateway:
+    image: prism-local:v0.9.1-${PRISM_ARCH:-amd64}
+    pull_policy: never
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    restart: "no"
+    environment:
+      PRISM_PROVISION: "1"
+      PRISM_DOMAIN: "${PRISM_DOMAIN:?Set PRISM_DOMAIN to a dedicated hostname}"
+    command: ["sh", "-ec", "exec node /configure.mjs --https \"$$PRISM_DOMAIN\" >/dev/null"]
+    volumes:
+      - type: bind
+        source: ./configure.mjs
+        target: /configure.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - gateway:/run/prism-gateway
+  prism:
+    image: prism-local:v0.9.1-${PRISM_ARCH:-amd64}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    depends_on:
+      prepare-gateway:
+        condition: service_completed_successfully
+    environment:
+      PRISM_CONTAINER_GATEWAY: "1"
+      PRISM_HTTPS_ORIGIN: "https://${PRISM_DOMAIN:?Set PRISM_DOMAIN to a dedicated hostname}"
+      PRISM_PROXY_SECRET_FILE: /run/prism-gateway/token
+      PRISM_GATEWAY_MCP: "${PRISM_GATEWAY_MCP:-0}"
+    volumes:
+      - prism-data:/data
+      - gateway:/run/prism-gateway:ro
+    # Only Caddy listens on these ports in the shared network namespace.
+    ports:
+      - host_ip: "${PRISM_HTTPS_BIND:-0.0.0.0}"
+        published: "80"
+        target: 80
+      - host_ip: "${PRISM_HTTPS_BIND:-0.0.0.0}"
+        published: "443"
+        target: 443
+    healthcheck:
+      test: ["CMD", "node", "apps/server/dist/gateway-health.js"]
+      interval: 10s
+      timeout: 6s
+      retries: 8
+      start_period: 10s
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    network_mode: service:prism
+    depends_on:
+      prism:
+        condition: service_healthy
+        restart: true
+    command: ["caddy", "run", "--config", "/run/prism-gateway/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - gateway:/run/prism-gateway:ro
+      - caddy-data:/data
+volumes:
+  prism-data:
+  gateway:
+  caddy-data:

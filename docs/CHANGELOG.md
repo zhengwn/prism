@@ -1,8 +1,14 @@
 # Changelog · 服务版
 
-## [0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · 云端 Agent 接入与安装指引
+## [0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · Linux Docker 一键安装与标准 Compose
 
 工程版本 [`0.9.1`](../package.json)，Schema 16。使用[统一安装向导](DEPLOY-VERIFY.md#交互安装)。原 v0.9.0 或验证包用户请在新版首次启动前[备份旧库并独立恢复](DEPLOY-VERIFY.md#从旧版本迁移)。
+
+### Linux Docker 部署更新 · 2026-12-29
+
+- 在 Linux AMD64 或 ARM64 主机上运行向导。新增[只读自检](DEPLOY-VERIFY.md#只检查环境)，检查本机 Docker、Compose、主目录和系统工具。保留旧下载地址和存量配置的识别能力。
+- 新增[两份独立 Compose 模板](DEPLOY-VERIFY.md#标准-docker-compose)。使用管理面板时，可直接导入发布镜像，在应用容器终端生成设置码或恢复码。独立 HTTPS 模板需显式指定域名和开启远程 MCP。
+- 本次保持 v0.9.1，已有实例请[先核对构建](DEPLOY-VERIFY.md#已装过-v091)。前一构建 `c257afa` 已有浏览器授权与官方 Skill，未提供新自检和容器终端提示。
 
 ### 云端 Agent 接入更新 · 2026-12-29
 

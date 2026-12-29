@@ -1,0 +1,24 @@
+# Standalone Web stack for an imported release image. On ARM64 set PRISM_ARCH=arm64.
+name: prism-docker
+services:
+  prism:
+    image: prism-local:v0.9.1-${PRISM_ARCH:-amd64}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${PRISM_WEB_PORT:-18788}"
+        target: 8787
+    environment:
+      PRISM_CONTAINER_WEB_PORT: "${PRISM_WEB_PORT:-18788}"
+    volumes:
+      - prism-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 8
+      start_period: 10s
+volumes:
+  prism-data:

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ubuntu deployment kit. Run from its extracted folder, without sudo.
+# Linux Docker deployment kit. Run from its extracted folder, without sudo.
 set -eu
 umask 077
 unset CDPATH ENV BASH_ENV
@@ -11,12 +11,45 @@ fail() { printf 'Prism: %s\n' "$*" >&2; exit 1; }
 compose() { docker compose --env-file /dev/null -p "$project" -f ./compose.yaml "$@"; }
 setting() { sed -n 's/^    "'"$1"'": "\([^"]*\)".*/\1/p' compose.yaml; }
 local_engine() {
+    for tool in docker flock id sha256sum cut; do
+        command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool。请检查安装账号的 PATH。"
+    done
     endpoint=${DOCKER_HOST:-}
     if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
         endpoint=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}') ||
             fail '无法检查 Docker 上下文。'
     fi
-    case "$endpoint" in unix://*) ;; *) fail '请使用本机 Docker Unix socket。' ;; esac
+    case "$endpoint" in unix:///*) ;; *) fail '请使用本机 Docker Unix socket，检查 DOCKER_HOST 和 DOCKER_CONTEXT。' ;; esac
+    if [ "$action" != cancel-restore ]; then
+        docker compose version >/dev/null 2>&1 || fail '需要 Docker Compose 插件，请先确认 docker compose version 可用。'
+    fi
+}
+# The offline archive can be used without install.sh. Check before creating
+# restore markers, loading images or writing deployment configuration.
+deployment_tools() {
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool。请安装该命令或检查安装账号的 PATH。"
+    done
+    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') ||
+        fail '无法连接本机 Docker。请检查服务和当前账号权限。'
+    case "$platform" in linux/amd64|linux/arm64) ;; *) fail 'Docker 服务端需为 linux/amd64 或 linux/arm64。' ;; esac
+    [ "$platform" = "linux/$(cat architecture)" ] || fail '请使用与 Docker 主机架构匹配的安装包。'
+    printf '%s  /dev/null\n' e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+        sha256sum --check --strict --status - 2>/dev/null ||
+        fail 'sha256sum 需要 --check --strict --status。请在 PATH 中优先使用 GNU coreutils，部分 BusyBox 版本不支持。'
+    case "$action" in
+        up|reconfigure)
+            docker compose up --help | grep -Eq '(^|[[:space:]])--wait-timeout([[:space:]=]|$)' ||
+                fail '请更新 Docker Compose 插件，使 docker compose up 支持 --wait-timeout。'
+            [ "$(realpath -e / 2>/dev/null)" = / ] || fail '需要 realpath -e。请使用 GNU coreutils。'
+            stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' ||
+                fail '需要 stat -c %a。请使用 GNU coreutils。' ;;
+        backup)
+            find /dev/null -mindepth 0 -maxdepth 0 -exec true {} + >/dev/null 2>&1 ||
+                fail 'find 需要 -mindepth、-maxdepth 和 -exec ... +。请使用 GNU findutils。' ;;
+        proxy-config)
+            mv -fT --help >/dev/null 2>&1 || fail '需要 mv -fT。请使用 GNU coreutils。' ;;
+    esac
 }
 # Compose project names are global to a daemon, even across Linux accounts.
 # Bind each kit to its original operator and physical directory. The label
@@ -53,7 +86,6 @@ check_image() {
     sha256sum --check --strict --status CONTENTS.sha256 || fail '部署文件校验失败。'
     arch=$(cat architecture)
     image="prism-local:v0.9.1-$arch"
-    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
     [ "$platform" = "linux/$arch" ] || fail '请使用与 Docker 主机架构匹配的安装包。'
     existing=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     if [ -z "$existing" ]; then
@@ -83,7 +115,13 @@ configure() (
     certs=$(sed -n 's/^    "certs": "\([^"]*\)".*/\1/p' "$tmp/compose.yaml")
     verify_certs "$certs"
     if [ -e compose.yaml ] && [ "$action" != reconfigure ]; then
-        cmp -s "$tmp/compose.yaml" compose.yaml || fail '已有配置不同。需修改时先 down，再用 reconfigure 指定完整参数。'
+        # Keep the original file byte-for-byte, including its final newline.
+        # Only the exact marker emitted by the earlier installer may differ.
+        if ! cmp -s "$tmp/compose.yaml" compose.yaml; then
+            sed 's/^        "PRISM_DOCKER_INSTALLER": "1",$/        "PRISM_UBUNTU_INSTALLER": "1",/' \
+                "$tmp/compose.yaml" > "$tmp/legacy.yaml"
+            cmp -s "$tmp/legacy.yaml" compose.yaml || fail '已有配置不同。需修改时先 down，再用 reconfigure 指定完整参数。'
+        fi
         exit 0
     fi
     if grep -q '"PRISM_CONTAINER_GATEWAY"' "$tmp/compose.yaml"; then
@@ -401,6 +439,11 @@ action=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$action" in
     up|cancel-restore|reconfigure|proxy-config|doctor|status|setup|recover|check|backup|stop|down) local_engine ;;
+esac
+case "$action" in
+    up|reconfigure) deployment_tools cat cmp curl find grep mkdir mktemp mv od realpath rm rmdir sed sleep stat tr ;;
+    backup) deployment_tools cat chmod cmp find grep mkdir mktemp mv sed ;;
+    proxy-config) deployment_tools cat chmod grep mkdir mktemp mv rm sed ;;
 esac
 first=0
 owner=$(printf '%s\n%s\n' "$(id -u)" "$PWD" | sha256sum | cut -d' ' -f1)

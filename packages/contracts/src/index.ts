@@ -12,7 +12,7 @@ export function isHealth(value: unknown): value is Health {
     && 'status' in value && (value.status === 'ok' || value.status === 'unavailable');
 }
 
-export type OwnerSetup = 'ubuntu' | 'compose' | 'source';
+export type OwnerSetup = 'installer' | 'ubuntu' | 'compose' | 'source';
 
 export type Session = (
   | { state: 'setup' | 'anonymous'; ownerSetup?: OwnerSetup }
@@ -22,7 +22,8 @@ export type Session = (
 export function isSession(value: unknown): value is Session {
   if (typeof value !== 'object' || !value || !('state' in value)) return false;
   if ('ownerSetup' in value && (value.state === 'authenticated' || 'temporary' in value ||
-      (value.ownerSetup !== 'ubuntu' && value.ownerSetup !== 'compose' && value.ownerSetup !== 'source'))) return false;
+      (value.ownerSetup !== 'installer' && value.ownerSetup !== 'ubuntu'
+        && value.ownerSetup !== 'compose' && value.ownerSetup !== 'source'))) return false;
   if ('temporary' in value && value.temporary !== true) return false;
   if ('localMcp' in value && value.localMcp !== true) return false;
   if ('gatewayMcp' in value && (value.gatewayMcp !== true || 'temporary' in value || 'localMcp' in value)) return false;

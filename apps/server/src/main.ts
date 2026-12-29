@@ -15,6 +15,9 @@ const webPort = containerWebPort(process.env);
 
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const container = process.env.PRISM_SERVER_CONTAINER === '1';
+// Preserve the original hint for existing Compose files and their Web clients.
+const ownerSetup = !container ? 'source' : process.env.PRISM_DOCKER_INSTALLER === '1' ? 'installer'
+  : process.env.PRISM_UBUNTU_INSTALLER === '1' ? 'ubuntu' : 'compose';
 const containerGateway = process.env.PRISM_CONTAINER_GATEWAY === '1';
 const vite = process.argv[2] === '--vite' && !container;
 const localMcp = process.env.PRISM_LOCAL_MCP === '1';
@@ -49,7 +52,7 @@ const backend = storage.documents.delivery.target() ? s3FromEnv(process.env) : u
 let exportsJob: ReturnType<typeof startExports> | undefined;
 let maintenanceJob: ReturnType<typeof startMaintenance> | undefined;
 const app = buildApp({
-  ownerSetup: !container ? 'source' : process.env.PRISM_UBUNTU_INSTALLER === '1' ? 'ubuntu' : 'compose',
+  ownerSetup,
   maintenanceStatus: () => maintenanceJob?.status() ?? maintenanceStatus(maintenance),
   ...(process.env.PRISM_EXPORT_DIR !== undefined && { exportStatus: () => exportsJob!.status() }),
   backend, embedding, vite, containerWebPort: webPort,

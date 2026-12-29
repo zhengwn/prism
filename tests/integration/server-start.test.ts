@@ -211,11 +211,14 @@ test('HTTPS gateway mode refuses direct requests even to health and OAuth metada
 
 const containerGateway = { PRISM_SERVER_CONTAINER: '1', PRISM_CONTAINER_GATEWAY: '1' };
 
-test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only on loopback (%s)', async mode => {
+test.each([
+  ['web', 'installer'], ['bearer', 'installer'], ['oauth', 'installer'], ['web', 'compose'], ['web', 'ubuntu'],
+])('the opt-in container gateway listens only on loopback (%s, %s)', async (mode, ownerSetup) => {
   const local = fixture();
   const config = {
     ...containerGateway, ...local.gateway,
-    PRISM_UBUNTU_INSTALLER: '1',
+    ...(ownerSetup === 'installer' && { PRISM_DOCKER_INSTALLER: '1' }),
+    ...(ownerSetup === 'ubuntu' && { PRISM_UBUNTU_INSTALLER: '1' }),
     ...(mode !== 'web' && { PRISM_GATEWAY_MCP: '1' }),
     ...(mode === 'oauth' && { PRISM_OAUTH_CLIENTS: JSON.stringify([
       { clientId: 'reader', redirectUri: 'https://reader.example.invalid/callback' },
@@ -241,7 +244,7 @@ test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only
     expect(await request('/health', 200)).toMatchObject({ service: 'prism', status: 'ok' });
     expect(await request('/api/v1/auth/session', 200)).toEqual({ state: 'setup' });
     expect(await request('/api/v1/auth/session', 200, { 'x-prism-request': 'web' }))
-      .toEqual({ state: 'setup', ownerSetup: 'ubuntu' });
+      .toEqual({ state: 'setup', ownerSetup });
     await request('/mcp', mode === 'web' ? 404 : 401);
     const metadata = await request(issuerMetadata, mode === 'web' ? 404 : 200);
     if (mode !== 'web') expect(metadata).toMatchObject({

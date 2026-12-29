@@ -8,7 +8,7 @@
 
 | 事项 | 决定 | 选择依据 |
 | --- | --- | --- |
-| 开发与部署 | TypeScript 全栈，Fastify 服务端，React + Vite 前端，Docker Compose 部署 | 前后端共享文档格式、校验和引用规则。Web 与 MCP 共用业务实现，个人可以维护一套服务 |
+| 开发与部署 | TypeScript 全栈，Fastify 服务端，React + Vite 前端。[Linux Docker 安装向导或标准 Docker Compose](deployment.md#部署边界) | 前后端共享文档格式、校验和引用规则。Web 与 MCP 共用业务实现，个人可以维护一套服务 |
 | 使用者 | 首阶段单用户、多 Agent。数据模型保留所有者和知识库归属 | 多个客户端可以分别授权、撤销和追溯。将来可扩展多用户，当前不做团队协作 |
 | 访问入口 | Web 用用户名和密码，远程 MCP 用官方 TypeScript SDK、Streamable HTTP，支持[OAuth 发现、动态注册与浏览器授权](mcp.md#从远程-mcp-地址发起授权)及独立 API Key | 人直接管理资料，云端客户端不依赖个人电脑上的转发程序 |
 | 存储 | SQLite 主存储，自动增量导出 Markdown。附件默认存服务器文件系统，也支持 S3 兼容存储 | 将正文、权限、修订和引用放在一致的事务边界内，同时保留能独立阅读的副本 |

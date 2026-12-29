@@ -26,7 +26,13 @@ print(source.removeprefix("source="))
 done
 case "$1 $2" in
   'context inspect') if [ "$FAIL" = remote ]; then echo ssh://synthetic; else echo unix:///synthetic; fi ;;
-  'version --format') echo "linux/$ARCH" ;;
+  'version --format')
+    case "$FAIL" in
+      daemon) exit 1 ;;
+      architecture) echo linux/arm ;;
+      windows) echo windows/amd64 ;;
+      *) echo "linux/$ARCH" ;;
+    esac ;;
   'image inspect') echo image ;;
   'inspect --format') echo 'healthy image' ;;
   'volume inspect')
@@ -42,8 +48,11 @@ case "$1 $2" in
       case "$last" in *_verification-data) test "$FAIL" != lost-reply ;; esac
     fi ;;
   'volume rm') test "$last" = stage ;;
-  'compose version') : ;;
-  'compose up') test "$3" = --help; echo '--wait-timeout' ;;
+  'compose version') test "$FAIL" != no-compose; echo 'Docker Compose version v5.0.0' ;;
+  'compose up')
+    test "$3" = --help
+    if [ "$FAIL" = no-wait ]; then echo '--wait-timeout-other'
+    else echo '      --wait-timeout int   Maximum duration'; fi ;;
   'run '*)
     case "$*" in
       *--input-type=module*) while [ "$1" != '-' ]; do shift; done; shift
@@ -88,6 +97,7 @@ esac`;
 const curl = String.raw`
 origin() { sed -n 's/^    "origin": "\([^"]*\)".*/\1/p' compose.yaml; }
 for url; do :; done
+if [ "$url" = --version ]; then echo 'Protocols: http https'; exit 0; fi
 printf '%s\n' "$url" >> "$STATE/probes"
 case "$*" in
   *'-o /dev/null '*/health) : ;;
@@ -137,40 +147,43 @@ function fixture(session = 'anonymous') {
     echo "LISTEN 0 128 127.0.0.1:18788 0.0.0.0:*"
   fi`);
   if (process.platform === 'darwin') {
-    tool('mv', 'if [ "$1" = -fT ]; then shift; fi; exec /bin/mv "$@"');
+    tool('mv', 'if [ "$2" = --help ]; then exit 0; fi; if [ "$1" = -fT ]; then shift; fi; exec /bin/mv "$@"');
     tool('stat', 'if [ "$2" = %h ]; then exec /usr/bin/stat -f %l "$3"; fi; exec /usr/bin/stat -f %Lp "$3"');
     tool('realpath', 'test -d "$2" && cd -P "$2" && pwd -P');
     if (!existsSync('/sbin/sha256sum')) tool('sha256sum', 'exec /usr/bin/shasum -a 256 "$@"');
   }
   function kit(homePrefix = 'home-') {
     const home = mkdtempSync(join(state, homePrefix));
-    const project = readFileSync('deploy/ubuntu/prism.sh', 'utf8').match(/^project=(.+)$/m)![1]!;
-    const tag = readFileSync('deploy/ubuntu/install.sh', 'utf8').match(/^ +tag=(.+)$/m)![1]!;
+    const project = readFileSync('deploy/docker/prism.sh', 'utf8').match(/^project=(.+)$/m)![1]!;
+    const tag = readFileSync('deploy/docker/install.sh', 'utf8').match(/^ +tag=(.+)$/m)![1]!;
     const cwd = join(home, 'prism-' + tag);
     mkdirSync(cwd);
     const arch = process.arch === 'x64' ? 'amd64' : 'arm64';
-    for (const name of ['prism.sh', 'configure.mjs']) copyFileSync(join('deploy/ubuntu', name), join(cwd, name));
+    for (const name of ['prism.sh', 'configure.mjs']) copyFileSync(join('deploy/docker', name), join(cwd, name));
     for (const name of ['README.md', 'REVISION', 'image.tar.gz']) writeFileSync(join(cwd, name), 'synthetic');
     writeFileSync(join(cwd, 'architecture'), arch);
     writeFileSync(join(cwd, 'image.id'), 'image\n');
     const digest = (name: string) => createHash('sha256').update(readFileSync(join(cwd, name))).digest('hex');
     const sums = readdirSync(cwd).map(name => digest(name) + '  ' + name);
     writeFileSync(join(cwd, 'CONTENTS.sha256'), sums.join('\n') + '\n');
-    const installer = readFileSync('deploy/ubuntu/install.sh', 'utf8')
+    const template = readFileSync('deploy/docker/install.sh', 'utf8');
+    const installer = template
       .replaceAll(/__\w+_MANIFEST__/g, digest('CONTENTS.sha256'))
       .replaceAll(/__\w+_SHA256__/g, '0'.repeat(64));
     function run(args: string[], fail = '', answers?: string[] | 'detached') {
       writeFileSync(join(state, 'calls'), '');
-      const install = args[0] === 'install';
+      const install = args[0] === 'install' || args[0] === 'template';
       const argv = install
         ? ['-I', '-B', resolve('tests/helpers/installer-tty.py'), JSON.stringify(answers ?? null), ...args.slice(1)]
         : ['prism.sh', ...args];
-      // Also exercise Ubuntu's default shell on macOS where dash is available.
+      // Also exercise dash on macOS where available.
       const shell = existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh';
       const result = spawnSync(install ? 'python3' : shell, argv, {
-        cwd: install ? home : cwd, input: install ? installer : '', encoding: 'utf8', timeout: 10000,
+        cwd: install ? home : cwd, input: args[0] === 'template' ? template : install ? installer : '',
+        encoding: 'utf8', timeout: 10000,
         env: {
-          PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: home, STATE: state,
+          PATH: state + ':/usr/bin:/bin:/sbin', NODE: process.execPath, HOME: fail === 'home' ? 'relative' : home, STATE: state,
+          ...(fail === 'tcp' ? { DOCKER_HOST: 'tcp://synthetic' } : {}),
           ARCH: arch, FAIL: fail, SESSION: session, IMAGE: process.cwd(), KIT: cwd,
         },
       });
@@ -180,10 +193,93 @@ function fixture(session = 'anonymous') {
     }
     const wizard = (answers: string[], args: string[] = [], fail = '') => run(['install', ...args], fail, answers);
     const compose = () => JSON.parse(readFileSync(join(cwd, 'compose.yaml'), 'utf8'));
-    return { cwd, run, wizard, compose, volume: join(state, project + '_verification-data') };
+    return { home, cwd, run, wizard, compose, volume: join(state, project + '_verification-data') };
   }
-  return { state, kit };
+  return { state, kit, tool };
 }
+
+test('Linux Docker preflight works without a terminal, package digests, downloads or changes', () => {
+  const { state, kit } = fixture();
+  const { home, cwd, run } = kit();
+  rmSync(cwd, { recursive: true });
+  for (const entry of ['template', 'install']) {
+    const check = run([entry, '--check']);
+    expect(check.stdout).toMatch(/环境自检通过.*linux\/(amd64|arm64).*--wait-timeout/);
+    expect(check.calls.trim().split('\n').map(line => line.split(' --format')[0])).toEqual([
+      'context inspect', 'version', 'compose version', 'compose up --help',
+    ]);
+  }
+  expect(run(['template', '--non-interactive'], 'unpublished').stderr).toContain('GitHub Release');
+  expect(run(['install', '--help']).stdout).toMatch(/Linux Docker.*--check/s);
+  for (const flags of [['--check', '--mcp'], ['--non-interactive', '--check'], ['--https', 'prism.test', '--check']]) {
+    expect(run(['install', ...flags], 'mixed').calls).toBe('');
+  }
+  expect(readdirSync(home)).toEqual([]);
+  expect(existsSync(join(state, 'probes'))).toBe(false);
+});
+
+test.each([
+  ['daemon', '无法连接本机 Docker'], ['remote', 'Docker Unix socket'], ['tcp', 'Docker Unix socket'],
+  ['architecture', 'linux/amd64'], ['windows', 'linux/arm64'], ['no-compose', 'Compose 插件'],
+  ['no-wait', '--wait-timeout'], ['home', 'HOME'],
+])('preflight and real installs reject unsupported environments before taking locks (%s)', (fault, message) => {
+  const { state, kit } = fixture();
+  const { home, cwd, run } = kit();
+  const initial = readdirSync(cwd);
+  const attempts = [['install', '--check'], ['install', '--non-interactive']];
+  if (fault !== 'home') attempts.push(['up', '--restore', '/nonexistent']);
+  for (const args of attempts) {
+    const result = run(args, fault);
+    expect(result.stderr).toContain(message);
+    expect(result.calls).not.toMatch(/volume |image |load | up -d/);
+  }
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+  expect(readdirSync(cwd)).toEqual(initial);
+  expect(existsSync(join(state, 'probes'))).toBe(false);
+});
+
+test.each(['tar', 'sha256sum', 'stat', 'realpath', 'mv', 'find', 'od', 'curl'])(
+  'preflight rejects incomplete NAS utilities with a specific remedy for %s', name => {
+    const { state, kit, tool } = fixture();
+    const { home, cwd, run } = kit();
+    tool(name, 'exit 1');
+    const args = [['template', '--check'], ['install', '--non-interactive']];
+    if (['sha256sum', 'stat', 'realpath'].includes(name)) args.push(['up', '--restore', '/nonexistent']);
+    for (const request of args) {
+      const blocked = run(request, 'limited-tools');
+      expect(blocked.stderr).toContain(name);
+      expect(blocked.calls).not.toMatch(/volume |image |load | up -d/);
+    }
+    expect(readdirSync(home)).toEqual([basename(cwd)]);
+    expect(existsSync(join(cwd, '.restore-pending'))).toBe(false);
+    expect(existsSync(join(state, 'probes'))).toBe(false);
+  });
+
+test('rerunning explicit options accepts just the previous installer key without rewriting the saved file',
+  { timeout: 15_000 }, () => {
+    const { cwd, run } = fixture().kit();
+    const args = ['up', '--https', 'prism.test', '--mcp'];
+    run(args);
+    const config = join(cwd, 'compose.yaml');
+    const current = readFileSync(config, 'utf8');
+    expect(current).toContain('"PRISM_DOCKER_INSTALLER": "1"');
+    const previous = current.replace('PRISM_DOCKER_INSTALLER', 'PRISM_UBUNTU_INSTALLER');
+    writeFileSync(config, previous);
+    expect(run(args).calls).toContain(' up -d');
+    expect(readFileSync(config, 'utf8')).toBe(previous);
+    for (const invalid of [
+      previous.replace('"PRISM_UBUNTU_INSTALLER": "1"', '"PRISM_UBUNTU_INSTALLER": "0"'),
+      previous.replace('PRISM_UBUNTU_INSTALLER', 'OTHER_UBUNTU_INSTALLER'),
+      previous.replace('"PRISM_GATEWAY_MCP": "1"', '"PRISM_GATEWAY_MCP": "0"'),
+      previous.trimEnd(),
+    ]) {
+      writeFileSync(config, invalid);
+      const rejected = run(args, 'changed');
+      expect(rejected.stderr).toContain('已有配置不同');
+      expect(rejected.calls).not.toMatch(/volume create| up -d/);
+      expect(readFileSync(config, 'utf8')).toBe(invalid);
+    }
+  });
 
 function expectAgentSteps(output: string) {
   expect(output.match(/复制接入指令/g)).toHaveLength(1);

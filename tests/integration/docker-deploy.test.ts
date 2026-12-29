@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 
-const script = 'deploy/ubuntu/configure.mjs';
+const script = 'deploy/docker/configure.mjs';
 const gateway = '/run/prism-gateway';
 const managed = ['--https', 'prism.test'];
 const external = ['--proxy', 'prism.test'];
@@ -28,8 +28,8 @@ test('the release tag, package folder, image and Compose project agree with the 
   const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
   const tag = 'v' + version;
   const name = 'prism-' + tag.replaceAll('.', '-');
-  const installer = readFileSync('deploy/ubuntu/install.sh', 'utf8');
-  const manager = readFileSync('deploy/ubuntu/prism.sh', 'utf8');
+  const installer = readFileSync('deploy/docker/install.sh', 'utf8');
+  const manager = readFileSync('deploy/docker/prism.sh', 'utf8');
   expect(installer).toContain('tag=' + tag + '\n');
   expect(installer).toContain('folder=prism-$tag');
   for (const file of [installer, manager]) expect(file).toContain('project=' + name + '\n');
@@ -37,6 +37,31 @@ test('the release tag, package folder, image and Compose project agree with the 
   const { services, name: project } = render();
   expect(project).toBe(name);
   expect(services.prism.image).toBe('prism-local:' + tag + '-' + services.prism.platform.split('/')[1]);
+});
+
+test('standalone stacks use the release images and keep the Web stack independent from the gateway', () => {
+  const local = readFileSync('deploy/docker/compose.yaml', 'utf8');
+  const https = readFileSync('deploy/docker/compose.https.yaml', 'utf8');
+  const { services } = render(...managed);
+  const image = services.prism.image.replace(/-(amd64|arm64)$/, '-${PRISM_ARCH:-amd64}');
+  for (const stack of [local, https]) {
+    expect(stack).toContain('name: prism-docker\n');
+    expect(stack).toContain('image: ' + image + '\n');
+    expect(stack).toContain('pull_policy: never');
+    expect(stack).toContain('prism-data:/data');
+    expect(stack).not.toMatch(/\bbuild:|docker\.sock|PRISM_\w+_INSTALLER|privileged:/);
+  }
+  expect(local).toContain('host_ip: 127.0.0.1');
+  expect(local).toContain('published: "${PRISM_WEB_PORT:-18788}"');
+  expect(local).toContain('PRISM_CONTAINER_WEB_PORT: "${PRISM_WEB_PORT:-18788}"');
+  expect(local).not.toMatch(/GATEWAY|PRISM_LOCAL_MCP|0\.0\.0\.0/);
+  expect(https).toContain('image: ' + services.caddy.image);
+  expect(https).toContain('PRISM_GATEWAY_MCP: "${PRISM_GATEWAY_MCP:-0}"');
+  expect(https).toContain('PRISM_HTTPS_ORIGIN: "https://${PRISM_DOMAIN:?');
+  expect(https).toContain('condition: service_completed_successfully');
+  expect(https).toContain('network_mode: service:prism');
+  expect(https).not.toContain('target: 8787');
+  expect(https.split('  caddy:\n')[1]).not.toContain('prism-data:/data');
 });
 
 test('default verification server exposes only loopback Web and no gateway or MCP credentials', () => {
@@ -47,7 +72,7 @@ test('default verification server exposes only loopback Web and no gateway or MC
   expect(prism).not.toHaveProperty('network_mode');
   expect(prism.ports).toEqual(['127.0.0.1:18788:8787']);
   expect(prism.environment).toEqual({
-    PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_CONTAINER_WEB_PORT: '18788', PRISM_UBUNTU_INSTALLER: '1',
+    PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_CONTAINER_WEB_PORT: '18788', PRISM_DOCKER_INSTALLER: '1',
   });
   expect(prism.volumes).toEqual(['verification-data:/data']);
   expect(prism.pull_policy).toBe('never');
@@ -61,7 +86,7 @@ test('automatic HTTPS shares only the network namespace and enables MCP independ
   const { services, volumes } = render(...managed);
   expect(services.prism.ports).toEqual(['0.0.0.0:80:80', '0.0.0.0:443:443']);
   expect(services.prism.environment).toMatchObject({
-    PRISM_CONTAINER_GATEWAY: '1', PRISM_UBUNTU_INSTALLER: '1', PRISM_GATEWAY_MCP: '0', PRISM_HTTPS_ORIGIN: 'https://prism.test',
+    PRISM_CONTAINER_GATEWAY: '1', PRISM_DOCKER_INSTALLER: '1', PRISM_GATEWAY_MCP: '0', PRISM_HTTPS_ORIGIN: 'https://prism.test',
     PRISM_PROXY_SECRET_FILE: gateway + '/token', PRISM_SERVER_PORT: '8787',
   });
   expect(services.prism.healthcheck.test).toEqual(['CMD', 'node', 'apps/server/dist/gateway-health.js']);
@@ -117,7 +142,7 @@ test('host proxy keeps public and upstream ports distinct and registers exact OA
   expect(prism.environment).not.toHaveProperty('PRISM_CONTAINER_WEB_PORT');
   expect(prism).not.toHaveProperty('ports');
   expect(prism.environment).toMatchObject({
-    PRISM_CONTAINER_GATEWAY: '1', PRISM_GATEWAY_MCP: '1', PRISM_HTTPS_ORIGIN: 'https://prism.test:8443',
+    PRISM_CONTAINER_GATEWAY: '1', PRISM_DOCKER_INSTALLER: '1', PRISM_GATEWAY_MCP: '1', PRISM_HTTPS_ORIGIN: 'https://prism.test:8443',
     PRISM_SERVER_PORT: '17003',
   });
   expect(JSON.parse(prism.environment.PRISM_OAUTH_CLIENTS)).toEqual([
@@ -129,7 +154,7 @@ test('host proxy keeps public and upstream ports distinct and registers exact OA
 
 test('only private proxy snippets contain the shared credential, with HTTPS authority and upstream preserved', () => {
   const renderTemplates = `
-    import { parseOptions, compose, proxyFiles } from './deploy/ubuntu/configure.mjs';
+    import { parseOptions, compose, proxyFiles } from './deploy/docker/configure.mjs';
     const marker = 'synthetic-placeholder';
     const rows = [
       ['--https', 'prism.test'],
