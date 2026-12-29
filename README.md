@@ -8,7 +8,7 @@
 
 [![Atlas 项目的启动故障复盘。第 3 版修正了验证范围，文末的引文仍指向测试记录 17 的第 1 份快照。](assets/atlas-zh.png)](docs/USER-GUIDE.md)
 
-[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新会在核对卷名出错时停止操作，保留待提交配置和恢复标记。安装向导也会逐次检查首屏核对期间的时钟回拨。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
+[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新完善了[归档配置后的恢复提示](docs/DEPLOY-VERIFY.md#归档后继续恢复)。可使用与原构建配套的向导，或直接用原目录的管理脚本继续恢复。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
 
 ## 连接云端 Agent
 
@@ -78,7 +78,7 @@ flowchart LR
 
 **直接使用已有的 Linux Docker 主机。** 一键安装支持 AMD64 和 ARM64，需要本机 Docker Engine、Compose 插件和[命令行工具](docs/DEPLOY-VERIFY.md#一键安装)。只在本机使用网页无需域名。
 
-- 已装过 v0.9.1 的用户请[核对构建并从原目录管理服务](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级或覆盖旧包。若恢复中断，请保留原目录和卷，核对数据卷、监听地址和代理上游端口后[从原目录继续恢复](docs/DEPLOY-VERIFY.md#从原目录继续恢复)。卷状态不明时不要归档配置或取消恢复。
+- 已装过 v0.9.1 的用户请[核对构建并从原目录管理服务](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级或覆盖旧包。若恢复中断，请保留原目录和卷，核对监听地址及代理上游端口。卷状态不明时不要归档配置或取消恢复。[已归档待提交配置](docs/DEPLOY-VERIFY.md#归档后继续恢复)且未保留配套向导时，直接用原目录的 `prism.sh` 继续恢复。
 - 从 v0.9.0 或旧验证包迁移时，务必先[备份并停止旧实例](docs/DEPLOY-VERIFY.md#从旧版本迁移)。v0.9.1 沿用 Schema 16，与这些版本使用不同的数据卷，须在首次安装时选择恢复。
 
 在服务器的私有终端运行下面这一条命令，按向导选择即可。

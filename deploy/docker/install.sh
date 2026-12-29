@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        6abdb80026fba05df04cef20d1de2132fed37f45ca5119d2fac21b7ed3fd96d0|\
+        28e81a03df7a5b1ce64c6f3e7150d441172e51a1d52007330469ca775a845306) echo cd8768b ;;
         1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde|\
         1ab24dbd3c13d09bd85e5395a7146d224fc2546b8982bf58c6c8c9baa58ee6af) echo 494c004 ;;
         6716f7b2ab1c19688d8ac405e1ab71b7ad34c3d12dcf0e972d16e8df408a67dd|\
@@ -35,18 +37,28 @@ previous_steps() {
     if [ -L .restore-pending ] || { [ -e .restore-pending ] && [ ! -d .restore-pending ]; }; then
         say '恢复标记异常。请保留原目录和快照，核对备份后再处理。'
     elif [ -d .restore-pending ]; then
-        say '恢复尚未完成。请保留恢复标记和原快照，用原安装账号执行。无需重新下载安装器。' \
-            '请将示例路径换成原快照目录的绝对路径。'
+        say '恢复尚未完成。请用原安装账号，保留恢复标记和原快照。' \
+            "只有已核验且与构建 $1 配套的 install.sh 才能继续向导。" \
+            '未保留配套向导时，直接用原目录的 prism.sh。请替换下方的原快照路径。'
         if regular_file compose.yaml && [ ! -e .compose.pending ] && [ ! -L .compose.pending ]; then
             say '核对已保存的配置后，按原配置继续恢复：' \
                 '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径"'
         elif [ ! -e compose.yaml ] && [ ! -L compose.yaml ] && [ ! -L .compose.pending ] &&
             { [ ! -e .compose.pending ] || regular_file .compose.pending; }; then
-            say '旧脚本可能覆盖待提交配置。请先核对 .compose.pending（如有）和原部署记录，无法确认时请停止。' \
-                '自备证书请核对 ports 的监听地址。原来仅本机演练时必须保留 --bind 127.0.0.1，省略会监听所有 IPv4 接口。' \
+            say '请先核对 .compose.pending（如有）和原部署记录，无法确认时请停止。'
+            case "$1" in
+                494c004|cd8768b)
+                    if [ -f .compose.pending ]; then
+                        say '待提交配置仍在，请按上次的完整部署参数重试。'
+                    else
+                        say '若已归档待提交配置，请对照归档副本填写新的完整部署参数。未归档时沿用原设置。'
+                    fi ;;
+                *) say '此构建可能覆盖待提交配置，请按上次的完整部署参数重试。' ;;
+            esac
+            say '自备证书请核对 ports 的监听地址。原来仅本机演练时必须保留 --bind 127.0.0.1，省略会监听所有 IPv4 接口。' \
                 '宿主机反代请保留 --upstream 原上游端口，对照 PRISM_SERVER_PORT 核对。' \
-                '请将末尾占位符替换为上次的完整部署参数，包括域名、端口、证书、MCP 和 OAuth 设置。' \
-                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径" 原部署参数' \
+                '请将末尾占位符替换为完整部署参数，包括域名、端口、证书、MCP 和 OAuth 设置。' \
+                '  cd "$HOME/prism-v0.9.1" && sh prism.sh up --restore "/原快照目录的绝对路径" 完整部署参数' \
                 '不要传入 --interactive、--non-interactive 或重复填写 --restore。' \
                 '仅在原来使用默认本机 Web 时省略部署参数。'
         else

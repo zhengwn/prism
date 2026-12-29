@@ -136,7 +136,12 @@ case "$*" in
   *) exit 94 ;;
 esac`;
 
-function fixture(session = 'anonymous', build: 'current' | 'previous' = 'current') {
+const previousManifests = {
+  '57dccc4': '0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b',
+  '494c004': '1be746e530dfb381034f628d138fab2602be2951831c19ca0e17a7f8caac2fde',
+};
+
+function fixture(session = 'anonymous', build: 'current' | keyof typeof previousManifests = 'current') {
   const state = mkdtempSync(join(realpathSync(tmpdir()), 'prism-cli-'));
   onTestFinished(() => rmSync(state, { recursive: true, force: true }));
   const tool = (name: string, body: string) =>
@@ -175,13 +180,11 @@ function fixture(session = 'anonymous', build: 'current' | 'previous' = 'current
     const sums = readdirSync(cwd).map(name => digest(name) + '  ' + name);
     writeFileSync(join(cwd, 'CONTENTS.sha256'), sums.join('\n') + '\n');
     const template = readFileSync('deploy/docker/install.sh', 'utf8');
-    // Stand in for the archived 57dccc4 manifest without storing a release image in Git.
+    // Stand in for a historical manifest without storing a release image in Git.
     const manifest = digest('CONTENTS.sha256');
-    const source = build === 'previous'
-      ? template.replace('0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b', manifest)
-      : template;
+    const source = build === 'current' ? template : template.replace(previousManifests[build], manifest);
     const installer = source
-      .replaceAll(/__\w+_MANIFEST__/g, build === 'previous' ? '1'.repeat(64) : manifest)
+      .replaceAll(/__\w+_MANIFEST__/g, build === 'current' ? manifest : '1'.repeat(64))
       .replaceAll(/__\w+_SHA256__/g, '0'.repeat(64));
     function run(args: string[], fail = '', answers?: string[] | 'detached') {
       writeFileSync(join(state, 'calls'), '');
@@ -414,7 +417,7 @@ test('a pending configuration committed during the volume lookup invalidates the
 });
 
 test('a verified previous build explains how to manage the original installation without running it', { timeout: 10_000 }, () => {
-  const { home, cwd, wizard, run } = fixture('setup', 'previous').kit();
+  const { home, cwd, wizard, run } = fixture('setup', '57dccc4').kit();
   const incomplete = wizard(['1'], [], 'previous');
   expect(incomplete.stdout).toContain('未找到完整的部署配置');
   expect(incomplete.stdout).not.toContain('sh prism.sh up');
@@ -435,6 +438,8 @@ test('a verified previous build explains how to manage the original installation
   expect(pending.calls).not.toMatch(/volume |image |load | up -d/);
   rmSync(join(cwd, 'compose.yaml'));
   const unconfigured = wizard(['1'], [], 'previous');
+  expect(unconfigured.stdout).toContain('可能覆盖待提交配置');
+  expect(unconfigured.stdout).not.toContain('已归档');
   expect(unconfigured.stdout).toContain('sh prism.sh up --restore');
   expect(unconfigured.stdout).toContain('完整部署参数');
   expect(unconfigured.stdout).toContain('--bind 127.0.0.1');
@@ -447,8 +452,34 @@ test('a verified previous build explains how to manage the original installation
   expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
 });
 
+test('after archive-pending the new installer points to the matching wizard or the original manager',
+  { timeout: 20_000 }, () => {
+    const { state, kit } = fixture('anonymous', '494c004');
+    const { cwd, wizard, run, compose } = kit();
+    const restore = ['up', '--restore', savedSnapshot(state)];
+    run([...restore, '--port', '19888'], 'before-data');
+    const marker = join(cwd, '.restore-pending');
+    const binding = readdirSync(marker);
+    const before = wizard(['1'], [], 'previous');
+    expect(before.stdout).toContain('.compose.pending');
+    expect(before.stdout).toContain('待提交配置仍在');
+    expect(before.stdout).not.toMatch(/可能覆盖待提交配置|已归档/);
+    run(['archive-pending']);
+    const result = wizard(['1'], [], 'previous');
+    expect(result.stdout).toContain('与构建 494c004 配套');
+    expect(result.stdout).toContain('已归档');
+    expect(result.stdout).toContain('新的完整部署参数');
+    expect(result.stdout).toContain('sh prism.sh up --restore');
+    expect(result.calls).not.toMatch(/volume |image |load | up -d| restore \/snapshot /);
+    expect(readdirSync(marker)).toEqual(binding);
+    expect(existsSync(join(cwd, 'compose.yaml'))).toBe(false);
+    run([...restore, '--port', '19889']);
+    expect(compose().services.prism.ports).toEqual(['127.0.0.1:19889:8787']);
+    expect(existsSync(marker)).toBe(false);
+  });
+
 test('foreign architectures, unknown manifests and damaged previous builds never suggest executing the kit', () => {
-  const { cwd, wizard } = fixture('setup', 'previous').kit();
+  const { cwd, wizard } = fixture('setup', '57dccc4').kit();
   writeFileSync(join(cwd, 'compose.yaml'), 'saved');
   const foreign = wizard(['1'], [], 'wrong-arch');
   expect(foreign.stdout).toContain('架构不匹配');
