@@ -2,9 +2,11 @@
 
 服务版已完成 [0.9.0 本机协作验证](PLAN-0.9.0.md)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)的本机检查已通过，真实跨厂商离线交接仍待验收。[0.9.1 修订版](PLAN-0.9.1.md)提供 Linux Docker 部署包，修复了本机阅读链接、MCP 历史快照续读和备份恢复问题。
 
-当前工程版本为 [`0.9.1`](../package.json)。[前一构建 c257afa](PLAN-0.9.1.md#云端-agent-接入更新)包含[云端 Agent 浏览器授权](PLAN-1.0.0.md#云端-agent-浏览器授权)、安装后的指引和首次设置提示。启用 HTTPS 远程 MCP 后，用户可按只读、新增或修订用途[复制接入指令](MCP-SETUP.md)，由兼容客户端发现并注册，再在浏览器中选择文档和权限。API Key 仍可用。通过认证的客户端在初始化时收到[官方 Skill](PLAN-1.0.0.md#当前源码的官方-skill)。[桌面版](DESKTOP-ARCHIVE.md)独立编号，已单独归档。
+当前工程版本为 [`0.9.1`](../package.json)。[构建 c257afa](PLAN-0.9.1.md#云端-agent-接入更新)包含[云端 Agent 浏览器授权](PLAN-1.0.0.md#云端-agent-浏览器授权)、安装后的指引和首次设置提示。启用 HTTPS 远程 MCP 后，用户可按只读、新增或修订用途[复制接入指令](MCP-SETUP.md)，由兼容客户端发现并注册，再在浏览器中选择文档和权限。API Key 仍可用。通过认证的客户端在初始化时收到[官方 Skill](PLAN-1.0.0.md#当前源码的官方-skill)。[桌面版](DESKTOP-ARCHIVE.md)独立编号，已单独归档。
 
-[本次同版更新](PLAN-0.9.1.md#linux-docker-部署更新)新增[一键安装环境自检](DEPLOY-VERIFY.md#只检查环境)和可供面板导入的[独立 Compose 模板](DEPLOY-VERIFY.md#标准-docker-compose)。[Ubuntu 和 Debian 本机验证](PLAN-1.0.0.md#linux-docker-部署验证)已通过，原有安装脚本和架构归档的下载地址保持不变。
+[构建 57dccc4](PLAN-0.9.1.md#linux-docker-部署更新)新增[一键安装环境自检](DEPLOY-VERIFY.md#只检查环境)和可供面板导入的[独立 Compose 模板](DEPLOY-VERIFY.md#标准-docker-compose)。[Ubuntu 和 Debian 本机验证](PLAN-1.0.0.md#linux-docker-部署验证)已通过，原有安装脚本和架构归档的下载地址保持不变。
+
+[本次同版更新](PLAN-0.9.1.md#安装向导首屏自检)将“仅检查环境并退出”加入向导首屏。新装、已有配置和待恢复状态都可以选 5，原部署方式 1–4 保留。详见[交互自检验证](PLAN-1.0.0.md#交互自检验证)。
 
 ## 0.1.0 · 一个人能可靠地读写知识
 

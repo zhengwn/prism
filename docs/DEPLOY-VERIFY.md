@@ -2,7 +2,7 @@
 
 [一键安装](#一键安装) · [标准 Docker Compose](#标准-docker-compose) · [授权与首次写入](#让-agent-写第一篇文档) · [使用 API Key](#使用-api-key-接入) · [排查接入问题](#卡在哪一步) · [已装过 v0.9.1](#已装过-v091)
 
-[v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 本次更新加入 [Linux 主机自检](#只检查环境)和两份[独立 Compose 模板](#标准-docker-compose)，保留云端 Agent 自动注册、浏览器授权和内置官方 Skill，沿用 Schema 16。**已装过同版本，请先[核对构建](#已装过-v091)，不要覆盖原安装目录或卷。** 从 v0.9.0 或旧验证包迁移时，在首次启动新版前[备份旧库](#从旧版本迁移)。
+[v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 本次更新在向导首屏新增[仅检查环境并退出](#只检查环境)，沿用 Schema 16。**已装过同版本，请先[核对构建](#已装过-v091)，不要覆盖原安装目录或卷。** 从 v0.9.0 或旧验证包迁移时，在首次启动新版前[备份旧库](#从旧版本迁移)。
 
 **直接使用已有的 Linux Docker 主机，无需更换发行版。** 根据管理方式选择入口。
 
@@ -14,9 +14,9 @@
 
 ## 一键安装
 
-**已有域名，想让 Agent 写下第一篇文档？** 下面用安装向导启用 HTTPS 和远程 MCP，在浏览器里给写作助手 A 授权，让它在 Atlas 下新增一篇复盘，再让只读助手 B 查到这篇复盘。已登录的用户可以直接[从授权开始](#让-agent-写第一篇文档)。
+**检查环境和开始安装共用一个入口。** 直接安装会自动自检。只想检查时，运行[同一条命令](#交互安装)，在新版向导的第一个菜单选 **5**。已登录的用户可以直接[给 Agent 授权](#让-agent-写第一篇文档)。
 
-- **服务器**　Linux AMD64 或 ARM64，安装账号可以通过本机 Unix socket 使用 Docker Engine。运行 `docker version` 要能看到 Server，`docker compose up --help` 要有 `--wait-timeout`。只有旧版 `docker-compose` 命令时请安装 Compose 插件。优先验证 Ubuntu 和 Debian，其他发行版请先[检查环境](#只检查环境)。
+- **服务器**　Linux AMD64 或 ARM64，安装账号可以通过本机 Unix socket 使用 Docker Engine。运行 `docker version` 要能看到 Server，`docker compose up --help` 要有 `--wait-timeout`。只有旧版 `docker-compose` 命令时请安装 Compose 插件。优先验证 Ubuntu 和 Debian，其他发行版也按工具和 Docker 能力判断。
 - **工具**　需要可写的用户主目录、`sh`、支持 HTTPS 的 curl、tar、gzip、flock 及常用 Linux 工具。推荐 GNU tar、coreutils、findutils。脚本不会自动安装系统软件，无需 GitHub 登录、Node 或 pnpm。精简系统缺少这些工具时，可改用[标准 Compose](#标准-docker-compose)。
 - **只想本机使用**　下一步选 1，打开宿主机上的 `http://127.0.0.1:18788`。无需域名、证书或 Agent，MCP 关闭。其他电脑上的 `127.0.0.1` 指向那台电脑自己。
 - **域名**　将专用子域名的 A 记录指向服务器公网 IPv4，确保云安全组和主机防火墙允许外部访问 TCP 80、443，两个端口都空闲。若有 AAAA 记录，也要保证对应地址能访问。自动 HTTPS 会从 Docker Hub 拉取 Caddy 并向证书机构申请证书。已有 Nginx 或 Caddy 占用端口时，改选[已有反向代理](#使用宿主机反向代理)。脚本不会替你改 DNS、防火墙或现有代理。
@@ -24,13 +24,25 @@
 
 ### 交互安装
 
-核对[安装条件](#一键安装)后，在 Linux Docker 主机的私有终端运行。下面的命令跟随 GitHub 最新版，本文按 v0.9.1 演示。要固定版本或先核对脚本，可用[校验安装](#先校验再执行)。
+在 Linux Docker 主机的私有终端运行下面这一条命令。它会下载 GitHub 最新发布的脚本并打开向导，无需附加参数。
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-以全新安装、自动 HTTPS 为例，将 `prism.example.com` 换成你的域名。**部署方式和接入方式都选 2**，直接回车会选本机 Web 或关闭 MCP。
+| 全新安装的首屏选项 | 用途 |
+| --- | --- |
+| 1 本机 Web（新装默认） | 仅在服务器本机使用 |
+| 2 自动 HTTPS | 用独立域名，由 Caddy 管理证书 |
+| 3 自备证书 | 使用服务器上的证书和私钥文件 |
+| 4 已有反向代理 | 使用宿主机的 Nginx 或 Caddy |
+| **5 仅检查环境并退出** | 显示检查结果后退出，无需填写域名、端口或快照 |
+
+已有配置或未完成的恢复时，新版首屏只提供 **1 核对已有配置或恢复进度** 和 **5 仅检查环境并退出**。选 1 仍需核对并确认，选 5 不会启动或改动原实例。输入 `q` 可直接退出。
+
+本次发布的脚本在以上两种首屏都提供第 5 项。若手里的旧向导没有这一项，见[只检查环境](#只检查环境)。需要固定版本或预先核验脚本时，见[校验安装](#先校验再执行)。
+
+**全新安装并连接云端 Agent**　将 `prism.example.com` 换成你的域名。**部署方式和接入方式都选 2**，直接回车会选本机 Web 或关闭 MCP。
 
 | 向导提示 | 输入 |
 | --- | --- |
@@ -100,7 +112,8 @@ cd "$HOME/prism-v0.9.1" && sh prism.sh doctor && sh prism.sh setup
 用原安装账号查看 `$HOME/prism-v0.9.1/REVISION`，和[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)标出的提交核对。同版本的安装包可能来自不同提交。
 
 - **提交一致**　用原目录的 `sh prism.sh doctor` 检查入口。已开启远程 MCP 时可直接[授权](#让-agent-写第一篇文档)。已有设置会沿用，若只开了 Web，请按[换配置步骤](#已装好网页但没开-mcp)启用 MCP。
-- **上一构建 `c257afa`**　已支持动态注册、选择接入用途、浏览器授权和内置官方 Skill，可继续[给 Agent 授权](#让-agent-写第一篇文档)。当时的安装器没有 `--check`，面板上也没有容器终端提示。想单独检查主机时，可使用本次发布的脚本[只做自检](#只检查环境)。
+- **上一构建 `57dccc4`**　已有命令行自检、独立 Compose 模板和容器终端提示。旧向导首屏没有第 5 项，可用本次发布的脚本[只做自检](#只检查环境)。
+- **更早的 `c257afa`**　已支持动态注册、选择接入用途、浏览器授权和内置官方 Skill，可继续[给 Agent 授权](#让-agent-写第一篇文档)。当时的安装器没有 `--check`，面板上也没有容器终端提示。
 - **更早的构建**　没有“接入用途”、动态注册和内置官方 Skill 时，可继续用原版的[独立 API Key](#使用-api-key-接入) 或[预登记 OAuth](#可选-oauth)。若设置页列出源码和 Docker 命令，已有向导设置码时直接填入即可。
 
 **重跑安装器不会自动升级旧构建。** 同版共用安装目录、Compose 项目、镜像标签和数据卷。新脚本校验旧目录时可能报告清单不一致。请保留原安装目录、镜像、卷和备份，不要混用两次下载的文件、覆盖旧目录或删除卷。要单独试用本次更新，可在没有同版实例的另一台 Docker 主机上新装测试库。
@@ -115,15 +128,11 @@ cd "$HOME/prism-v0.9.1" && sh prism.sh doctor && sh prism.sh setup
 
 ### 只检查环境
 
-本次发布的 [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) 支持 `--check`。已下载脚本时，在脚本所在目录运行 `sh install.sh --check`。也可以在目标主机执行下列命令，直接读取发布页上的脚本。
+运行[交互安装命令](#交互安装)，在第一个菜单输入 `5` 并回车。看到“环境自检通过”后，脚本会自行退出。不需要先做自检才能安装。决定安装时再运行同一条命令，直接选择部署方式。
 
-```sh
-curl -fsSL https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh | sh -s -- --check
-```
+自检核对主目录权限、常用工具、本机 Docker Unix socket、服务端架构和 Compose 的 `up --wait-timeout`。它不会下载架构包、创建安装锁或数据卷、读取已有配置、启动容器或生成设置码。外部 DNS、端口和证书需另行核对。
 
-看到“环境自检通过”后再按[交互安装](#交互安装)继续。自检核对当前账号的主目录权限、常用工具选项、本机 Docker Unix socket、服务端平台和 Compose 的 `up --wait-timeout`。无需交互终端，不下载架构包、不创建安装目录或数据卷，也不检查现有部署、外部 DNS、端口或证书。正常安装会自动做相同检查。
-
-已有源码时，在仓库根目录执行 `sh deploy/docker/install.sh --check` 也能自检。源码模板只有打包时才会填入两种架构的摘要，实际安装请用发布附件。若手里的 `sh install.sh --help` 没列出 `--check`，请勿把该参数传给旧脚本。
+**旧向导没有第 5 项时**　输入 `q` 退出，重新运行[上面的一键命令](#交互安装)获取本次发布的向导。构建 `57dccc4` 会在显示部署菜单前自动检查环境，退出时可能已留下安装锁文件。需要无交互自检时见[自动化参数](#参数式安装)。
 
 | 自检提示 | 处理方法 |
 | --- | --- |
@@ -145,6 +154,8 @@ curl -fsSL --retry 3 "$base/install.sh" -o install.sh &&
 ```
 
 ### 参数式安装
+
+以下参数供自动化或已有脚本使用。本次发布和构建 `57dccc4` 的安装脚本均可运行 `sh install.sh --check` 只做自检，无需交互终端，不能与部署参数混用。源码模板在仓库根目录可用 `sh deploy/docker/install.sh --check`。模板在打包时才会填入两种架构的摘要，实际安装请用配套发布附件。
 
 原有部署参数按原顺序传给 `install.sh` 即可跳过向导。`--interactive` 等同于无参数调用，不能和部署参数混用。
 
@@ -304,7 +315,7 @@ PRISM_GATEWAY_MCP=1 pnpm start
 
 ### 可选 OAuth
 
-本次更新的 v0.9.1 和上一构建 `c257afa` 开启远程 MCP 后即支持动态注册，通常选 2 即可。客户端需要固定 ID 或使用没有动态注册的早期构建时，在向导的“接入方式”选 3，或在首次安装参数中追加 `--oauth-client 客户端ID 完整回调URI`，可重复预登记最多 16 个不同的客户端。示例中的回调需换成实际客户端提供的地址。服务器使用授权码和 S256 PKCE，所有者登录后逐次核准范围。
+从 v0.9.1 构建 `c257afa` 起，开启远程 MCP 后即支持动态注册，通常选 2 即可。客户端需要固定 ID 或使用没有动态注册的早期构建时，在向导的“接入方式”选 3，或在首次安装参数中追加 `--oauth-client 客户端ID 完整回调URI`，可重复预登记最多 16 个不同的客户端。示例中的回调需换成实际客户端提供的地址。服务器使用授权码和 S256 PKCE，所有者登录后逐次核准范围。
 
 ```sh
 sh install.sh --https prism.example.com --mcp --oauth-client reader https://client.example.com/callback

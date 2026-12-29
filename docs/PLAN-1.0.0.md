@@ -2,9 +2,16 @@
 
 **本机验证通过，暂不建议发布 1.0.0。** 真实跨厂商离线交接尚未完成。本页记录服务版的稳定交付条件。对应[服务版路线图](ROADMAP.md)和[协作体验验收](PLAN-0.9.0.md)。[0.9.0 体验版](PLAN-0.9.0.md#ubuntu-体验版)与 [0.9.1 修订版](PLAN-0.9.1.md)单独交付。[重发版复审](PLAN-0.9.1.md#重发版复审)记录了本次 0.9.1 更新包含的修复与本地验收。本页保留各次验证时的版本号，1.0.0 稳定交付仍需进一步验收。
 
+## 交互自检验证
+
+[v0.9.1 本次更新](PLAN-0.9.1.md#安装向导首屏自检)的[安装向导](../deploy/docker/install.sh)在新装、已有配置和未完成恢复的首屏提供“5 仅检查环境并退出”。原有部署方式 1–4 和脚本化自检保留。已有配置时先选 1 核对，再确认是否按原配置启动。前一构建 `57dccc4` 的安装器只有命令行自检，没有第 5 项。以下记录是合并前的验证，最终附件的复验范围见[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
+
+- 在独立 Ubuntu 24.04 ARM64 测试机上，用 Docker 29.1.3、Compose 2.40.3、伪终端和回环 HTTPS，配合已核对的 `57dccc4` 架构包实测。首屏选 5、重新填写后选 5、直接取消都未改变主目录、镜像、容器或卷。使用默认值安装后，分别在运行和停止状态下自检，原配置、安装锁和服务状态不变。沿用原配置启动、保留卷重建和完整性检查通过。
+- [安装器回归](../tests/integration/docker-lifecycle.test.ts)覆盖自检探针一致性、旧包、待恢复状态、检查失败、交互重试和加锁时状态变化。Node 26.15.1 的 `pnpm check` 通过 62 个文件的 805 项测试。
+
 ## Linux Docker 部署验证
 
-[v0.9.1 本次更新](PLAN-0.9.1.md#linux-docker-部署更新)的[安装向导](../deploy/docker/install.sh)按工具和本机 Docker 能力检查环境。新增[本机 Web](../deploy/docker/compose.yaml)与[独立 HTTPS](../deploy/docker/compose.https.yaml)两种标准 Compose 模板。历史归档名中的 `ubuntu` 继续保留。下表记录合并前的合成演练，最终附件的验证范围见[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
+[v0.9.1 构建 57dccc4](PLAN-0.9.1.md#linux-docker-部署更新)的[安装向导](../deploy/docker/install.sh)按工具和本机 Docker 能力检查环境。新增[本机 Web](../deploy/docker/compose.yaml)与[独立 HTTPS](../deploy/docker/compose.https.yaml)两种标准 Compose 模板。历史归档名中的 `ubuntu` 继续保留。下表记录合并前的合成演练，最终附件的验证范围见[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
 
 | ARM64 隔离测试环境 | Docker Engine | Compose | 验证结果 |
 | --- | --- | --- | --- |
