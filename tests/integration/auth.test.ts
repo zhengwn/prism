@@ -38,7 +38,7 @@ function instance(ownerSetup?: OwnerSetup) {
   return { app, auth, storage, dir, post, get, setup };
 }
 
-test.each(['source', 'compose', 'ubuntu'] as const)('only signed-out Web forms see the %s command hint', async ownerSetup => {
+test.each(['source', 'compose', 'installer', 'ubuntu'] as const)('only signed-out Web forms see the %s command hint', async ownerSetup => {
   const { get, setup, post, app } = instance(ownerSetup);
   const bare = () => app.inject({ url: prefix + 'session', headers: { host: headers.host } });
   expect((await bare()).body).toBe('{"state":"setup"}');
@@ -56,6 +56,8 @@ test.each(['source', 'compose', 'ubuntu'] as const)('only signed-out Web forms s
 test('command hints accept only deployment names and never appear on temporary or authenticated sessions', () => {
   expect(isSession({ state: 'setup', ownerSetup: 'unknown' })).toBe(false);
   expect(isSession({ state: 'anonymous', temporary: true, ownerSetup: 'ubuntu' })).toBe(false);
+  expect(isSession({ state: 'setup', temporary: true, ownerSetup: 'installer' })).toBe(false);
+  expect(isSession({ state: 'authenticated', username, remainingMs: 1000, ownerSetup: 'installer' })).toBe(false);
   expect(isSession({ state: 'authenticated', username, remainingMs: 1000, ownerSetup: 'compose' })).toBe(false);
 });
 

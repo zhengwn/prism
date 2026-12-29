@@ -1,10 +1,16 @@
 # 本机文档库的升级、备份与授权管理
 
-本文适用于沿用 Schema 16 的 [Prism v0.9.1 体验版](PLAN-0.9.1.md)和当前源码。本次更新的 Ubuntu 安装包提供[内置官方 Skill](#prism-规则的发布与恢复)和[远程 OAuth 动态注册](#持久库中的-agent-授权)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍在进行，真实跨厂商交接尚待验收。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
+本文适用于沿用 Schema 16 的 [Prism v0.9.1 体验版](PLAN-0.9.1.md)和当前源码。本次更新支持 Linux Docker 主机自检和独立 Compose 部署，继续提供[内置官方 Skill](#prism-规则的发布与恢复)和[远程 OAuth 动态注册](#持久库中的-agent-授权)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍在进行，真实跨厂商交接尚待验收。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
 
-**已装过 v0.9.1**　请[核对原目录中的 `REVISION`](DEPLOY-VERIFY.md#已装过-v091)。同版本更新共用安装目录、镜像标签和数据卷。重跑安装器不会自动升级。请保留原目录和卷，旧包可继续用[独立 API Key](DEPLOY-VERIFY.md#使用-api-key-接入)。
+**已有 Linux Docker 主机**　核对[安装条件](DEPLOY-VERIFY.md#一键安装)后即可使用。两种 Docker 部署方式默认只在宿主机回环地址提供 Web，MCP 关闭。请按启动时的方式管理实例。
 
-**从 v0.9.0 或旧验证包迁移时，请先[备份并停止旧实例](DEPLOY-VERIFY.md#从旧版本迁移)，保留旧卷和原始快照。** v0.9.1 使用独立数据卷。首次安装时在 [Ubuntu 向导](DEPLOY-VERIFY.md#交互安装)中选择恢复，或使用 `--restore` 指定完整快照目录的绝对路径。安装后在 `$HOME/prism-v0.9.1` 运行[配套管理命令](DEPLOY-VERIFY.md#日常管理换配置与回退)。
+- [一键安装向导](DEPLOY-VERIFY.md#交互安装)可配置 HTTPS 和远程 MCP，使用安装目录里的 `prism.sh` 管理。可在下载本次发布的 `install.sh` 后用 `sh install.sh --check` [只检查环境](DEPLOY-VERIFY.md#只检查环境)。v0.9.1 发布附件沿用 `prism-ubuntu-*.tar.gz` 文件名。
+- [标准 Docker Compose](DEPLOY-VERIFY.md#标准-docker-compose)可导入发布镜像，并从同一[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)选用本机 Web 的 `compose.yaml` 或独立域名的 `compose.https.yaml`。将所选文件存为独立项目目录里的 `compose.yaml`。HTTPS 还需复制同一架构包的 `configure.mjs` 到该目录，配置 `PRISM_DOMAIN`，按需用 `PRISM_GATEWAY_MCP=1` 开启远程 MCP。**不要覆盖向导或仓库根目录中的同名文件，也不要混用项目名、卷和管理命令。** 切换部署方式不会自动迁移原库。
+- [从源码构建镜像](DEPLOY-VERIFY.md#从源码构建镜像)使用完整仓库根目录里的 `compose.yaml`，默认只在宿主机回环地址的 8787 端口提供 Web。
+
+**已用向导安装过 v0.9.1**　请[核对原目录中的 `REVISION`](DEPLOY-VERIFY.md#已装过-v091)。同版本更新共用安装目录、镜像标签和数据卷。重跑安装器不会自动升级。请保留原目录和卷。上一构建 `c257afa` 已有动态注册和内置官方 Skill，缺少安装器自检和面板容器终端提示。更早的构建可继续用[独立 API Key](DEPLOY-VERIFY.md#使用-api-key-接入)。
+
+**从 v0.9.0 或旧验证包迁移时，请先[备份并停止旧实例](DEPLOY-VERIFY.md#从旧版本迁移)，保留旧卷和原始快照。** v0.9.1 安装包使用独立数据卷。首次安装时在向导中选择恢复，或使用 `--restore` 指定完整快照目录的绝对路径。安装后在 `$HOME/prism-v0.9.1` 运行[配套管理命令](DEPLOY-VERIFY.md#日常管理换配置与回退)。
 
 演练时使用隔离环境和合成资料。要重置密码请跳到[恢复访问](#首次登录与恢复访问)。已有旧库请先读[首次启动与旧版本](#首次启动与旧版本)。
 
@@ -21,22 +27,28 @@ pnpm start
 打开 [Prism](http://127.0.0.1:8787)，按下节创建账户。启动异常时查看[健康状态](http://127.0.0.1:8787/health)和终端提示。按 Ctrl+C 停止，重新运行 `pnpm start` 会打开原库。若需要[同机 Agent 接入](MCP-SETUP.md)，将启动命令换成 `PRISM_LOCAL_MCP=1 pnpm start`。每次启动都需指定这一开关。
 
 - 默认数据库是 `data/server/prism.db`，附件在同目录的 `attachments/` 下。可在首次启动前用 `PRISM_SERVER_DATA_DIR` 指定独立的本机目录，不要指向桌面版、已有私人资料目录或网络盘。修改变量不会迁移数据。**所有终端的账户和维护命令都要使用同一数据目录。**
-- `PRISM_SERVER_PORT` 默认 8787。换端口后 Web 和 MCP 地址也要相应调整。服务默认只监听本机回环地址，远程访问见 [Ubuntu HTTPS 向导](DEPLOY-VERIFY.md#交互安装)。
-- 若用仓库自带的 [Compose](../compose.yaml) 启动本机 Web，在仓库根目录运行 `docker compose up --build --wait`，访问同一回环地址。它使用独立命名卷，默认不提供 MCP。运行 `docker compose down` 停止并保留卷。Ubuntu 安装包另有[管理命令](DEPLOY-VERIFY.md#日常管理换配置与回退)。
+- `PRISM_SERVER_PORT` 默认 8787。换端口后 Web 和 MCP 地址也要相应调整。服务默认只监听本机回环地址。已有同机 HTTPS 代理时可按[源码网关配置](DEPLOY-VERIFY.md#使用当前源码接入云端-agent)开启远程访问。
 
 ## 首次登录与恢复访问
 
-Ubuntu 新装直接在 Web 填入向导显示的首次设置码，只有缺码或过期时才需展开“没收到设置码，或已过期？”。已有所有者可直接登录。登录后按[首次写入示例](DEPLOY-VERIFY.md#让-agent-写第一篇文档)授权云端 Agent。
+**一键安装**　直接在 Web 填入向导显示的首次设置码，只有缺码或过期时才需展开“没收到设置码，或已过期？”。已有所有者可直接登录。已开启 HTTPS 远程 MCP 时，可按[首次写入示例](DEPLOY-VERIFY.md#让-agent-写第一篇文档)授权云端 Agent。
 
-![Ubuntu 安装包的所有者设置页，补领设置码的命令默认收起](../assets/ubuntu-owner-zh.png)
+![一键安装后的所有者设置页，补领设置码的命令默认收起](../assets/ubuntu-owner-zh.png)
 
-需要发码时，保持服务运行，在另一私有终端按部署方式选择对应命令。较早的 Ubuntu 安装包可能显示通用的源码和 Docker 命令，请以本表第一行为准。
+**手动获取设置码或恢复码**　保持服务运行，在另一私有终端按部署方式选择对应命令。较早的安装包可能显示通用的源码和 Docker 命令，使用安装向导时请以本表第一行为准。
 
 | 部署方式与工作目录 | 首次设置 | 忘记密码 |
 | --- | --- | --- |
-| Ubuntu v0.9.1 安装目录 `$HOME/prism-v0.9.1` | `sh prism.sh setup` | `sh prism.sh recover` |
+| 一键安装 v0.9.1，安装目录 `$HOME/prism-v0.9.1` | `sh prism.sh setup` | `sh prism.sh recover` |
 | 源码仓库根目录 | `pnpm owner:init` | `pnpm owner:recover` |
-| 仓库自带的 Compose，仓库根目录 | `docker compose exec prism node apps/server/dist/owner.js setup` | `docker compose exec prism node apps/server/dist/owner.js recover` |
+| 标准 Docker Compose，在启动项目的目录下 | `docker compose exec prism node apps/server/dist/owner.js setup` | `docker compose exec prism node apps/server/dist/owner.js recover` |
+| 面板里的 `prism` 容器终端，目录 `/opt/prism` | `node apps/server/dist/owner.js setup` | `node apps/server/dist/owner.js recover` |
+
+本次更新的 Compose 设置页可切换“服务器终端”和“容器终端”。上一构建 `c257afa` 只显示服务器命令，在面板的容器终端直接用上表最后一行即可。
+
+![Compose 方式下选择容器终端后显示获取一次性设置码的命令](../assets/compose-owner-zh.png)
+
+若启动时通过 `-f` 指定了独立 YAML 或通过 `-p` 指定了项目名，每次执行上表及下文中的 `docker compose` 命令时也要在 `exec`、`run` 等子命令前带上相同参数。详见[标准 Docker Compose](DEPLOY-VERIFY.md#标准-docker-compose)。
 
 1. 在 10 分钟内把一次性码填入该实例的 Web 页面。重新生成会使旧码失效。请勿将码写入网址、日志或聊天。
 2. 首次设置时，填写用户名和 15 至 128 个字符的密码，点“创建账户并登录”。每个实例只有一名所有者，没有公开注册或默认密码。接下来可以[写第一篇复盘](USER-GUIDE.md#写下初步判断)。
@@ -93,7 +105,7 @@ Schema 14 新增导出进度、文件清单和附件存储目标。自动导出�
 
 ## Prism 规则的发布与恢复
 
-**官方 Skill**　先[为客户端配置 MCP 并授权](MCP-SETUP.md)。客户端完成认证和初始化后即可收到官方指引，无需先建规则或下载文件。已连接的客户端可断开并重新连接以获取新指引。运行 `prism_list_skills` 时，看到 `builtin.skillId` 为 `prism`、`items` 为空，说明客户端可读取官方指引，当前没有向它发布的自定义规则。若响应中没有 `builtin`，先核对连接地址和[所用构建](DEPLOY-VERIFY.md#已装过-v091)。此前的 v0.9.1 安装包只提供原有简短引导。
+**官方 Skill**　先[为客户端配置 MCP 并授权](MCP-SETUP.md)。客户端完成认证和初始化后即可收到官方指引，无需先建规则或下载文件。已连接的客户端可断开并重新连接以获取新指引。运行 `prism_list_skills` 时，看到 `builtin.skillId` 为 `prism`、`items` 为空，说明客户端可读取官方指引，当前没有向它发布的自定义规则。若响应中没有 `builtin`，先核对连接地址和[所用构建](DEPLOY-VERIFY.md#已装过-v091)。早于 `c257afa` 的 v0.9.1 安装包只提供原有简短引导。
 
 官方指引随服务更新，不需要数据库迁移或手动恢复。仅当宿主需要本地文件时，在“Prism 规则”中下载官方 `SKILL.md`，按[客户端适配说明](design/skills.md#本机适配步骤)安装。静态文件无法代替 MCP 连接和授权。
 
@@ -183,9 +195,9 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 
 ## 终端命令
 
-[Ubuntu 安装包](DEPLOY-VERIFY.md)的实例目录在容器内的 `/data/instance`。在安装目录运行 `sh prism.sh backup`，脚本会将快照复制到卷外并独立演练，成功后才标记为 `verified.*`。首次启动可以从 Schema 16 备份恢复，不能覆盖已有实例。切换前先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧版本迁移)。
+[一键安装](DEPLOY-VERIFY.md#一键安装)的实例目录在容器内的 `/data/instance`。在安装目录运行 `sh prism.sh backup`，脚本会将快照复制到卷外并独立演练，成功后才标记为 `verified.*`。首次启动可以从 Schema 16 备份恢复，不能覆盖已有实例。切换前先阅读[迁移与回退](DEPLOY-VERIFY.md#从旧版本迁移)。
 
-下表针对常规源码和仓库自带的 Compose 项目。
+下表针对常规源码和[标准 Docker Compose](DEPLOY-VERIFY.md#标准-docker-compose)项目。Compose 命令请沿用启动时的配置文件和项目名，备份路径位于容器内，记得另存到卷外。
 
 | 用途 | 源码部署 | Docker Compose |
 | --- | --- | --- |
@@ -221,7 +233,7 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 - Web 上传在等待 S3 写入与回读期间退出登录或恢复密码，原会话不能取得完成回执。已经发送的文件无法追回。重新登录后须重试上传并核验成功才能绑定。
 - 每进程最多同时暂存 512 个在传或待绑定的上传，单个 Agent 连接最多 128 个。总占用达到 448 时暂停接收 Agent 的新上传，给所有者保留余量。文档或资料写入成功后释放名额，失败回滚仍可重试。已完成的分块回执另存，最多 1,024 条，满额淘汰最早记录。回执过期或被淘汰后再次绑定需重新上传，已经提交的正式写入仍可按原请求标识核对。
 - 若发布文件时中断，重传同一内容时只在未绑定的文件恰有两个名称、其中一个是同目录合法上传暂存名，且文件身份、属主、模式和内容摘要均通过核对时清理该暂存名。遇到未知硬链接或校验不符会拒绝处理。
-- 持久库的 `attachments/` 位于 `prism.db` 同级，Compose 中为 `/data/attachments/`。保留历史文件，不手工删除、重命名或替换。上传中断和未提交的写入可能留下暂存文件或无绑定文件，当前未提供自动回收已写入对象的功能。请为文件、历史版本和备份预留空间。
+- 持久库的 `attachments/` 位于 `prism.db` 同级，标准 Compose 中默认为 `/data/attachments/`，一键安装时为 `/data/instance/attachments/`。保留历史文件，不手工删除、重命名或替换。上传中断和未提交的写入可能留下暂存文件或无绑定文件，当前未提供自动回收已写入对象的功能。请为文件、历史版本和备份预留空间。
 
 ## 附件存储盘点
 
@@ -258,8 +270,8 @@ Schema 12 回填当前文档、属性、标签和资料的 SQLite FTS5 索引。
 
 MCP 默认关闭。请按运行方式选择[接入路径](MCP-SETUP.md)。
 
-- **远程 HTTPS 服务**　[Ubuntu 向导](DEPLOY-VERIFY.md#交互安装)中选 HTTPS 并开启 MCP，OAuth 发现和动态注册同时生效。支持[动态注册](design/mcp.md#动态注册参数)、HTTPS 回调和 S256 PKCE 的公共客户端可用[接入指令](MCP-SETUP.md#云端-agent-的浏览器授权)，或手动填入完整地址（如 `https://prism.example.com/mcp`），无需预登记或粘贴 API Key。在 Prism 授权页核对回调域名和完整地址，选择文档入口和操作范围。只查资料保留“只读”。新建子文档时，复制指令前选“新增文档”，授权时选“读取和新增”。若客户端只支持客户端 ID 元数据文档（CIMD），当前服务无法按该方式注册。
-- **本机 HTTP 或此前的 v0.9.1 包**　OAuth 仍需预登记。本机开关为 `PRISM_LOCAL_MCP=1`，只接受带明确端口的 HTTP 127.0.0.1 回调。临时账号演练见[本机接入计划](PLAN-0.2.0.md)。
+- **远程 HTTPS 服务**　在 [Linux Docker 安装向导](DEPLOY-VERIFY.md#交互安装)中选 HTTPS 并开启 MCP，OAuth 发现和动态注册同时生效。支持[动态注册](design/mcp.md#动态注册参数)、HTTPS 回调和 S256 PKCE 的公共客户端可用[接入指令](MCP-SETUP.md#云端-agent-的浏览器授权)，或手动填入完整地址（如 `https://prism.example.com/mcp`），无需预登记或粘贴 API Key。在 Prism 授权页核对回调域名和完整地址，选择文档入口和操作范围。只查资料保留“只读”。新建子文档时，复制指令前选“新增文档”，授权时选“读取和新增”。若客户端只支持客户端 ID 元数据文档（CIMD），当前服务无法按该方式注册。
+- **本机 HTTP 或早于 `c257afa` 的 v0.9.1 包**　OAuth 仍需预登记。源码服务可用 `PRISM_LOCAL_MCP=1` 开启本机 MCP，只接受带明确端口的 HTTP 127.0.0.1 回调。标准 Compose 和向导的“本机 Web”模式都不支持这个开关。临时账号演练见[本机接入计划](PLAN-0.2.0.md)。
 - **兼容接入**　需要固定客户端 ID 时，远程服务也可预登记。常规服务可用 `PRISM_OAUTH_CLIENTS` 指定含 1–16 项的 JSON 数组，每项只含唯一的 `clientId` 和完整的 `redirectUri`。也可用 `PRISM_OAUTH_REDIRECT_URI` 单独登记 `prism-local`。两种设置互斥。代理模式还允许预登记 HTTPS 回调。预登记地址不得带用户信息、查询串或片段。回环回调和与服务同主机名的回调均禁止使用 `/api`、`/auth` 及其子路径。两种部署模式都可改用独立 API Key。
 
 若注册后超过 30 分钟仍未批准，或在批准前服务已重启，请在客户端重新发起注册和授权。每次浏览器授权交互限时 5 分钟。若客户端无法发现端点，请先核对服务构建和[代理设置](#https-代理的隔离验收)。注册超限时暂停重试，按[端点限制](design/mcp.md#动态注册参数)检查。
@@ -274,9 +286,9 @@ MCP 默认关闭。请按运行方式选择[接入路径](MCP-SETUP.md)。
 
 ## HTTPS 代理的隔离验收
 
-默认不开启远程访问。部署者可按[Ubuntu 部署说明](DEPLOY-VERIFY.md)明确选择独立 HTTPS 域名、自备证书或已有反代。验收仅使用隔离回环环境，不会替部署者开放端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
+默认不开启远程访问。部署者可按 [Linux Docker 部署说明](DEPLOY-VERIFY.md#选一种入口)明确选择独立 HTTPS 域名、自备证书或已有反代。验收仅使用隔离回环环境，不会替部署者开放端口。下列约束见[网关实现](../apps/server/src/gateway.ts)和[回环 HTTPS 测试](../tests/integration/https.test.ts)。
 
 - `PRISM_HTTPS_ORIGIN` 与 `PRISM_PROXY_SECRET_FILE` 必须同时设置或同时省略。服务源必须是规范的 HTTPS 源，不含路径、尾斜杠、查询串或片段。密钥文件必须是无符号链接的规范绝对路径，普通文件权限为 `0400` 或 `0600`。内容为 64 个十六进制字符，可有一个末尾换行。进程启动时读取文件，轮换时需同步更新代理和服务并重启。
 - 代理模式与本机 MCP 开关、临时测试库互斥。代理模式下 MCP 仍由 `PRISM_GATEWAY_MCP` 单独控制。普通容器仍拒绝 MCP。网关容器须同时指定 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1`、规范的 HTTPS 源及共享凭据文件，只监听 IPv4 回环。`PRISM_GATEWAY_MCP=1` 才会挂载 MCP，并同时提供 OAuth 发现与动态注册。不要将回环 HTTP 上游直接发布给用户。
 - 代理应丢弃客户端传入的转发头和代理凭据，再写入与服务源一致的 `Host`、值为 `https` 的 `X-Forwarded-Proto`、单个来源 IP 的 `X-Forwarded-For` 和 `X-Prism-Proxy-Token`。服务对所有路径检查直连地址与上述四个头，包括 `/health`。缺失、重复、直接绕过代理或混入其他转发头的请求应返回 403。
-- 隔离验证时核对 HTTPS 会话 Cookie 带 `Secure`，OAuth 发现地址和 MCP 资源标识使用登记的服务源，流式响应不缓存、不改写且逐帧到达。更新后的 Ubuntu 安装包中，`sh prism.sh doctor` 会核对未认证的 401 响应、`WWW-Authenticate` 和两份发现文档中的地址与 S256 声明，不发起注册。还需从实际客户端验证注册与浏览器授权。检查代理与回调服务的[日志脱敏](SECURITY.md#凭据与日志)。
+- 隔离验证时核对 HTTPS 会话 Cookie 带 `Secure`，OAuth 发现地址和 MCP 资源标识使用登记的服务源，流式响应不缓存、不改写且逐帧到达。通过更新后的向导启用远程 MCP 时，`sh prism.sh doctor` 会核对未认证的 401 响应、`WWW-Authenticate` 和两份发现文档中的地址与 S256 声明，不发起注册。还需从实际客户端验证注册与浏览器授权。检查代理与回调服务的[日志脱敏](SECURITY.md#凭据与日志)。

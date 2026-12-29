@@ -4,12 +4,17 @@ import { passwordLimits, usernameLimit, type AuthAction, type OwnerSetup } from 
 import { useLanguage } from '@/hooks/useLanguage';
 import type { useSession } from '@/auth/useSession';
 
-function CodeCommand({ action, deployment }: { action: 'setup' | 'recover'; deployment: OwnerSetup | undefined }) {
+function CodeCommand({ action, deployment }: { action: 'setup' | 'recover'; deployment: Exclude<OwnerSetup, 'ubuntu'> | undefined }) {
   const { t } = useLanguage();
-  const [docker, setDocker] = useState(false);
+  const choices = deployment === 'compose' ? ['docker', 'terminal'] as const
+    : deployment ? [] as const : ['source', 'docker', 'terminal'] as const;
+  const [selection, setSelection] = useState<typeof choices[number]>();
+  const method = selection ?? choices[0] ?? deployment;
   const [feedback, setFeedback] = useState('');
-  const command = deployment === 'ubuntu' ? 'sh prism.sh ' + action
-    : deployment === 'compose' || docker ? 'docker compose exec prism node apps/server/dist/owner.js ' + action
+  const ownerCommand = 'node apps/server/dist/owner.js ' + action;
+  const command = method === 'installer' ? 'sh prism.sh ' + action
+    : method === 'docker' ? 'docker compose exec prism ' + ownerCommand
+    : method === 'terminal' ? ownerCommand
     : 'pnpm owner:' + (action === 'setup' ? 'init' : 'recover');
   async function copy() {
     try {
@@ -21,17 +26,19 @@ function CodeCommand({ action, deployment }: { action: 'setup' | 'recover'; depl
   }
   const instructions = (
     <>
-      {deployment ? <p className="mb-2 text-xs leading-5 text-muted">
-        {t(deployment === 'ubuntu' ? 'auth.kitDirectory' : 'auth.projectDirectory')}
-      </p> : <div className="mb-2 flex items-center gap-4">
-        {[false, true].map(container => (
-          <button key={String(container)} type="button" aria-pressed={docker === container}
+      {choices.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        {choices.map(choice => (
+          <button key={choice} type="button" aria-pressed={method === choice}
             className="border-b-2 border-transparent pb-1 text-muted aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-accent"
-            onClick={() => { setDocker(container); setFeedback(''); }}>
-            {t(container ? 'auth.docker' : 'auth.source')}
+            onClick={() => { setSelection(choice); setFeedback(''); }}>
+            {t(deployment === 'compose' && choice === 'docker' ? 'auth.host' : 'auth.' + choice)}
           </button>
         ))}
       </div>}
+      <p className="mb-2 text-xs leading-5 text-muted">
+        {t(method === 'installer' ? 'auth.kitDirectory' : method === 'terminal' ? 'auth.containerDirectory'
+          : method === 'docker' ? 'auth.composeDirectory' : 'auth.projectDirectory')}
+      </p>
       <div className="flex items-center justify-between gap-2">
         <code className="select-all wrap-break-word text-[13px] text-ink">{command}</code>
         <button type="button" aria-label={t('auth.copy')} onClick={copy}
@@ -43,7 +50,7 @@ function CodeCommand({ action, deployment }: { action: 'setup' | 'recover'; depl
     </>
   );
   const panel = 'rounded-xl border border-line bg-sidebar px-4 py-3 text-sm font-normal';
-  if (deployment === 'ubuntu' && action === 'setup') return (
+  if (deployment === 'installer' && action === 'setup') return (
     <details className={panel}>
       <summary className="cursor-pointer font-medium text-accent">{t('auth.needSetupCode')}</summary>
       <p className="mt-3 mb-1 text-xs leading-5 text-muted">{t('auth.replaceSetupCode')}</p>
@@ -81,8 +88,9 @@ export function OwnerForm({ auth }: { auth: ReturnType<typeof useSession> }) {
     </div>
   ) : <p className="text-center text-muted">{t('auth.checking')}</p>;
 
-  const deployment = session.state === 'authenticated' ? undefined : session.ownerSetup;
-  const kitSetup = deployment === 'ubuntu' && action === 'setup';
+  const setup = session.state === 'authenticated' ? undefined : session.ownerSetup;
+  const deployment = setup === 'ubuntu' ? 'installer' : setup;
+  const kitSetup = deployment === 'installer' && action === 'setup';
   return (
     <form method="post" key={action} onSubmit={submit} className="w-full max-w-[24rem]">
       <h1 className="text-3xl font-semibold tracking-tight text-ink">{t('auth.' + action + 'Title')}</h1>

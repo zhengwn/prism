@@ -38,7 +38,7 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth, options: Aut
     : httpsOrigin ? '__Secure-prism_session' : 'prism_session';
   const present = (session: Session, request: FastifyRequest): Session => ({
     ...session, ...(temporary && { temporary: true }),
-    // The Ubuntu wizard matches the bare session JSON exactly. Only the Web form needs a command hint.
+    // The installer matches the bare session JSON exactly. Only the Web form needs a command hint.
     ...(!temporary && ownerSetup && session.state !== 'authenticated' && request.headers['x-prism-request'] === 'web'
       && { ownerSetup }),
     ...(mcp && session.state === 'authenticated' && (httpsOrigin ? { gatewayMcp: true } : { localMcp: true })),

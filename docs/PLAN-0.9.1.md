@@ -2,9 +2,17 @@
 
 [0.9.0 发布后复审](PLAN-0.9.0.md#发布后复审)发现了本机端口、MCP 历史快照续读、备份权限和快照路径问题。[v0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 收录这四类修正，沿用 Schema 16 和原有权限模型。
 
+## Linux Docker 部署更新
+
+本次从 [c257afa](https://github.com/zhengwn/prism/commit/c257afa9e9d93705fdd2f29498866ff37f9d329b) 继续，保持工程版本 0.9.1 和 Schema 16。已用向导安装过同版本时，先[核对构建](DEPLOY-VERIFY.md#已装过-v091)，保留原安装目录、镜像和数据卷。重跑脚本不会自动升级旧构建。
+
+- [一键安装](DEPLOY-VERIFY.md#一键安装)面向 Linux AMD64 和 ARM64，按实际工具与 Docker 能力检查环境。新脚本可用 `sh install.sh --check` 单独自检。为兼容已有下载地址，架构归档沿用 `prism-ubuntu-*.tar.gz`。
+- [标准 Compose](DEPLOY-VERIFY.md#标准-docker-compose)提供两份独立附件。本机 Web 使用 `compose.yaml`，独立 HTTPS 使用 `compose.https.yaml` 和架构归档中的 `configure.mjs`。两种入口均需先载入镜像，MCP 默认关闭。首次设置和恢复可在 Web 查看服务器或容器终端命令。
+- [本机验证](PLAN-1.0.0.md#linux-docker-部署验证)覆盖 Ubuntu 和 Debian。未触发远端 CI，最终发布提交、附件摘要和镜像验证范围见[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
+
 ## 云端 Agent 接入更新
 
-本次更新从 [808cf0b](https://github.com/zhengwn/prism/commit/808cf0be42e698ba4b1dd0663eb7b4101c4e6b5f) 继续，沿用 v0.9.1、Schema 16 和原有安装目录、卷名。通过安装目录中的 `REVISION` 和[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)核对构建。**已经安装过 v0.9.1 时，请保留原目录和卷，先看[同版本说明](DEPLOY-VERIFY.md#已装过-v091)。**
+前一构建 `c257afa` 从 [808cf0b](https://github.com/zhengwn/prism/commit/808cf0be42e698ba4b1dd0663eb7b4101c4e6b5f) 继续，沿用 v0.9.1、Schema 16 和原有安装目录、卷名。通过安装目录中的 `REVISION` 和[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)核对构建。**已经安装过 v0.9.1 时，请保留原目录和卷，先看[同版本说明](DEPLOY-VERIFY.md#已装过-v091)。**
 
 - [一键安装](DEPLOY-VERIFY.md#一键安装)在终端提示后续操作。Web 根据安装方式显示首次设置和恢复命令，已有设置码可直接填写。
 - 显式开启 HTTPS 远程 MCP 后，支持 OAuth 动态注册、浏览器授权和独立 API Key。可按[接入用途](MCP-SETUP.md#云端-agent-的浏览器授权)复制只读、新增或修订指令，授权页仍默认只读。客户端从初始化响应获取[官方 Skill](../packages/core/skills/prism/SKILL.md)。
@@ -12,7 +20,7 @@
 
 ## 使用和迁移
 
-- [Ubuntu 安装向导](DEPLOY-VERIFY.md#交互安装)的命令不变。无参数要求私有终端。脚本也接受原有部署参数和显式自动化模式。
+- [Linux Docker 安装向导](DEPLOY-VERIFY.md#交互安装)的命令不变。无参数要求私有终端。脚本也接受原有部署参数和显式自动化模式。
 - 安装目录为 `$HOME/prism-v0.9.1`，Compose 项目为 `prism-v0-9-1`。从 v0.9.0 或旧验证包迁移，请先[备份并停掉旧版](DEPLOY-VERIFY.md#从旧版本迁移)，再在新版首次安装时显式恢复。恢复保留原所有者与旧修订，新库需重新授权 Agent。
 - 附件、安装脚本及校验文件按同一版本配套使用。旧版链接仍可在[原发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.0)找到。
 

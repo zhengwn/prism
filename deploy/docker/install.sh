@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ubuntu release template. Fill both platform digests before publishing.
+# Linux Docker release template. Fill both platform digests before publishing.
 set -eu
 umask 077
 unset CDPATH ENV BASH_ENV TAR_OPTIONS
@@ -218,7 +218,7 @@ ports_available() {
 # Build the exact argv to hand off to the verified kit. No shell evaluation
 # or temporary answers file, even for snapshots whose names contain spaces.
 wizard() {
-    say '' "Prism  ·  Ubuntu Docker 安装向导  ·  $tag" \
+    say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
         "环境检查通过  $platform  ·  安装目录 $target" \
         '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
     reviewed=$(deployment_state)
@@ -501,6 +501,7 @@ deploy() {
         stage=$(mktemp -d "$PWD/.$project.XXXXXXXX")
         trap 'rm -rf -- "$stage"' EXIT
         trap 'exit 1' HUP INT TERM
+        # v0.9.1 keeps its existing release asset names.
         package=prism-ubuntu-$arch.tar.gz
         printf '正在下载 Prism %s (%s)...\n' "$tag" "$platform"
         curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 900 \
@@ -539,19 +540,65 @@ has_terminal() {
     [ -t 1 ] && [ -t 2 ] && ( : </dev/tty ) 2>/dev/null
 }
 
+# Probe the options used below, not a distribution name or a version prefix.
+# This also runs for --check, so use only anonymous pipes and read-only paths.
+host_tools() {
+    command -v docker >/dev/null 2>&1 || fail '找不到 docker。请安装 Docker Engine 和 Docker CLI，检查当前账号的 PATH。'
+    for tool in sh curl tar gzip sha256sum stat realpath mv mktemp flock find awk grep sed tr cat cut dirname id od \
+        mkdir rmdir chmod rm cmp sleep; do
+        command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool。请安装该命令或将其目录加入当前账号的 PATH。"
+    done
+    curl -q --proto '=https' --proto-redir '=https' --version 2>/dev/null |
+        grep -Eq '(^|[[:space:]])https([[:space:]]|$)' || fail '请使用支持 HTTPS、--proto 和 --proto-redir 的 curl。'
+    # List an empty archive in memory. No extraction, temporary files or download.
+    printf '%01024d' 0 | tr '0' '\000' | gzip -c | tar --no-same-owner --no-same-permissions -tzf - >/dev/null 2>&1 ||
+        fail 'tar 需要 gzip 和 --no-same-owner、--no-same-permissions。请使用 GNU tar 和 gzip。'
+    printf '%s  /dev/null\n' e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+        sha256sum --check --strict --status - 2>/dev/null ||
+        fail 'sha256sum 需要 --check --strict --status。请在 PATH 中优先使用 GNU coreutils，部分 BusyBox 版本不支持。'
+    stat -c %h /dev/null 2>/dev/null | grep -Eq '^[0-9]+$' &&
+        stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' ||
+        fail '需要支持 stat -c %h 和 %a 的工具。请使用 GNU coreutils。'
+    [ "$(realpath -e / 2>/dev/null)" = / ] || fail '需要 realpath -e。请使用 GNU coreutils。'
+    mv -Tn --help >/dev/null 2>&1 || fail '需要 mv -Tn 防止覆盖已有目录。请使用 GNU coreutils。'
+    find /dev/null -mindepth 0 -maxdepth 0 -exec true {} + >/dev/null 2>&1 ||
+        fail 'find 需要 -mindepth、-maxdepth 和 -exec ... +。请使用 GNU findutils。'
+    [ "$(printf x | od -An -N1 -tx1 2>/dev/null | tr -d ' \n')" = 78 ] ||
+        fail '需要支持 od -An -N16 -tx1 的工具。请使用 GNU coreutils。'
+}
+
+docker_host() {
+    endpoint=${DOCKER_HOST:-}
+    if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
+        endpoint=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}') ||
+            fail '无法检查 Docker 上下文，请核对 docker context show。'
+    fi
+    case "$endpoint" in unix:///*) ;; *) fail '请在目标主机使用本机 Docker Unix socket，检查 DOCKER_HOST 和 DOCKER_CONTEXT。' ;; esac
+    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') ||
+        fail '无法连接本机 Docker。请检查 Docker Engine 是否运行，当前账号能否通过 docker version 看到 Server。'
+    case "$platform" in linux/amd64|linux/arm64) ;; *) fail 'Docker 服务端需为 linux/amd64 或 linux/arm64。请用 docker version 核对 Server。' ;; esac
+    docker compose version >/dev/null 2>&1 ||
+        fail '需要 Docker Compose 插件。请安装后确认 docker compose version 可用，仅有 docker-compose 命令无法运行。'
+    docker compose up --help | grep -Eq '(^|[[:space:]])--wait-timeout([[:space:]=]|$)' ||
+        fail '请更新 Docker Compose 插件，使 docker compose up 支持 --wait-timeout。'
+}
+
 main() {
     # Only an explicit option may start a deployment without prompting.
     # Keep --interactive as an alias for older published commands.
     case "${1:-}" in
         -h|--help)
-            printf '%s\n' 'Prism Ubuntu Docker 安装' \
+            printf '%s\n' 'Prism Linux Docker 安装（本机 Docker Engine，linux/amd64 或 linux/arm64）' \
+                'sh install.sh --check             只检查环境，无需交互，不下载或安装' \
                 'sh install.sh                     在私有终端启动交互向导' \
                 'sh install.sh --https prism.example.com --mcp  开启 HTTPS 和云端 Agent 浏览器授权，兼容 API Key' \
+                'sh install.sh --proxy prism.example.com --mcp  使用宿主机已有的 HTTPS 代理' \
                 '--oauth-client ID URI 可选，用于额外预登记客户端。' \
                 'sh install.sh --non-interactive   自动复用配置，首次仅启用本机 Web' \
                 '--non-interactive 可放在部署参数之前，禁止自动显示设置码。' \
                 '--interactive 等同于无参数调用，不能与部署参数混用。'
             exit 0 ;;
+        --check) [ "$#" = 1 ] || fail '--check 仅用于环境自检，请单独使用。'; shift; invocation=check ;;
         '') [ "$#" = 0 ] || fail '部署参数不能为空。'; invocation=wizard ;;
         --interactive) shift; [ "$#" = 0 ] || fail '--interactive 请单独使用。'; invocation=wizard ;;
         --non-interactive) shift; invocation=unattended ;;
@@ -563,6 +610,7 @@ main() {
         if [ "$client_id" = yes ]; then client_id=no; continue; fi
         case "$option" in
             --oauth-client) client_id=yes ;;
+            --check) fail '--check 仅用于环境自检，请单独使用。' ;;
             --interactive|--non-interactive) fail '交互模式选项必须单独放在最前面，不能混用。' ;;
         esac
     done
@@ -574,19 +622,15 @@ main() {
         # A detached job may still inherit terminal outputs.
         invocation=unattended
     fi
-    for tool in docker curl sha256sum tar mktemp flock stat; do
-        command -v "$tool" >/dev/null 2>&1 || fail "缺少 ${tool}。需要 Ubuntu、Docker Engine 和 Docker Compose v2。"
-    done
-    docker compose version >/dev/null 2>&1 || fail '需要 Docker Compose v2。'
-    docker compose up --help | grep -q -- '--wait-timeout' || fail '请更新 Docker Compose，使其支持 up --wait-timeout。'
-    endpoint=${DOCKER_HOST:-}
-    if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
-        endpoint=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}') ||
-            fail '无法检查 Docker 上下文。'
+    host_tools
+    docker_host
+    case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
+    [ -d "$HOME" ] && [ -w "$HOME" ] && [ -x "$HOME" ] || fail '请用对 HOME 目录有写入和进入权限的安装账号运行。'
+    if [ "$invocation" = check ]; then
+        say "环境自检通过  ·  本机 Docker $platform  ·  Compose 支持 up --wait-timeout" \
+            '安装工具和 HOME 目录权限检查通过。未检查网络、证书、端口和现有部署，未下载或安装。'
+        return
     fi
-    case "$endpoint" in unix://*) ;; *) fail '请在 Ubuntu 目标主机上使用本地 Docker Unix socket 运行。' ;; esac
-    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') ||
-        fail '无法连接本机 Docker。请核对服务及当前账号权限。'
     case "$platform" in
         linux/amd64)
             arch=amd64
@@ -598,7 +642,6 @@ main() {
             checksum=__ARM64_SHA256__
             manifest=__ARM64_MANIFEST__
             ;;
-        *) fail 'Docker 主机必须使用 Linux AMD64 或 ARM64。' ;;
     esac
     [ "${#checksum}" = 64 ] && [ "${#manifest}" = 64 ] || fail '请使用 GitHub Release 附件中的 install.sh。'
 
@@ -606,7 +649,6 @@ main() {
     # Compose project names cannot contain version dots.
     project=prism-v0-9-1
     folder=prism-$tag
-    case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
     cd -P "$HOME"
     target=$PWD/$folder
     lock=.$project.install.lock

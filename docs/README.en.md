@@ -1,6 +1,6 @@
 # Prism
 
-[中文](../README.md) · [Connect a cloud agent](#connect-a-cloud-agent) · [Try it locally](#try-it-locally) · [Install on Ubuntu](#install-on-ubuntu) · [Official skill](../packages/core/skills/prism/SKILL.md) · [Agent guide](AGENT-GUIDE.md) · [Documentation](README.md)
+[中文](../README.md) · [Connect a cloud agent](#connect-a-cloud-agent) · [Try it locally](#try-it-locally) · [Deploy with Docker](#deploy-with-docker) · [Official skill](../packages/core/skills/prism/SKILL.md) · [Agent guide](AGENT-GUIDE.md) · [Documentation](README.md)
 
 **Prism is a self-hosted personal wiki for you and your AI agents.** Write Markdown, organize sources and check quotations in your browser. Give each agent permission to search, cite a specific version, propose changes or edit documents directly through MCP.
 
@@ -8,11 +8,11 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Ubuntu preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) includes OAuth discovery, dynamic registration, browser consent and the built-in skill. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#install-on-ubuntu) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) adds a Linux host check and two standalone Compose files. It retains OAuth discovery, dynamic registration, browser consent and the built-in skill. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 
-**Copy the instructions into your agent’s chat and approve access in your browser.** Enable remote MCP over HTTPS in the [Ubuntu wizard](#install-on-ubuntu) or [from source](DEPLOY-VERIFY.md#使用当前源码接入云端-agent). The client needs Streamable HTTP MCP, OAuth dynamic client registration (RFC 7591), a separate HTTPS callback and the authorization code flow with S256 PKCE.
+**Copy the instructions into your agent’s chat and approve access in your browser.** Enable remote MCP over HTTPS in the [Docker wizard](#deploy-with-docker) or [from source](DEPLOY-VERIFY.md#使用当前源码接入云端-agent). The client needs Streamable HTTP MCP, OAuth dynamic client registration (RFC 7591), a separate HTTPS callback and the authorization code flow with S256 PKCE.
 
 1. If the library is empty, save a document titled `Atlas`. Open **Grant access** on the document or **My library → Connect an agent**. Choose **Read only** (default), **Create** for new child documents or **Edit** for existing pages. Select **Copy setup instructions** and paste them into a trusted client. The client can discover the authorization server and register automatically.
 2. Follow the client’s authorization link. Check the Prism address before signing in. Verify the callback domain and full URL against the agent platform. Select a document. Consent always starts at **Read only**. To allow writes, select **Read and create** or **Read, create and edit** before choosing **Allow access**. Existing and future children inherit access by default.
@@ -76,14 +76,14 @@ After installing dependencies as above, run `pnpm build` and `pnpm start` for lo
 
 The default directory is `data/server`. A new service library uses schema 16 and starts empty. Keep it separate from demo and [archived desktop](DESKTOP-ARCHIVE.md) data. Use [complete backups](OPERATIONS.md#终端命令) for recovery and [Markdown export](OPERATIONS.md#离线-markdown-副本) for offline reading.
 
-### Install on Ubuntu
+### Deploy with Docker
 
-For a new installation, use Ubuntu on AMD64 or ARM64 with Docker Engine and Compose v2. Point a dedicated hostname at the server and choose a [compatible cloud client](#connect-a-cloud-agent).
+Use a Linux AMD64 or ARM64 host with Docker Engine and the Compose plugin. The wizard requires a local Docker Unix socket and Compose support for `up --wait-timeout`. To check the host without installing anything, download the updated [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) and run `sh install.sh --check`. The default installation serves Web only at `http://127.0.0.1:18788` on the host. For a [cloud client](#connect-a-cloud-agent), point a dedicated hostname at the server and enable HTTPS and MCP.
 
-- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). The builds share the same installation directory, image tag and volumes. The installer cannot upgrade an earlier build in place. Keep its files and volumes intact. You can still use the API key instructions below.
+- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). The wizard builds share the same installation directory, image tag and volumes. Keep the original files and volumes intact. Rerunning the installer will not upgrade an earlier build. Build `c257afa` already supports dynamic registration, browser consent and the official skill. It lacks `--check` and the container terminal instructions. For older builds, follow the API key instructions below.
 - **Moving from v0.9.0 or an older test package?** [Back it up and stop it first](DEPLOY-VERIFY.md#从旧版本迁移). Select restore during the first installation to keep your data.
 
-Run the latest [Ubuntu wizard](DEPLOY-VERIFY.md#一键安装) in a private terminal on the server.
+Run the latest [Docker wizard](DEPLOY-VERIFY.md#一键安装) in a private terminal on the server.
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
@@ -95,6 +95,14 @@ curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh 
 4. Ask the agent to create a child under Atlas called “Launch test” with the text “Machine A started offline”, read it back and return the revision link. Open that link while signed in and check the text, author and revision 1. Give a second agent its own **Read only** connection to Atlas to verify the handoff.
 
 **API key option for earlier builds or clients without compatible OAuth.** On the latest version of Atlas, select **Grant access** and expand **Use an API key instead** if shown. Name the connection, choose **Read and create**, then **Generate API key**. In the client, set the Streamable HTTP URL to the displayed address ending in `/mcp` and enter the key alone in **Bearer Token**. Save it before choosing **I saved the key**. Keep credentials out of chat. Continue with step 4 above.
+
+#### Standalone Compose for a NAS or control panel
+
+Use a **separate project directory** for [standalone Compose](DEPLOY-VERIFY.md#标准-docker-compose). Never overwrite the wizard’s `$HOME/prism-v0.9.1/compose.yaml` or reuse its project name and volumes. This path skips the wizard.
+
+1. From the same [release](https://github.com/zhengwn/prism/releases/tag/v0.9.1), download `SHA256SUMS`, the matching `prism-ubuntu-amd64.tar.gz` or `prism-ubuntu-arm64.tar.gz` archive and **one** template. The archive names are retained for compatibility. Verify both downloads. Check for an existing image with the same tag before importing `image.tar.gz` from inside the archive.
+2. Save the [local Web template](https://github.com/zhengwn/prism/releases/download/v0.9.1/compose.yaml) or [HTTPS template](https://github.com/zhengwn/prism/releases/download/v0.9.1/compose.https.yaml) as `compose.yaml` in the new project. Set `PRISM_ARCH=arm64` on ARM64. The local Web template binds to loopback. For HTTPS, copy `configure.mjs` from the same archive next to the YAML file, set `PRISM_DOMAIN` to your dedicated hostname and make ports 80 and 443 available. Set `PRISM_GATEWAY_MCP=1` only if you want remote MCP.
+3. Deploy the project. When `prism` is healthy, open its container terminal and run `node apps/server/dist/owner.js setup` from `/opt/prism`. Enter the code in the browser within ten minutes. With remote MCP enabled, continue from step 3 of the wizard walkthrough above.
 
 [Operations](OPERATIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 

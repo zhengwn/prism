@@ -50,22 +50,23 @@ async function createOwner(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
 }
 
-test.describe('Ubuntu installer', () => {
-  test.use({ ownerSetup: 'ubuntu' });
+for (const ownerSetup of ['installer', 'ubuntu'] as const) test.describe('Docker installer (' + ownerSetup + ')', () => {
+  test.use({ ownerSetup });
 
   test('accepts the terminal code directly and offers only installer commands for replacement and recovery', async ({ page }) => {
     await page.goto(url);
-    await expect(page.getByText(/Ubuntu 安装终端/)).toBeVisible();
+    await expect(page.getByText(/一键安装终端/)).toBeVisible();
     await expect(page.getByLabel('一次性码')).toBeVisible();
     await expect(page.locator('code')).toBeHidden();
-    await expect(page.getByText(/pnpm|Docker Compose|源码部署/)).toHaveCount(0);
+    await expect(page.getByText(/Ubuntu|pnpm|Docker Compose|源码部署|容器终端/)).toHaveCount(0);
     await page.getByText('没收到设置码，或已过期？').click();
     await expect(page.locator('code')).toHaveText('sh prism.sh setup');
     await expect(page.getByText(/旧码会立即失效/)).toBeVisible();
     await page.setViewportSize({ width: 320, height: 660 });
     await page.getByLabel('语言').selectOption('en');
     await page.getByLabel('Dark').click();
-    await expect(page.getByText(/Ubuntu installation terminal/)).toBeVisible();
+    await expect(page.getByText(/terminal where you ran the installer/)).toBeVisible();
+    await expect(page.getByText(/Ubuntu/)).toHaveCount(0);
     await expect(page.getByText('Missing or expired setup code?')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByLabel('Language').selectOption('zh');
@@ -88,6 +89,36 @@ for (const ownerSetup of ['compose', 'source'] as const) {
     });
   });
 }
+
+test.describe('Compose control panel', () => {
+  test.use({ ownerSetup: 'compose' });
+  test('offers the host and container commands for setup and recovery without the installer', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 660 });
+    await page.goto(url);
+    const command = page.locator('code');
+    await expect(page.getByText(/Compose 项目目录/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '服务器终端' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: '容器终端' }).click();
+    await expect(page.getByText(/管理面板.*\/opt\/prism/)).toBeVisible();
+    await expect(command).toHaveText('node apps/server/dist/owner.js setup');
+    await expect(page.getByText(/Ubuntu|prism\.sh|pnpm/)).toHaveCount(0);
+    await page.getByLabel('语言').selectOption('en');
+    await page.getByLabel('Dark').click();
+    await expect(page.getByRole('button', { name: 'Container terminal' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(command).toHaveText('node apps/server/dist/owner.js setup');
+    await page.getByRole('button', { name: 'Server terminal' }).click();
+    await expect(command).toHaveText('docker compose exec prism node apps/server/dist/owner.js setup');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByLabel('Language').selectOption('zh');
+    await createOwner(page);
+    await page.getByRole('button', { name: '退出登录' }).click();
+    await page.getByText('忘记密码？').click();
+    await expect(command).toHaveText('docker compose exec prism node apps/server/dist/owner.js recover');
+    await page.getByRole('button', { name: '容器终端' }).click();
+    await expect(command).toHaveText('node apps/server/dist/owner.js recover');
+    await expect(page.getByText(/Ubuntu|prism\.sh|pnpm/)).toHaveCount(0);
+  });
+});
 
 test('opening the editor directly allows a tree retry without losing input', async ({ page, context }) => {
   await createOwner(page);

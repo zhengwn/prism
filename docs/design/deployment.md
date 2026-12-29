@@ -1,10 +1,13 @@
 # 服务版部署、身份与恢复设计
 
-本文描述服务版目标。当前[本机工程预览](../../README.md)已支持所有者登录与密码恢复，[开发 Compose 配置](../../compose.yaml)已在隔离环境运行。本地 SQLite 备份与恢复见[维护手册](../OPERATIONS.md)。授权码流程和 HTTPS 反向代理已在回环环境演练。[Ubuntu 验证包](../DEPLOY-VERIFY.md)支持部署者显式开启远程 MCP 与 HTTPS，运行方式见[当前架构](../ARCHITECTURE.md#隔离-https-网关)。
+本文描述服务版目标。当前[本机工程预览](../../README.md)已支持所有者登录与密码恢复，[仓库 Compose 配置](../../compose.yaml)已在隔离环境运行。本地 SQLite 备份与恢复见[维护手册](../OPERATIONS.md)。授权码流程和 HTTPS 反向代理已在回环环境演练，运行方式见[当前架构](../ARCHITECTURE.md#隔离-https-网关)。
 
 ## 部署边界
 
-用户选择自己能够管理的常在线服务器。建议用 Docker Compose 运行一个 Prism 应用容器，内含构建后的 Web、HTTP API、远程 MCP 和后台任务。已有 HTTPS 网关可复用，没有时可选 Caddy 等反向代理。个人电脑、桌面客户端和本地同步程序均不应成为云端 Agent 访问的前置条件。
+可以直接使用符合[安装条件](../DEPLOY-VERIFY.md#一键安装)的 Linux Docker 主机，只检查所需的工具和 Docker 服务端能力。应用容器内含构建后的 Web、HTTP API、MCP 和后台任务。新装默认只在宿主机回环地址提供 Web，MCP 关闭。
+
+- [标准 Docker Compose](../DEPLOY-VERIFY.md#标准-docker-compose)可从仓库根目录构建本机 Web。独立 YAML 使用已经载入的发布镜像，支持本机 Web 和显式选择的独立域名 HTTPS，远程 MCP 默认关闭。
+- [一键安装向导](../DEPLOY-VERIFY.md#交互安装)为使用自己域名的部署者提供 HTTPS 和远程 MCP 选项，可复用已有宿主机代理或使用随部署启动的 Caddy。云端 Agent 访问只需服务器保持在线并提供获准的入口，无需依赖个人电脑、桌面客户端或本地同步程序。
 
 | 建议入口 | 调用者 | 用途 |
 | --- | --- | --- |
@@ -27,7 +30,7 @@
 | MCP | OAuth 授权码与 S256 PKCE | 支持动态注册的远程客户端可从 MCP 地址发起授权。所有者在 Prism 核对回调并选择文档入口与操作范围 |
 | MCP | API Key | 为支持配置凭据的客户端单独签发。建议完整值只展示一次，可轮换、停用和撤销 |
 
-本次更新的 v0.9.1 在 HTTPS 网关显式启用远程 MCP 时同时开放 OAuth 发现和[动态注册](mcp.md#从远程-mcp-地址发起授权)。[Ubuntu 向导](../DEPLOY-VERIFY.md#交互安装)的“接入方式”选 2 即可使用自动注册、浏览器授权和 API Key，选 3 还可预登记固定客户端。仅开放 HTTPS 网页时，MCP、OAuth 发现和动态注册都关闭。同号旧构建和本机 HTTP 模式可用 API Key，使用 OAuth 则须预登记客户端。
+自 v0.9.1 构建 `c257afa` 起，在 HTTPS 网关显式启用远程 MCP 会同时开放 OAuth 发现和[动态注册](mcp.md#从远程-mcp-地址发起授权)。安装向导的“接入方式”选 2 即可使用自动注册、浏览器授权和 API Key，选 3 还可预登记固定客户端。仅开放 HTTPS 网页时，MCP、OAuth 发现和动态注册都关闭。更早的 v0.9.1 安装包的远程 MCP 和源码服务的本机 HTTP MCP 可用 API Key，使用 OAuth 则须预登记客户端。
 
 登录后由服务器将访问主体映射到当前授权。OAuth 与 API Key 共用同一套权限检查，换钥保留原有贡献记录。新登记的客户端没有任何知识库权限。客户端展示名、文档正文、模板和 Skill 都不能改变身份或扩大范围。本机所有者会话与恢复流程见[当前实现](../ARCHITECTURE.md)。[本机演练](../PLAN-0.2.0.md#本机-oauth-演练)已验证预登记、持久化和回环代理。真实云端客户端注册与部署需独立验收。
 

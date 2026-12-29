@@ -8,13 +8,13 @@
 
 ## 身份与传输
 
-[服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口使用 Streamable HTTP。Ubuntu Docker 用户可按[远程交接说明](../DEPLOY-VERIFY.md#让两个-agent-交接)配置 HTTPS 和独立授权。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
+[服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口使用 Streamable HTTP。[标准 Docker Compose](../DEPLOY-VERIFY.md#标准-docker-compose)默认只提供本机 Web。使用 [Linux Docker 安装向导](../DEPLOY-VERIFY.md#一键安装)时，可显式启用 HTTPS 和远程 MCP，再[分别授权两个客户端](../DEPLOY-VERIFY.md#让两个-agent-交接)。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
 
 Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别检查当前连接的操作范围、文档树授权和独立资料授权。测试时分别记录客户端能否远程连接、实际开放哪些操作，以及有无能力按 [Skill](skills.md) 主动执行。
 
 ### 从远程 MCP 地址发起授权
 
-本次更新的 v0.9.1 在部署者显式开启 HTTPS 远程 MCP 后提供 OAuth 发现和动态客户端注册（DCR）。支持这条流程的客户端只需要服务地址，例如 `https://prism.example.com/mcp`。[同号旧构建](../DEPLOY-VERIFY.md#已装过-v091)和本机 HTTP 模式使用预登记 OAuth 或独立 API Key，均不提供“接入用途”选择。
+自 v0.9.1 构建 `c257afa` 起，部署者显式开启 HTTPS 远程 MCP 后，Prism 提供 OAuth 发现和动态客户端注册（DCR）。支持这条流程的客户端只需要服务地址，例如 `https://prism.example.com/mcp`。[更早的同版本安装包](../DEPLOY-VERIFY.md#已装过-v091)的远程 MCP 和源码服务的本机 HTTP MCP 使用预登记 OAuth 或独立 API Key，均不提供“接入用途”选择。
 
 Web 的[接入用途](../MCP-SETUP.md#云端-agent-的浏览器授权)决定复制指令中建议客户端申请的累计范围，不创建连接，也不改变 API Key 表单或已有授权。授权页默认选中“只读”，所有者须手动选择写入权限。
 
@@ -249,7 +249,7 @@ Prism 的 [DCR 实现](../../apps/server/src/oauth-registration.ts)采用 [RFC 7
 
 ## Skill 如何被发现
 
-本次更新的 v0.9.1 在认证后的 `initialize` 响应中，用 `instructions` 返回[官方 Skill](../../packages/core/skills/prism/SKILL.md) 的完整正文。客户端无需为它单独发起工具请求。初始化响应不携带自定义规则、文档、目录或密钥。同号旧构建只发送简短引导，`prism_list_skills` 不返回 `builtin`。
+自 v0.9.1 构建 `c257afa` 起，Prism 在认证后的 `initialize` 响应中，用 `instructions` 返回[官方 Skill](../../packages/core/skills/prism/SKILL.md) 的完整正文。客户端无需为它单独发起工具请求。初始化响应不携带自定义规则、文档、目录或密钥。更早的同版本安装包只发送简短引导，`prism_list_skills` 不返回 `builtin`。
 
 1. 调用 `prism_list_skills` 时，顶层 `builtin` 包含 `skillId`、`name`、`description` 和 `version`。需要重新读取官方指引时，可用 `prism_get_skill` 传入 `{"skill_id":"prism","version":1}`。响应在这些字段之外还有 `body`。官方 Skill 只读，用 `prism_suggest_skill` 针对它提交建议会返回 `unavailable`。
 2. `items` 和 `nextCursor` 仅用于自定义规则，官方指引不占分页条数。若 `items` 为空，仍可按授权检索。若有相关规则，取其 `skillId` 和 `version` 调用 `prism_get_skill`。自定义规则可推荐父文档和模板，服务仅返回该连接有权读取的目标。

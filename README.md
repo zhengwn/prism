@@ -1,6 +1,6 @@
 # Prism
 
-[English](docs/README.en.md) · [Ubuntu 一键安装与首次写入](docs/DEPLOY-VERIFY.md#一键安装) · [云端 Agent 接入](#连接云端-agent) · [本机试用](#在本机试用) · [官方 Skill](packages/core/skills/prism/SKILL.md) · [Agent 使用手册](docs/AGENT-GUIDE.md) · [文档目录](docs/README.md)
+[English](docs/README.en.md) · [Docker 一键安装](docs/DEPLOY-VERIFY.md#一键安装) · [标准 Compose](docs/DEPLOY-VERIFY.md#标准-docker-compose) · [云端 Agent 接入](#连接云端-agent) · [本机试用](#在本机试用) · [官方 Skill](packages/core/skills/prism/SKILL.md) · [Agent 使用手册](docs/AGENT-GUIDE.md) · [文档目录](docs/README.md)
 
 **Prism 是一个自托管的个人知识库，供你和授权的 AI Agent 共同使用。** 你在浏览器里写 Markdown、整理资料、核对原文。Agent 通过 MCP 查找已有结论、引用具体版本，也能按你的授权提出修改或直接写入。
 
@@ -8,11 +8,11 @@
 
 [![Atlas 项目的启动故障复盘。第 3 版修正了验证范围，文末的引文仍指向测试记录 17 的第 1 份快照。](assets/atlas-zh.png)](docs/USER-GUIDE.md)
 
-本次更新的 [Ubuntu 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)支持云端 Agent 自动注册、浏览器授权和内置官方 Skill，工程版本仍为 [`0.9.1`](package.json)。已装过同版本的用户请先[核对构建](docs/DEPLOY-VERIFY.md#已装过-v091)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
+[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新加入 Linux 主机环境自检和两份独立 Compose 模板，保留云端 Agent 自动注册、浏览器授权和内置官方 Skill。工程版本仍为 [`0.9.1`](package.json)。已装过同版本的用户请先[核对构建](docs/DEPLOY-VERIFY.md#已装过-v091)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
 
 ## 连接云端 Agent
 
-**复制接入指令发给 Agent，再在自己的浏览器里选文档、确认授权。** 如果你已有域名，可以从 [Ubuntu 一键安装到首次写入](docs/DEPLOY-VERIFY.md#一键安装)走完全程。已有实例请确认开启了 HTTPS 远程 MCP，Agent 平台支持远程 MCP、OAuth 动态客户端注册和浏览器授权。无需预登记客户端、手填回调地址或传递密钥。
+**复制接入指令发给 Agent，再在自己的浏览器里选文档、确认授权。** 如果你已有域名，可以从 [Docker 一键安装到首次写入](docs/DEPLOY-VERIFY.md#一键安装)走完全程。已有实例请确认开启了 HTTPS 远程 MCP，Agent 平台支持远程 MCP、OAuth 动态客户端注册和浏览器授权。无需预登记客户端、手填回调地址或传递密钥。
 
 1. **选择用途。** 空库先新建文档，填入标题 `Atlas` 并保存。点文档上的“授权 Agent”或“我的知识库”中的“连接 Agent”。只查资料保留“只读”，要写新子页选“新增文档”，要改已有正文选“修订文档”。点“复制接入指令”，发给可信的云端 Agent。指令只带服务地址、申请范围和接入步骤。
 2. **确认授权。** 打开客户端提供的授权页，核对 Prism 地址并登录。检查“接收授权的域名”和完整回调地址确实属于该平台。选一篇入口文档。**授权页默认只读**，新增子页时选“读取和新增”，直接修订时选“读取、新增和修订”。核对现有及未来子文档的访问范围，再点“允许访问”。
@@ -74,18 +74,24 @@ flowchart LR
 
 **在自己电脑上使用**　按[源码启动说明](docs/OPERATIONS.md#从源码启动)建立持久库，再[创建所有者](docs/OPERATIONS.md#首次登录与恢复访问)。已有源码服务库请先看[升级说明](docs/OPERATIONS.md#首次启动与旧版本)。服务版不会自动导入[桌面版](docs/DESKTOP-ARCHIVE.md)数据。
 
-**在 Ubuntu 服务器上使用**　先按[安装前检查](docs/DEPLOY-VERIFY.md#一键安装)准备 Docker、Compose v2、专用域名和客户端。全新安装时，在 AMD64 或 ARM64 主机的私有终端执行下方命令。
+### 在 Linux 上用 Docker 部署
 
-- 已装过 v0.9.1 的用户请[核对安装目录中的 `REVISION`](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级旧包，请保留原目录和卷。旧包仍可[使用 API Key 接入](docs/DEPLOY-VERIFY.md#使用-api-key-接入)。
+**直接使用已有的 Linux Docker 主机。** 一键安装支持 AMD64 和 ARM64，需要本机 Docker Engine、Compose 插件和[命令行工具](docs/DEPLOY-VERIFY.md#一键安装)。只在本机使用网页无需域名。
+
+- 已装过 v0.9.1 的用户请[核对安装目录中的 `REVISION`](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级旧包，请保留原目录和卷。上一构建 `c257afa` 已支持浏览器授权和官方 Skill，缺少安装器自检和面板的容器终端提示。更早的版本仍可[使用 API Key 接入](docs/DEPLOY-VERIFY.md#使用-api-key-接入)。
 - 从 v0.9.0 或旧验证包迁移时，务必先[备份并停止旧实例](docs/DEPLOY-VERIFY.md#从旧版本迁移)。v0.9.1 沿用 Schema 16，与这些版本使用不同的数据卷，须在首次安装时选择恢复。
+
+全新安装时在服务器的私有终端执行以下命令。若想先[只检查环境](docs/DEPLOY-VERIFY.md#只检查环境)，可下载本次发布的 [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh)，运行 `sh install.sh --check`。
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-全新安装且域名已解析、TCP 80 和 443 空闲并可从外网访问时，依次选 **2 自动 HTTPS → 输入域名 → 2 开启 MCP → 回车新建空库 → 核对后输入 `y`**。已有宿主机代理时第一项选 [4](docs/DEPLOY-VERIFY.md#使用宿主机反向代理)。默认仅提供服务器本机 Web，MCP 关闭。
+有独立域名且已解析到服务器、TCP 80 和 443 空闲并可从外网访问时，依次选 **2 自动 HTTPS → 输入域名 → 2 开启 MCP → 回车新建空库 → 核对后输入 `y`**。已有宿主机代理时第一项选 [4](docs/DEPLOY-VERIFY.md#使用宿主机反向代理)。默认仅提供服务器本机 Web，MCP 关闭。
 
 用向导的 Web 地址和一次性码在 10 分钟内创建所有者。恢复旧库后用原账号登录，重新授权 Agent。新建并保存 `Atlas`，点“授权 Agent” → “新增文档” → “复制接入指令”，发给可信的云端 Agent。在浏览器核对回调，选中 Atlas 和“读取和新增”，点“允许访问”。再按[首次写入示例](docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档)交给它一项写作任务，核对新子文档、署名和版号。
+
+**用 NAS、宝塔或 1Panel 管理容器时**，可直接[导入镜像并使用标准 Compose](docs/DEPLOY-VERIFY.md#标准-docker-compose)，无需运行向导。从同一发布页下载对应架构的 `prism-ubuntu-*.tar.gz` 和一份模板，选本机 Web 的 `compose.yaml` 或独立域名的 `compose.https.yaml`。HTTPS 还需将架构包内的 `configure.mjs` 放在模板旁。**请新建独立的 Compose 项目目录，切勿覆盖向导安装目录中的 `compose.yaml`。**
 
 想带走资料时，用[完整备份](docs/OPERATIONS.md#终端命令)保留历史和附件，用 [Markdown 导出](docs/OPERATIONS.md#离线-markdown-副本)离线阅读。
 

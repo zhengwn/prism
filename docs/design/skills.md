@@ -1,6 +1,6 @@
 # Prism Skill 设计
 
-**Prism 提供通用使用指引，知识库所有者可以补充项目约定，执行发生在外部 Agent。** 本次更新的 v0.9.1 内置官方 Skill。[同号旧构建](../DEPLOY-VERIFY.md#已装过-v091)仍提供简短的初始化指引和自定义规则。桌面版随包 Skill 保留在[旧版归档](../DESKTOP-ARCHIVE.md)。
+**Prism 提供通用使用指引，知识库所有者可以补充项目约定，执行发生在外部 Agent。** v0.9.1 自构建 `c257afa` 起内置官方 Skill。[更早的同版本安装包](../DEPLOY-VERIFY.md#已装过-v091)仍提供简短的初始化指引和自定义规则。桌面版随包 Skill 保留在[旧版归档](../DESKTOP-ARCHIVE.md)。
 
 ## 官方 Skill 和自定义规则
 

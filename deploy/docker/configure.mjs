@@ -63,7 +63,7 @@ export function compose(options, arch) {
   const prism = {
     image: 'prism-local:v0.9.1-' + arch, platform: 'linux/' + arch, pull_policy: 'never',
     restart: 'unless-stopped', init: true, volumes: ['verification-data:/data'],
-    environment: { PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_UBUNTU_INSTALLER: '1' },
+    environment: { PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_DOCKER_INSTALLER: '1' },
     healthcheck: { interval: '10s', timeout: '6s', retries: 8, start_period: '10s',
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"] },
   };

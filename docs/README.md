@@ -7,7 +7,7 @@
 | 你想做什么 | 推荐入口 |
 | --- | --- |
 | 先看看 Prism 能做什么 | [用一篇笔记试用](../README.md#在本机试用) · [产品定位](PRODUCT.md) · [实际使用场景](SCENARIOS.md) |
-| 有域名，想装好后让 Agent 写文档 | [Ubuntu 一键安装与首次登录](DEPLOY-VERIFY.md#一键安装) · [选用途、在浏览器授权并核对第一次写入](DEPLOY-VERIFY.md#让-agent-写第一篇文档) · [接入排错](DEPLOY-VERIFY.md#卡在哪一步) |
+| 有域名，想装好后让 Agent 写文档 | [Linux Docker 一键安装与首次登录](DEPLOY-VERIFY.md#一键安装) · [选用途、在浏览器授权并核对第一次写入](DEPLOY-VERIFY.md#让-agent-写第一篇文档) · [接入排错](DEPLOY-VERIFY.md#卡在哪一步) |
 | 写一篇以后能查证的复盘 | [在浏览器中写作、引用原文、纠正和回看](USER-GUIDE.md) |
 | 让现有 AI 客户端读取 Prism | [云端 Agent 浏览器授权](MCP-SETUP.md#云端-agent-的浏览器授权) · [API Key 接入](MCP-SETUP.md#2-给-atlas-创建只读连接) · [Codex CLI 手动配置](MCP-SETUP.md#codex-cli-示例) · [验证连接](MCP-SETUP.md#4-用新会话验证) |
 | 让 Agent 知道何时查库、怎样写回 | [随 MCP 连接提供的官方 Skill](../packages/core/skills/prism/SKILL.md) · [核对客户端是否使用指引](MCP-SETUP.md#让-agent-主动查库) · [按连接发布自定义规则](MCP-SETUP.md#按连接发布自定义规则) |
@@ -24,8 +24,9 @@
 
 | 场景 | 操作说明 |
 | --- | --- |
-| 本机保存数据 | [从源码或 Compose 启动](OPERATIONS.md#从源码启动) · [首次登录与恢复访问](OPERATIONS.md#首次登录与恢复访问) |
-| 在 Ubuntu 部署服务 | [安装向导](DEPLOY-VERIFY.md#交互安装) · [HTTPS 与反向代理](DEPLOY-VERIFY.md#使用宿主机反向代理) · [API Key](DEPLOY-VERIFY.md#使用-api-key-接入) · [预登记 OAuth](DEPLOY-VERIFY.md#可选-oauth) · [让两个 Agent 交接](DEPLOY-VERIFY.md#让两个-agent-交接) |
+| 只在本机使用网页并保存数据 | [标准 Docker Compose，源码构建或载入本地镜像](DEPLOY-VERIFY.md#标准-docker-compose) · [直接用 Node.js 启动](OPERATIONS.md#从源码启动) · [首次登录与恢复访问](OPERATIONS.md#首次登录与恢复访问) |
+| 用 NAS、宝塔或 1Panel 管理项目 | [导入发布镜像](DEPLOY-VERIFY.md#导入已有镜像) · [本机 Web 模板](../deploy/docker/compose.yaml) · [HTTPS 模板](../deploy/docker/compose.https.yaml) · [在容器终端获取设置码](DEPLOY-VERIFY.md#创建所有者和日常管理) |
+| 在 Linux Docker 主机上配置远程访问 | [安装向导](DEPLOY-VERIFY.md#交互安装) · [HTTPS 与反向代理](DEPLOY-VERIFY.md#使用宿主机反向代理) · [API Key](DEPLOY-VERIFY.md#使用-api-key-接入) · [预登记 OAuth](DEPLOY-VERIFY.md#可选-oauth) · [让两个 Agent 交接](DEPLOY-VERIFY.md#让两个-agent-交接) |
 | 升级或迁移 | [已装过 v0.9.1，核对构建](DEPLOY-VERIFY.md#已装过-v091) · [从 v0.9.0 或验证包迁移](DEPLOY-VERIFY.md#从旧版本迁移) · [早期服务库](OPERATIONS.md#首次启动与旧版本) · [桌面版归档](DESKTOP-ARCHIVE.md) |
 | 防止数据丢失 | [手动备份与恢复](OPERATIONS.md#终端命令) · [自动备份与巡检](OPERATIONS.md#自动备份与巡检) · [检查恢复点](USER-GUIDE.md#确认最近的恢复点) |
 | 导出与可选服务 | [离线 Markdown 副本](OPERATIONS.md#离线-markdown-副本) · [附件存储迁移](OPERATIONS.md#切换附件存储) · [本机向量化](OPERATIONS.md#检索和本机向量化) |

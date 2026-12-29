@@ -1,6 +1,6 @@
 # Prism 服务版当前架构
 
-本文记录当前源码的行为。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。本次 [v0.9.1 更新](PLAN-0.9.1.md#云端-agent-接入更新)包含[官方 Skill](#prism-规则与发布)和[远程 OAuth 动态注册](#隔离的-oauth-授权流程)。同版本旧安装包只提供简短指引，OAuth 需预登记。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
+本文记录当前源码的行为。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。本次 [v0.9.1 更新](PLAN-0.9.1.md#linux-docker-部署更新)支持 Linux Docker 一键部署和独立 Compose 模板，沿用构建 `c257afa` 的[官方 Skill](#prism-规则与发布)和[远程 OAuth 动态注册](#隔离的-oauth-授权流程)。早于 `c257afa` 的同版本安装包只提供简短指引，OAuth 需预登记。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
 
 如果你正在配置客户端，从 [MCP 接入指南](MCP-SETUP.md)开始。已经连上的 Agent 可按[使用手册](AGENT-GUIDE.md)工作。目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
 
@@ -81,7 +81,7 @@ Web 的[请求模块](../apps/web/src/lib/request.ts)统一构建业务请求、
 
 部署者通过[终端命令](OPERATIONS.md#首次登录与恢复访问)签发一次性码。初始化和恢复各有指定用途，仅最新一枚可用，10 分钟过期。常规服务没有发码接口、预设账户或公开注册。所有者 ID 在服务端生成，部分唯一索引限制一个所有者，改密保留 ID。
 
-当前源码的[服务入口](../apps/server/src/main.ts)按运行方式选择所有者命令提示。Ubuntu 安装器生成的容器配置带有 `PRISM_UBUNTU_INSTALLER=1`，与仓库 Compose 区分。未登录的常规 Web 请求带 `X-Prism-Request: web` 时，会话和登出响应可附带 `ownerSetup`（`ubuntu`、`compose` 或 `source`）。[设置页](../apps/web/src/auth/OwnerForm.tsx)只展示对应的固定命令。此提示不包含目录、设置码或命令文本，不参与身份校验。向导检查的无标记会话响应保持原格式。
+当前源码的[服务入口](../apps/server/src/main.ts)按运行方式选择所有者命令提示。Linux Docker 安装器写入 `PRISM_DOCKER_INSTALLER=1`。旧配置的 `PRISM_UBUNTU_INSTALLER=1` 仍有效。未登录的常规 Web 请求带 `X-Prism-Request: web` 时，会话和登出响应可附带 `ownerSetup`（`installer`、兼容旧配置的 `ubuntu`、`compose` 或 `source`）。[设置页](../apps/web/src/auth/OwnerForm.tsx)只展示对应的固定命令。此提示不包含目录、设置码或命令文本，不参与身份校验。向导检查的无标记会话响应保持原格式。
 
 仅[本机测试入口](../scripts/dev-admin.mjs)在新的 SQLite 内存库中创建固定测试账号。它绑定 127.0.0.1，端口默认为 8788，可用 `PRISM_DEV_PORT` 调整。忽略常规服务的数据路径和端口，拒绝生产及 Prism 容器环境，启动脚本不随镜像分发。登录仍通过原有校验和限速。测试实例使用 `prism_test_session`，启用本机 MCP 的测试实例使用 `prism_agent_test_session`，常规本机服务使用 `prism_session`，隔离 HTTPS 网关使用 `__Secure-prism_session`。服务端在测试会话响应中标明 `temporary`，供界面提示数据生命周期。
 
@@ -372,13 +372,15 @@ MCP 客户端通过认证后，`initialize` 响应的 `instructions` 直接包�
 
 [容器入口](../apps/server/src/main.ts)的网关模式要求 `PRISM_SERVER_CONTAINER=1`、`PRISM_CONTAINER_GATEWAY=1` 与完整的 HTTPS 源和代理凭据。监听地址固定为 127.0.0.1，配置不兼容时在打开库前拒绝启动。[容器探针](../apps/server/src/gateway-health.ts)经认证访问同一回环上游，不打印凭据。外部 HTTPS、匿名 MCP 拒绝和 OAuth 发现另由 `sh prism.sh doctor` 检查。
 
-[Ubuntu 部署配置器](../deploy/ubuntu/configure.mjs)在隔离容器中生成 Compose 和网关私有文件。托管模式下 Caddy 和 Prism 共享网络命名空间，公网入口仅由 Caddy 提供，Prism 的 HTTP 端口不发布。Caddy 使用独立证书卷，无法读取知识库卷。已有反代模式使用 Linux 宿主网络，仍只允许从 127.0.0.1 携带正确代理凭据访问。网关卷与数据卷相互独立，完整数据备份不包含网关配置。自备证书仅挂载证书链和私钥。部署、换配置和回退见[Ubuntu 指南](DEPLOY-VERIFY.md)。
+[Docker 部署配置器](../deploy/docker/configure.mjs)在隔离容器中生成 Compose 和网关私有文件。托管模式下 Caddy 和 Prism 共享网络命名空间，公网入口仅由 Caddy 提供，Prism 的 HTTP 端口不发布。Caddy 使用独立证书卷，无法读取知识库卷。已有反代模式使用 Linux 宿主网络，仍只允许从 127.0.0.1 携带正确代理凭据访问。网关卷与数据卷相互独立，完整数据备份不包含网关配置。自备证书仅挂载证书链和私钥。部署、换配置和回退见[Ubuntu 指南](DEPLOY-VERIFY.md)。
 
-[统一安装器](../deploy/ubuntu/install.sh)在打包时填入两种架构的归档和清单摘要。发布附件 `install.sh` 无参数时要求可用终端并进入向导。向导通过控制终端读取回答，构造参数交给同版本的 `prism.sh`。传入部署参数可跳过向导。`--non-interactive` 允许自动化任务使用默认值或复用已保存配置，禁用自动发码。
+[独立 Compose 模板](DEPLOY-VERIFY.md#标准-docker-compose)直接使用已加载的本地镜像，默认项目为 `prism-docker`，与仓库构建和向导的项目分开。[本机模板](../deploy/docker/compose.yaml)只发布回环地址，`PRISM_WEB_PORT` 同时控制端口映射和阅读链接。[HTTPS 模板](../deploy/docker/compose.https.yaml)要求显式提供域名，初始化容器只读挂载配置器、禁用网络，仅向网关卷写入凭据和 Caddy 配置。Prism 和 Caddy 只读挂载该卷，Prism 独占资料卷，Caddy 独占证书卷。开启远程 MCP 仍需 `PRISM_GATEWAY_MCP=1`。
+
+[统一安装器](../deploy/docker/install.sh)在打包时填入两种架构的归档和清单摘要。`--check` 与常规安装共用 Linux 工具、Docker 本机端点、服务端架构、Compose 能力和主目录检查，检查完成后在创建锁文件和下载前退出。发布附件 `install.sh` 无参数时要求可用终端并进入向导。向导通过控制终端读取回答，构造参数交给同版本的 `prism.sh`。传入部署参数可跳过向导。`--non-interactive` 允许自动化任务使用默认值或复用已保存配置，禁用自动发码。
 
 向导启动服务时禁止管理脚本自动发码。入口检查通过后，向导按所有者状态调用 `setup` 命令，将一次性码直接显示在终端。已有配置时需要确认才重新发码。向导在关键操作前比对配置文件摘要和恢复标记，重发前重新运行 `doctor` 并核对会话响应。安装器与管理脚本各自持锁，部署者应避免并行更改配置。首次身份创建仍由 Web 完成。
 
-v0.9.1 的安装目录是 `$HOME/prism-v0.9.1`，Compose 项目名是 `prism-v0-9-1`。[管理脚本](../deploy/ubuntu/prism.sh)显式创建带安装账号和目录摘要标签的外部卷。标签用于避免误用同名卷。反代配置包含独立于凭据的公开标识，诊断比对当前容器健康状态、镜像和 HTTPS 响应标识。重新配置后需同步反代。
+v0.9.1 的安装目录是 `$HOME/prism-v0.9.1`，Compose 项目名是 `prism-v0-9-1`。[管理脚本](../deploy/docker/prism.sh)显式创建带安装账号和目录摘要标签的外部卷。标签用于避免误用同名卷。反代配置包含独立于凭据的公开标识，诊断比对当前容器健康状态、镜像和 HTTPS 响应标识。重新配置后需同步反代。
 
 [从 v0.9.0 或旧验证包迁移](DEPLOY-VERIFY.md#从旧版本迁移)时，先在旧实例备份，再在新版本首次安装时用向导或 `--restore` 恢复到独立卷。卷外备份须重新演练。恢复先登记意图并核验临时副本，再在同一数据卷中完成恢复和目录改名。安装脚本在演练成功后、创建正式数据卷前记录该副本的摘要，防止重试时误选其他数据。手动恢复和离线升级在产生当前 Schema 的可用实例前检查服务必需的数据库对象。若发布后未收到回执，只允许用匹配的快照摘要复核现有实例，不重写已落盘的内容。
 
