@@ -9,7 +9,7 @@ gateway="$project-gateway"
 volume="${project}_verification-data"
 fail() { printf 'Prism: %s\n' "$*" >&2; exit 1; }
 compose() { docker compose --env-file /dev/null -p "$project" -f ./compose.yaml "$@"; }
-setting() { sed -n 's/^    "'"$1"'": "\([^"]*\)".*/\1/p' compose.yaml; }
+setting() { sed -n 's/^    "'"$1"'": "\([^"]*\)".*/\1/p' "${2:-compose.yaml}"; }
 local_engine() {
     for tool in docker flock id sha256sum cut; do
         command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool。请检查安装账号的 PATH。"
@@ -103,14 +103,26 @@ generate() {
 configure() (
     tmp=$(mktemp -d ./.prepare.XXXXXXXX)
     trap 'rm -rf -- "$tmp"' EXIT
+    # A dropped request can leave validated settings before the data volume
+    # exists. Reuse the route ID so a retry can compare the entire rendering.
+    pending=no
     if [ -f compose.yaml ] && [ "$action" != reconfigure ]; then
         route=$(setting routeId)
+    elif [ "$first" = 1 ] && { [ -e .compose.pending ] || [ -L .compose.pending ]; }; then
+        [ -f .compose.pending ] && [ ! -L .compose.pending ] && [ -s .compose.pending ] ||
+            fail '待提交配置无效，请核对原安装目录。'
+        pending=yes
+        route=$(setting routeId .compose.pending)
     else
         route=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     fi
     [ "${#route}" = 32 ] || fail '缺少有效的部署标识。'
     provision=0
     generate "$image" node --input-type=module - "$@" > "$tmp/compose.yaml"
+    if [ "$pending" = yes ]; then
+        cmp -s "$tmp/compose.yaml" .compose.pending ||
+            fail '与待提交配置不一致，已停止。请核对 .compose.pending，按原参数重试，尤其是 --bind 和 --upstream。确需换配置时先运行 sh prism.sh archive-pending。'
+    fi
     docker compose --env-file /dev/null -p "$project" -f "$tmp/compose.yaml" config --quiet
     certs=$(sed -n 's/^    "certs": "\([^"]*\)".*/\1/p' "$tmp/compose.yaml")
     verify_certs "$certs"
@@ -135,8 +147,13 @@ configure() (
     if [ "$first" = 1 ]; then
         # Keep the validated settings if Docker creates the volume but its
         # response is lost. A later up may only finish this same install.
-        [ ! -L .compose.pending ] && { [ ! -e .compose.pending ] || [ -f .compose.pending ]; } ||
-            fail '待发布的配置路径无效。'
+        [ ! -L .compose.pending ] || fail '待发布的配置路径无效。'
+        if [ "$pending" = yes ]; then
+            [ -f .compose.pending ] && cmp -s "$tmp/compose.yaml" .compose.pending ||
+                fail '待提交配置已变化，请重新核对。'
+        else
+            [ ! -e .compose.pending ] || fail '待提交配置已变化，请重新核对。'
+        fi
         mv -f -- "$tmp/compose.yaml" .compose.pending
         claim_volume "$volume"
         mv -- .compose.pending compose.yaml
@@ -438,7 +455,7 @@ start() {
 action=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$action" in
-    up|cancel-restore|reconfigure|proxy-config|doctor|status|setup|recover|check|backup|stop|down) local_engine ;;
+    up|cancel-restore|archive-pending|reconfigure|proxy-config|doctor|status|setup|recover|check|backup|stop|down) local_engine ;;
 esac
 case "$action" in
     up|reconfigure) deployment_tools cat cmp curl find grep mkdir mktemp mv od realpath rm rmdir sed sleep stat tr ;;
@@ -454,6 +471,15 @@ exec 8>>.prism-operation.lock
 flock -n 8 || fail '另一个部署操作正在运行。'
 case "$action" in
     up) start "$@" ;;
+    archive-pending)
+        [ "$#" = 0 ] || fail 'archive-pending 不接受参数。'
+        if has_data_volume || [ -e compose.yaml ] || [ -L compose.yaml ]; then
+            fail '已有卷或配置，不能归档待提交配置。请按原配置继续。'
+        fi
+        [ -f .compose.pending ] && [ ! -L .compose.pending ] || fail '没有可归档的待提交配置。'
+        saved=$(mktemp -d ./.pending-saved.XXXXXXXX)
+        mv -- .compose.pending "$saved/compose.yaml"
+        printf '原配置已保存在 %s/compose.yaml。请重新选择完整部署配置，恢复未完成时仍须使用原快照。\n' "$saved" ;;
     cancel-restore)
         if has_data_volume || [ -e compose.yaml ]; then
             fail '已有卷或配置，不能取消恢复。请核对快照后重试。'
@@ -483,6 +509,6 @@ case "$action" in
     backup) backup ;;
     stop) ready; compose stop ;;
     down) ready; compose down ;;
-    *) printf '%s\n' 'sh prism.sh up [--restore SNAPSHOT] [--https DOMAIN | --proxy DOMAIN] [--mcp] [--port PORT] [--cert-dir DIR] [--oauth-client ID URI]' \
-        'sh prism.sh status|doctor|setup|recover|check|backup|stop|down|reconfigure|proxy-config|cancel-restore' >&2; exit 2 ;;
+    *) printf '%s\n' 'sh prism.sh up [--restore SNAPSHOT] [--https DOMAIN | --proxy DOMAIN] [--mcp] [--port PORT] [--cert-dir DIR] [--bind IP] [--upstream PORT] [--oauth-client ID URI]' \
+        'sh prism.sh status|doctor|setup|recover|check|backup|stop|down|reconfigure|proxy-config|cancel-restore|archive-pending' >&2; exit 2 ;;
 esac

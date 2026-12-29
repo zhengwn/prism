@@ -8,7 +8,7 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) detects configuration changes that the wizard could miss within a single second. Scripted installs require fewer system tool options, and the wizard explains how to resume an interrupted restore with a verified earlier build. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) checks pending settings before retrying an installation so an omitted option cannot silently change the listening address. If the wizard cannot confirm the installation state at the first prompt, press Enter to retry. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 
@@ -80,7 +80,7 @@ The default directory is `data/server`. A new service library uses schema 16 and
 
 Use a Linux AMD64 or ARM64 host with Docker Engine and the Compose plugin. The wizard requires a local Docker Unix socket and Compose support for `up --wait-timeout`. The default installation serves Web only at `http://127.0.0.1:18788` on the host. For a [cloud client](#connect-a-cloud-agent), point a dedicated hostname at the server and enable HTTPS and MCP.
 
-- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). Rerunning the installer will not upgrade or overwrite an earlier build. Keep the files and volumes intact and [verify the original kit](DEPLOY-VERIFY.md#已装过-v091). If a restore was interrupted, [resume it with the original management script](DEPLOY-VERIFY.md#从原目录继续恢复).
+- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). Rerunning the installer will not upgrade or overwrite an earlier build. Keep the files and volumes intact and [verify the original kit](DEPLOY-VERIFY.md#已装过-v091). If a restore was interrupted, check the original bind address and proxy upstream port before [resuming with the original management script](DEPLOY-VERIFY.md#从原目录继续恢复).
 - **Moving from v0.9.0 or an older test package?** [Back it up and stop it first](DEPLOY-VERIFY.md#从旧版本迁移). Select restore during the first installation to keep your data.
 
 Run this single command in a private terminal on the server, then choose an option in the [Docker wizard](DEPLOY-VERIFY.md#交互安装).
