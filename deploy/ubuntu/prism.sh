@@ -34,6 +34,12 @@ ready() {
     [ -f compose.yaml ] && [ ! -L compose.yaml ] || fail '请先执行 sh prism.sh up 并指定部署模式。'
     owns_volume "$volume"
 }
+has_data_volume() {
+    # A failed inspect can also mean the daemon is temporarily unavailable.
+    # Only an actual listing can establish that this is a new installation.
+    volumes=$(docker volume ls --format '{{.Name}}') || fail '无法核对 Docker 数据卷，请稍后重试。'
+    printf '%s\n' "$volumes" | grep -Fxq "$volume"
+}
 verify_certs() {
     [ -n "$1" ] || return 0
     [ "$(realpath -e "$1")" = "$1" ] || fail '请使用独立的绝对证书目录。'
@@ -249,17 +255,16 @@ backup() (
     printf '卷外备份 %s\n' "$dest"
 )
 start() {
-    first=1
-    if docker volume inspect "$volume" >/dev/null 2>&1; then
-        owns_volume "$volume"
-        first=0
-    fi
+    first=0
     if [ -e compose.yaml ] || [ -L compose.yaml ]; then
         ready
-    elif [ "$first" = 0 ]; then
+    elif has_data_volume; then
+        owns_volume "$volume"
         [ -f .compose.pending ] && [ ! -L .compose.pending ] ||
             fail '已有数据卷但缺少 compose.yaml。请找回原安装配置，不会自动更改入口。'
         mv -- .compose.pending compose.yaml
+    else
+        first=1
     fi
     restore=''
     if [ "${1:-}" = --restore ]; then
@@ -379,8 +384,7 @@ flock -n 8 || fail '另一个部署操作正在运行。'
 case "$action" in
     up) start "$@" ;;
     cancel-restore)
-        volumes=$(docker volume ls --format '{{.Name}}')
-        if printf '%s\n' "$volumes" | grep -Fxq "$volume" || [ -e compose.yaml ]; then
+        if has_data_volume || [ -e compose.yaml ]; then
             fail '已有卷或配置，不能取消恢复。请核对快照后重试。'
         fi
         [ -d .restore-pending ] || fail '没有可取消的恢复。'

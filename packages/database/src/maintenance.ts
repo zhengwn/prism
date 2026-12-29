@@ -4,7 +4,7 @@ import fs, {
   readFileSync, readSync, renameSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Database } from './sqlite.js';
 import { authStore } from './auth.js';
 import { agentStore } from './agents.js';
@@ -67,10 +67,33 @@ function directoryIdentity(path: string) {
   return entry.dev + ':' + entry.ino;
 }
 
+// A second snapshot can be in the same archive as the one being restored.
+// Never use either snapshot (including its attachments) as a working directory.
+function outsideSnapshots(directory: string) {
+  for (let path = directory; ; path = dirname(path)) {
+    if (lstatSync(join(path, 'snapshot.sqlite'), { throwIfNoEntry: false })
+        && lstatSync(join(path, 'sha256'), { throwIfNoEntry: false })) throw new InspectionError('backup');
+    if (path === dirname(path)) return;
+  }
+}
+
+function manualBackupRoot(root: string) {
+  const path = resolve(root);
+  let existing = path;
+  while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing);
+  // Check before mkdir so a rejected nested path leaves no intermediate directory.
+  outsideSnapshots(fs.realpathSync.native(existing));
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  // Manual and pre-upgrade commands must print a path the strict restore
+  // and rehearsal commands can use even if the operator supplied an alias.
+  return fs.realpathSync.native(path);
+}
+
 type ScratchGuard = { own(path: string): void; check(): void; seal(): void };
 
 function scratch<T>(parent: string, work: (directory: string, guard: ScratchGuard) => T) {
   const root = regularDirectory(parent);
+  outsideSnapshots(root);
   const parentId = directoryIdentity(root);
   const temp = fs.mkdtempDisposableSync(join(root, 'prism-check-'));
   const tempId = directoryIdentity(temp.path);
@@ -123,26 +146,43 @@ function serviceObjects(db: Database) {
     .map(row => JSON.stringify([row.type, row.name, row.tbl_name])));
 }
 
+function tableLayout(db: Database, tables: string[]) {
+  const columns = db.prepare(`SELECT name, type, "notnull", dflt_value, pk, hidden
+    FROM pragma_table_xinfo(?, 'main') ORDER BY cid`);
+  return JSON.stringify(tables.map(name => columns.all(name)));
+}
+
 function expectedObjects() {
   // Derive the required objects from the actual migrations. Extra local
   // objects and SQLite's private FTS tables can vary between installations.
   const reference = new Database(':memory:');
   try {
     migrate(reference, 0);
-    return serviceObjects(reference);
+    const tables = reference.prepare(`SELECT name FROM sqlite_schema WHERE type='table'
+      AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search_fts_*' ORDER BY name`).all().map(row => String(row.name));
+    return { objects: serviceObjects(reference), tables, columns: tableLayout(reference, tables) };
   } finally {
     reference.close();
   }
 }
 
-let required: Set<string> | undefined;
-function verifyServiceSchema(db: Database) {
+let required: ReturnType<typeof expectedObjects> | undefined;
+function verifyRecovery(db: Database) {
   // integrity_check cannot tell that a permission trigger is missing. Preparing
   // the service's statements also catches unusable columns and views. This
   // runs on private copies or inside the offline upgrade transaction.
   const actual = serviceObjects(db);
-  for (const key of required ??= expectedObjects()) {
+  const expected = required ??= expectedObjects();
+  for (const key of expected.objects) {
     if (!actual.has(key)) throw new InspectionError('database');
+  }
+  // Some writes are prepared lazily. A table with the right name can
+  // still prevent issuing a setup code or saving a new document.
+  if (tableLayout(db, expected.tables) !== expected.columns) throw new InspectionError('database');
+  if (db.prepare('SELECT 1 FROM users u LEFT JOIN libraries l ON l.owner_id=u.id WHERE l.id IS NULL LIMIT 1').get()
+      || db.prepare('SELECT 1 FROM template_versions GROUP BY library_id,id HAVING count(*)<>max(version) LIMIT 1').get()
+      || db.prepare("SELECT 1 FROM tree_requests WHERE NOT json_valid(result) OR json_type(result)<>'object' LIMIT 1").get()) {
+    throw new InspectionError('database');
   }
   authStore(db);
   agentStore(db);
@@ -193,7 +233,7 @@ function verify(db: Database, stage: Stage = manual) {
   if (version >= 13) verifySkills(db);
   if (version >= 14) verifyDelivery(db);
   if (version >= 15) verifyReviews(db);
-  if (stage === checked && version === schemaVersion) verifyServiceSchema(db);
+  if (stage === checked && version === schemaVersion) verifyRecovery(db);
   return version;
 }
 
@@ -256,8 +296,8 @@ export function inspectStorage(directory: string, scratchRoot = tmpdir()) {
 function backup(directory: string, root: string, stage: Stage, guard?: ScratchGuard) {
   return readStorage(directory, stage, db => {
     stage('database', () => inspectSchema(db));
-    if (stage === manual) mkdirSync(root, { recursive: true, mode: 0o700 });
-    const folder = mkdtempSync(join(root, 'prism-' + Date.now() + '-'));
+    const parent = stage === manual ? manualBackupRoot(root) : root;
+    const folder = mkdtempSync(join(parent, 'prism-' + Date.now() + '-'));
     guard?.own(folder);
     const file = join(folder, 'snapshot.sqlite');
     const inspection = saveSnapshot(db, directory, file, stage, folder);
@@ -300,19 +340,12 @@ export function createCheckedBackup(directory: string, root: string,
   });
 }
 
-function restorePaths(folder: string, parentDirectory: string) {
-  const source = regularDirectory(folder);
-  const parent = regularDirectory(parentDirectory);
-  if (source === parent || parent.startsWith(join(source, sep))) throw new InspectionError('backup');
-  return { source, parent };
-}
-
 // Never reserve a target in the source backup or replace a live database.
 export function restoreStorage(folder: string, destination: string) {
   // Use the same path for validation, reservation, mkdir and publication.
   const target = resolve(destination);
-  const { source } = restorePaths(folder, dirname(target));
-  restore(source, target, manual);
+  outsideSnapshots(regularDirectory(dirname(target)));
+  restore(regularDirectory(folder), target, manual);
 }
 
 function restore(folder: string, destination: string, stage: Stage, guard?: ScratchGuard) {
@@ -349,13 +382,13 @@ function restore(folder: string, destination: string, stage: Stage, guard?: Scra
     closeSync(fd);
   }
   renameSync(incoming, staging);
-  if (checksum(staging) !== readFileSync(digest, 'utf8').trim()) throw new Error('Backup checksum mismatch.');
+  if (checksum(staging) + '\n' !== readFileSync(digest, 'utf8')) throw new Error('Backup checksum mismatch.');
   const db = new Database(staging);
   try {
     const { schema: version } = inspectContents(db, folder, stage, destination);
     // Manual backup may preserve a damaged instance for diagnosis, but
     // restoring it must meet the same readiness checks as a rehearsal.
-    if (stage === manual && version === schemaVersion) verifyServiceSchema(db);
+    if (stage === manual && version === schemaVersion) verifyRecovery(db);
     db.exec('PRAGMA journal_mode = DELETE');
     if (version >= 2) writer(db)(() => {
       db.exec('DELETE FROM web_sessions; DELETE FROM owner_code');
@@ -377,8 +410,8 @@ function restore(folder: string, destination: string, stage: Stage, guard?: Scra
 
 export function rehearseBackup(folder: string, scratchRoot = tmpdir()) {
   return checked('backup', () => {
-    const { source, parent } = restorePaths(folder, scratchRoot);
-    return scratch(parent, (dir, guard) => {
+    const source = regularDirectory(folder);
+    return scratch(scratchRoot, (dir, guard) => {
       const target = join(dir, 'restored');
       restore(source, target, checked, guard);
       guard.check();
@@ -412,7 +445,7 @@ export function upgradeStorage(directory: string) {
       const snapshot = backupStorage(directory);
       migrate(db, version);
       verify(db);
-      verifyServiceSchema(db);
+      verifyRecovery(db);
       return snapshot;
     });
   } finally {

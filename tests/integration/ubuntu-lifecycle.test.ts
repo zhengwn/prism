@@ -29,8 +29,12 @@ case "$1 $2" in
   'version --format') echo "linux/$ARCH" ;;
   'image inspect') echo image ;;
   'inspect --format') echo 'healthy image' ;;
-  'volume inspect') cat "$STATE/$last" ;;
-  'volume ls') cd "$STATE"; for name in *_verification-data; do if [ -f "$name" ]; then echo "$name"; fi; done ;;
+  'volume inspect')
+    if [ "$FAIL" = inspect-once ] && [ ! -f "$STATE/inspected" ]; then touch "$STATE/inspected"; exit 1; fi
+    cat "$STATE/$last" ;;
+  'volume ls')
+    test "$FAIL" != unavailable
+    cd "$STATE"; for name in *_verification-data; do if [ -f "$name" ]; then echo "$name"; fi; done ;;
   'volume create')
     if [ "$#" = 2 ]; then echo stage
     elif [ ! -f "$STATE/$last" ]; then
@@ -468,6 +472,37 @@ test('a lost volume creation reply preserves the original settings on retry', { 
   expect(run(['up', '--port', '19000'], 'conflict').calls).not.toContain(' up -d');
   expect(run(['up']).calls).toContain(' up -d');
   expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(pending);
+});
+
+test('an unavailable daemon cannot be mistaken for an empty installation', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { run, cwd } = kit();
+  const restore = ['up', '--restore', savedSnapshot(state)];
+  const marker = join(cwd, '.restore-pending');
+  run(['up']);
+  writeFileSync(join(state, 'receipt'), 'existing\n');
+  const existing = run(restore, 'inspect-once');
+  expect(existing.calls).not.toMatch(/volume create| restore \/snapshot | up -d/);
+  expect(existsSync(marker)).toBe(false);
+  run(['up']);
+});
+
+test('an interrupted volume inspection never replaces saved pending options with defaults', { timeout: 15_000 }, () => {
+  const { cwd, run, wizard, compose } = fixture().kit();
+  run(['up', '--port', '19888'], 'lost-reply');
+  const pending = join(cwd, '.compose.pending');
+  const saved = readFileSync(pending, 'utf8');
+  for (const result of [run(['up'], 'unavailable'), wizard([], [], 'unavailable')]) {
+    expect(result.stdout + result.stderr).toContain('无法核对 Docker 数据卷');
+    expect(result.calls).not.toMatch(/volume create| up -d/);
+    expect(readFileSync(pending, 'utf8')).toBe(saved);
+  }
+  const interrupted = run(['up'], 'inspect-once');
+  expect(interrupted.calls).not.toMatch(/volume create| up -d/);
+  expect(readFileSync(pending, 'utf8')).toBe(saved);
+  expect(existsSync(join(cwd, 'compose.yaml'))).toBe(false);
+  run(['up']);
+  expect(compose()['x-prism'].publicPort).toBe('19888');
 });
 
 test('an existing volume cannot be reconfigured from scratch after compose.yaml is lost', () => {
