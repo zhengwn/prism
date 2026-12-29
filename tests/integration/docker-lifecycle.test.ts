@@ -218,6 +218,65 @@ test('Linux Docker preflight works without a terminal, package digests, download
   expect(existsSync(join(state, 'probes'))).toBe(false);
 });
 
+test('the first menu checks the host with the same read-only probes as --check and exits', () => {
+  const { state, kit } = fixture('setup');
+  const { home, cwd, run, wizard } = kit();
+  rmSync(cwd, { recursive: true });
+  const cli = run(['install', '--check']);
+  for (const result of [wizard(['5']), wizard(['6', '5'], ['--interactive']), run(['template'], '', ['5'])]) {
+    expect(result.stdout).toContain('5) 仅检查环境并退出');
+    expect(result.stdout.replaceAll('\r', '')).toContain(cli.stdout);
+    expect(result.calls).toBe(cli.calls);
+    expect(result.stdout).not.toMatch(/本机 Web 端口|请输入域名|数据来源|开始安装|首次设置码|synthetic-code/);
+    expect(readdirSync(home)).toEqual([]);
+  }
+  expect(existsSync(join(state, 'probes'))).toBe(false);
+  expect(wizard(['q']).calls).toBe('');
+  expect(wizard(['5'], [], 'daemon').stdout).toContain('无法连接本机 Docker');
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test('check-only is available before opening an old kit, its lock or a pending restore', () => {
+  const { home, cwd, wizard, run } = fixture('setup').kit();
+  const probes = run(['install', '--check']).calls;
+  writeFileSync(join(cwd, 'CONTENTS.sha256'), 'old build');
+  // A pending configuration would normally require a Docker volume lookup.
+  writeFileSync(join(cwd, '.compose.pending'), 'preserve pending');
+  mkdirSync(join(cwd, '.restore-pending'));
+  symlinkSync('unused', join(home, '.prism-v0-9-1.install.lock'));
+  for (const saved of [false, true]) {
+    if (saved) writeFileSync(join(cwd, 'compose.yaml'), 'preserve saved');
+    const result = wizard(['5']);
+    expect(result.stdout).toContain('5) 仅检查环境并退出');
+    expect(result.stdout).toContain('环境自检通过');
+    expect(result.stdout).not.toMatch(/提供原快照|按原配置继续|synthetic-code/);
+    expect(result.calls).toBe(probes);
+    expect(readFileSync(join(cwd, '.compose.pending'), 'utf8')).toBe('preserve pending');
+    expect(readdirSync(join(cwd, '.restore-pending'))).toEqual([]);
+  }
+  expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe('preserve saved');
+  expect(existsSync(join(home, 'unused'))).toBe(false);
+});
+
+test('returning to the deployment menu can still exit without taking an install lock', () => {
+  const { home, cwd, wizard } = fixture().kit();
+  const result = wizard(['1', '', '', 'r', '5']);
+  expect(result.stdout).toContain('环境自检通过');
+  expect(result.calls).not.toMatch(/volume |image |load | up -d/);
+  expect(readdirSync(home)).toEqual([basename(cwd)]);
+});
+
+test('a concurrent deployment between confirmation and lock acquisition blocks startup', () => {
+  const { kit, tool } = fixture('setup');
+  const { wizard, cwd } = kit();
+  tool('flock', 'if [ "$*" = "-n 9" ]; then mkdir "$KIT/.restore-pending"; fi');
+  const result = wizard(['1', '', '', 'y'], [], 'concurrent');
+  expect(result.stdout).toContain('配置或恢复状态已变化');
+  expect(result.calls).not.toMatch(/volume create| up -d|owner\.js setup/);
+  expect(existsSync(join(cwd, 'compose.yaml'))).toBe(false);
+  expect(existsSync(join(cwd, '.restore-pending'))).toBe(true);
+});
+
 test.each([
   ['daemon', '无法连接本机 Docker'], ['remote', 'Docker Unix socket'], ['tcp', 'Docker Unix socket'],
   ['architecture', 'linux/amd64'], ['windows', 'linux/arm64'], ['no-compose', 'Compose 插件'],
@@ -303,10 +362,10 @@ test('piped installer reads terminal replies and only reissues a setup code with
   expect(first.calls.match(/owner\.js setup/g)).toHaveLength(1);
   const saved = compose();
   expect(saved['x-prism']).toMatchObject({ mode: 'local', publicPort: '18788', mcp: 'false' });
-  const reuse = wizard(['y', '']);
+  const reuse = wizard(['', 'y', '']);
   expect(reuse.stdout).toContain('重新生成');
   expect(reuse.calls).not.toContain('owner.js setup');
-  expect(wizard(['y', 'y']).stdout.match(/synthetic-code/g)).toHaveLength(1);
+  expect(wizard(['1', 'y', 'y']).stdout.match(/synthetic-code/g)).toHaveLength(1);
   expect(compose()).toEqual(saved);
 });
 
@@ -317,7 +376,7 @@ test('the wizard rejects changes while waiting for deployment or setup consent',
   for (const scenario of ['changed-restore', 'changed-config', 'changed-setup']) {
     const setup = scenario === 'changed-setup';
     writeFileSync(join(cwd, 'replacement'), original.replaceAll('18788', setup ? '18790' : '18789'));
-    const result = wizard(setup ? ['y', 'y'] : ['y'], [], scenario);
+    const result = wizard(setup ? ['1', 'y', 'y'] : ['1', 'y'], [], scenario);
     expect(result.stdout).toContain('配置或恢复状态已变化');
     expect(result.calls.includes(' up -d')).toBe(setup);
     expect(result.calls).not.toContain('owner.js setup');
@@ -329,7 +388,7 @@ test('only a successful live owner response can trigger setup', { timeout: 20_00
   const { wizard, run } = fixture('setup').kit();
   run(['up']);
   for (const fault of ['redirect', 'nested', 'temporary']) {
-    const refused = wizard(['y', 'y'], [], fault);
+    const refused = wizard(['1', 'y', 'y'], [], fault);
     expect(refused.calls).toContain(' up -d');
     expect(refused.calls).not.toContain('owner.js setup');
     expect(refused.stdout).not.toContain('synthetic-code');
@@ -406,7 +465,7 @@ test('saved HTTPS settings require confirmation or explicit automation on rerun'
   expect(saved['x-prism']).toMatchObject({ mode: 'https', origin: 'https://prism.test', mcp: 'true', oauth: 'true' });
   expect(JSON.parse(saved.services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual(clients);
   expect(run(['install'], 'no-tty').calls).toBe('');
-  const declined = wizard(['']);
+  const declined = wizard(['', '']);
   expect(declined.stdout).toContain('https://prism.test/mcp');
   expect(declined.calls).not.toContain(' up -d');
   const resumed = run(['install', '--non-interactive']);
@@ -488,7 +547,7 @@ test('remote MCP discovers browser authorization without preregistration and kee
     expect(probes).toContain('https://prism.test/.well-known/oauth-authorization-server');
     expect(probes).not.toContain('/register');
     expect(run(['doctor']).stdout).toContain('已公布自动注册入口');
-    expect(wizard(['y', 'n']).stdout).toContain('自动注册');
+    expect(wizard(['1', 'y', 'n']).stdout).toContain('自动注册');
     expect(compose()).toEqual(saved);
   });
 
@@ -608,11 +667,11 @@ test('an unpublished configuration resumes only with the rehearsed snapshot, eve
   const binding = 'sha256-' + readFileSync(join(source, 'sha256'), 'utf8').trim();
   expect(readdirSync(marker)).toEqual([binding]);
   const other = savedSnapshot(state, 'wrong', 'a different database');
-  const blocked = wizard([other, 'y'], [], 'wrong-snapshot');
+  const blocked = wizard(['1', other, 'y'], [], 'wrong-snapshot');
   expect(blocked.stdout).toContain('快照与上次演练成功的快照不同');
   expect(blocked.calls).not.toMatch(/ restore \/snapshot | up -d/);
   expect(readdirSync(marker)).toEqual([binding]);
-  const result = wizard([savedSnapshot(state, 'copy'), 'y']);
+  const result = wizard(['1', savedSnapshot(state, 'copy'), 'y']);
   expect(result.stdout).toContain('http://127.0.0.1:19888');
   expect(result.calls).toContain(' restore /snapshot ');
   expect(readFileSync(join(cwd, 'compose.yaml'), 'utf8')).toBe(pending);
@@ -692,7 +751,7 @@ test('an interrupted volume inspection never replaces saved pending options with
   run(['up', '--port', '19888'], 'lost-reply');
   const pending = join(cwd, '.compose.pending');
   const saved = readFileSync(pending, 'utf8');
-  for (const result of [run(['up'], 'unavailable'), wizard([], [], 'unavailable')]) {
+  for (const result of [run(['up'], 'unavailable'), wizard(['1'], [], 'unavailable')]) {
     expect(result.stdout + result.stderr).toContain('无法核对 Docker 数据卷');
     expect(result.calls).not.toMatch(/volume create| up -d/);
     expect(readFileSync(pending, 'utf8')).toBe(saved);

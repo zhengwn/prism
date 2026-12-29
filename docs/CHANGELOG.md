@@ -1,8 +1,13 @@
 # Changelog · 服务版
 
-## [0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · Linux Docker 一键安装与标准 Compose
+## [0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · 安装向导首屏自检
 
 工程版本 [`0.9.1`](../package.json)，Schema 16。使用[统一安装向导](DEPLOY-VERIFY.md#交互安装)。原 v0.9.0 或验证包用户请在新版首次启动前[备份旧库并独立恢复](DEPLOY-VERIFY.md#从旧版本迁移)。
+
+### 安装向导首屏自检 · 2026-12-29
+
+- [一键安装](DEPLOY-VERIFY.md#交互安装)和[只检查环境](DEPLOY-VERIFY.md#只检查环境)共用一条命令。首屏选 5 即可检查后退出。新装的原有部署方式仍为 1–4，脚本化自检保留。
+- 已有配置或待恢复时，首屏可选 1 核对原设置或选 5 自检。向导在确认部署后才获取安装锁，写入前复核配置和恢复标记。已有安装请[核对构建](DEPLOY-VERIFY.md#已装过-v091)。
 
 ### Linux Docker 部署更新 · 2026-12-29
 

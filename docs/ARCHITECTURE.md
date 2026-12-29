@@ -1,6 +1,6 @@
 # Prism 服务版当前架构
 
-本文记录当前源码的行为。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。本次 [v0.9.1 更新](PLAN-0.9.1.md#linux-docker-部署更新)支持 Linux Docker 一键部署和独立 Compose 模板，沿用构建 `c257afa` 的[官方 Skill](#prism-规则与发布)和[远程 OAuth 动态注册](#隔离的-oauth-授权流程)。早于 `c257afa` 的同版本安装包只提供简短指引，OAuth 需预登记。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
+本文记录当前源码的行为。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。本次 [v0.9.1 更新](PLAN-0.9.1.md#安装向导首屏自检)支持 Linux Docker 一键部署和独立 Compose 模板，沿用构建 `c257afa` 的[官方 Skill](#prism-规则与发布)和[远程 OAuth 动态注册](#隔离的-oauth-授权流程)。早于 `c257afa` 的同版本安装包只提供简短指引，OAuth 需预登记。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
 
 如果你正在配置客户端，从 [MCP 接入指南](MCP-SETUP.md)开始。已经连上的 Agent 可按[使用手册](AGENT-GUIDE.md)工作。目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
 
@@ -376,7 +376,9 @@ MCP 客户端通过认证后，`initialize` 响应的 `instructions` 直接包�
 
 [独立 Compose 模板](DEPLOY-VERIFY.md#标准-docker-compose)直接使用已加载的本地镜像，默认项目为 `prism-docker`，与仓库构建和向导的项目分开。[本机模板](../deploy/docker/compose.yaml)只发布回环地址，`PRISM_WEB_PORT` 同时控制端口映射和阅读链接。[HTTPS 模板](../deploy/docker/compose.https.yaml)要求显式提供域名，初始化容器只读挂载配置器、禁用网络，仅向网关卷写入凭据和 Caddy 配置。Prism 和 Caddy 只读挂载该卷，Prism 独占资料卷，Caddy 独占证书卷。开启远程 MCP 仍需 `PRISM_GATEWAY_MCP=1`。
 
-[统一安装器](../deploy/docker/install.sh)在打包时填入两种架构的归档和清单摘要。`--check` 与常规安装共用 Linux 工具、Docker 本机端点、服务端架构、Compose 能力和主目录检查，检查完成后在创建锁文件和下载前退出。发布附件 `install.sh` 无参数时要求可用终端并进入向导。向导通过控制终端读取回答，构造参数交给同版本的 `prism.sh`。传入部署参数可跳过向导。`--non-interactive` 允许自动化任务使用默认值或复用已保存配置，禁用自动发码。
+[统一安装器](../deploy/docker/install.sh)在打包时填入两种架构的归档和清单摘要。无参数时通过控制终端读取选择。新装的首屏保留部署方式 1–4，已有配置或待恢复标记时提供核对入口。两种首屏都能选 5，仅检查环境并退出。它与自动化参数 `--check` 共用 Linux 工具、本机 Docker 端点、服务端架构、Compose 能力和主目录检查，在校验安装包、读取配置内容、加锁或下载之前退出。
+
+选择安装也会执行环境检查。向导在确认部署后获取安装锁，立即复核配置和恢复标记，再把参数交给同版本的 `prism.sh`。直接传入部署参数可跳过向导，仍须先加锁。`--non-interactive` 允许自动化任务使用默认值或复用已保存配置，禁用自动发码。
 
 向导启动服务时禁止管理脚本自动发码。入口检查通过后，向导按所有者状态调用 `setup` 命令，将一次性码直接显示在终端。已有配置时需要确认才重新发码。向导在关键操作前比对配置文件摘要和恢复标记，重发前重新运行 `doctor` 并核对会话响应。安装器与管理脚本各自持锁，部署者应避免并行更改配置。首次身份创建仍由 Web 完成。
 

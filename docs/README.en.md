@@ -8,7 +8,7 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) adds a Linux host check and two standalone Compose files. It retains OAuth discovery, dynamic registration, browser consent and the built-in skill. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) lets you check the host and exit from the first screen of the installation wizard. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 
@@ -78,18 +78,20 @@ The default directory is `data/server`. A new service library uses schema 16 and
 
 ### Deploy with Docker
 
-Use a Linux AMD64 or ARM64 host with Docker Engine and the Compose plugin. The wizard requires a local Docker Unix socket and Compose support for `up --wait-timeout`. To check the host without installing anything, download the updated [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) and run `sh install.sh --check`. The default installation serves Web only at `http://127.0.0.1:18788` on the host. For a [cloud client](#connect-a-cloud-agent), point a dedicated hostname at the server and enable HTTPS and MCP.
+Use a Linux AMD64 or ARM64 host with Docker Engine and the Compose plugin. The wizard requires a local Docker Unix socket and Compose support for `up --wait-timeout`. The default installation serves Web only at `http://127.0.0.1:18788` on the host. For a [cloud client](#connect-a-cloud-agent), point a dedicated hostname at the server and enable HTTPS and MCP.
 
-- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). The wizard builds share the same installation directory, image tag and volumes. Keep the original files and volumes intact. Rerunning the installer will not upgrade an earlier build. Build `c257afa` already supports dynamic registration, browser consent and the official skill. It lacks `--check` and the container terminal instructions. For older builds, follow the API key instructions below.
+- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). The wizard builds share the same installation directory, image tag and volumes. Keep the original files and volumes intact. Rerunning the installer will not upgrade an earlier build. The previous build, `57dccc4`, offered the standalone host check only as a command-line option. The earlier `c257afa` build already included dynamic registration, browser consent and the official skill.
 - **Moving from v0.9.0 or an older test package?** [Back it up and stop it first](DEPLOY-VERIFY.md#从旧版本迁移). Select restore during the first installation to keep your data.
 
-Run the latest [Docker wizard](DEPLOY-VERIFY.md#一键安装) in a private terminal on the server.
+Run this single command in a private terminal on the server, then choose an option in the [Docker wizard](DEPLOY-VERIFY.md#交互安装).
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-1. With TCP ports 80 and 443 free and reachable from the internet, choose **2** for automatic HTTPS, enter the hostname without a scheme or path, then choose **2** to enable remote MCP. The defaults leave MCP off. If Nginx or Caddy already serves the site, choose [4 at the first prompt](DEPLOY-VERIFY.md#使用宿主机反向代理).
+Choose **5** on the first screen to check the host and exit. A normal install runs the same checks automatically. The four deployment choices appear only on a new installation. With saved settings or an unfinished restore, the first screen offers **1** to review the current configuration or restore progress and **5** to check the host.
+
+1. For a new installation with TCP ports 80 and 443 free and reachable from the internet, choose **2** for automatic HTTPS, enter the hostname without a scheme or path, then choose **2** to enable remote MCP. The defaults leave MCP off. If Nginx or Caddy already serves the site, choose [4 at the first prompt](DEPLOY-VERIFY.md#使用宿主机反向代理).
 2. For a new library, press Enter at the restore prompt. Check the Web and MCP addresses and type `y`. Open the Web address within ten minutes, enter the terminal’s setup code and create the owner account. Expand **Missing or expired setup code?** only if you need a replacement. A restored library keeps its owner account and requires fresh agent grants.
 3. Save a document titled `Atlas`. Select **Grant access → Create → Copy setup instructions** and paste them into a trusted cloud agent’s chat. Follow its authorization link and verify the Prism address and client callback. Choose Atlas and change **Read only** to **Read and create**. Select **Allow access**.
 4. Ask the agent to create a child under Atlas called “Launch test” with the text “Machine A started offline”, read it back and return the revision link. Open that link while signed in and check the text, author and revision 1. Give a second agent its own **Read only** connection to Atlas to verify the handoff.

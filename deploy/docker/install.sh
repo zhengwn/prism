@@ -215,12 +215,45 @@ ports_available() {
     esac
 }
 
+# Offer a read-only check before opening the install lock, verifying an old
+# bundle or reading saved settings. A normal first install needs no extra prompt.
+choose_entry() {
+    say '' '选择部署方式' \
+        '   1) 本机 Web       仅在这台服务器访问' \
+        '   2) 自动 HTTPS     独立域名，由 Caddy 申请和续期证书' \
+        '   3) 自备证书       由 Caddy 加载本机证书' \
+        '   4) 已有反向代理   由宿主机 Nginx 或 Caddy 提供 HTTPS' \
+        '   5) 仅检查环境并退出'
+    number '部署方式' 1 1 5
+    if [ "$answer" = 5 ]; then check_only; fi
+    entry=$answer
+}
+
+start_menu() {
+    say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
+        '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
+    entry=''
+    if [ -L "$target" ] || [ -e "$target/compose.yaml" ] || [ -e "$target/.compose.pending" ] ||
+        [ -e "$target/.restore-pending" ]; then
+        say '' '检测到已有安装或未完成的操作' \
+            '   1) 核对已有配置或恢复进度' \
+            '   5) 仅检查环境并退出'
+        while :; do
+            ask '选择操作 [1]' 1
+            case "$answer" in
+                1) return ;;
+                5) check_only ;;
+                *) say '请输入 1 或 5。' ;;
+            esac
+        done
+    fi
+    choose_entry
+}
+
 # Build the exact argv to hand off to the verified kit. No shell evaluation
 # or temporary answers file, even for snapshots whose names contain spaces.
 wizard() {
-    say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
-        "环境检查通过  $platform  ·  安装目录 $target" \
-        '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
+    say "环境检查通过  $platform  ·  安装目录 $target"
     reviewed=$(deployment_state)
     config=$target/compose.yaml
     existing=no
@@ -256,13 +289,7 @@ wizard() {
                 *) fail '无法识别已有部署方式。' ;;
             esac
         else
-            say '' '选择部署方式' \
-                '   1) 本机 Web       仅在这台服务器访问' \
-                '   2) 自动 HTTPS     独立域名，由 Caddy 申请和续期证书' \
-                '   3) 自备证书       由 Caddy 加载本机证书' \
-                '   4) 已有反向代理   由宿主机 Nginx 或 Caddy 提供 HTTPS'
-            number '部署方式' 1 1 4
-            entry=$answer
+            if [ -z "$entry" ]; then choose_entry; fi
             agents=1
             if [ "$entry" = 1 ]; then
                 mode=local
@@ -365,11 +392,12 @@ wizard() {
                     unchanged
                     if [ "$existing" = no ] && ! ports_available; then
                         retry_snapshot=$snapshot
+                        entry=''
                         break
                     fi
                     deploy "$@"
                     return ;;
-                r|R) retry_snapshot=''; break ;;
+                r|R) retry_snapshot=''; entry=''; break ;;
                 n|N|no|NO|否) say '已取消，未启动服务。'; exit 0 ;;
                 *) say '输入 y 确认，r 返回，或回车取消。' ;;
             esac
@@ -494,6 +522,14 @@ web_steps() {
 }
 
 deploy() {
+    # A second installer may have finished while we were answering prompts.
+    # Serialize all writes and recheck the snapshot before touching the kit.
+    lock=.$project.install.lock
+    [ ! -L "$lock" ] && { [ ! -e "$lock" ] || [ -f "$lock" ]; } || fail '安装锁路径无效。'
+    exec 9>>"$lock"
+    flock -n 9 || fail '另一个安装进程正在运行。'
+    [ ! -L "$target" ] || fail '安装目录不能是符号链接。'
+    if [ "$invocation" = wizard ]; then unchanged; fi
     if [ -e "$target" ]; then
         [ -d "$target" ] || fail '安装路径已被其他文件占用。'
         printf '复用已有安装目录 %s\n' "$target"
@@ -583,14 +619,28 @@ docker_host() {
         fail '请更新 Docker Compose 插件，使 docker compose up 支持 --wait-timeout。'
 }
 
+check_environment() {
+    host_tools
+    docker_host
+    case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
+    [ -d "$HOME" ] && [ -w "$HOME" ] && [ -x "$HOME" ] || fail '请用对 HOME 目录有写入和进入权限的安装账号运行。'
+}
+
+check_only() {
+    check_environment
+    say "环境自检通过  ·  本机 Docker $platform  ·  Compose 支持 up --wait-timeout" \
+        '安装工具和 HOME 目录权限检查通过。未检查网络、证书、端口和现有部署，未下载或安装。'
+    exit 0
+}
+
 main() {
     # Only an explicit option may start a deployment without prompting.
     # Keep --interactive as an alias for older published commands.
     case "${1:-}" in
         -h|--help)
             printf '%s\n' 'Prism Linux Docker 安装（本机 Docker Engine，linux/amd64 或 linux/arm64）' \
-                'sh install.sh --check             只检查环境，无需交互，不下载或安装' \
-                'sh install.sh                     在私有终端启动交互向导' \
+                'sh install.sh                     在私有终端启动向导，选 5 仅检查环境并退出' \
+                'sh install.sh --check             供自动化自检，无需交互，不下载或安装' \
                 'sh install.sh --https prism.example.com --mcp  开启 HTTPS 和云端 Agent 浏览器授权，兼容 API Key' \
                 'sh install.sh --proxy prism.example.com --mcp  使用宿主机已有的 HTTPS 代理' \
                 '--oauth-client ID URI 可选，用于额外预登记客户端。' \
@@ -598,7 +648,7 @@ main() {
                 '--non-interactive 可放在部署参数之前，禁止自动显示设置码。' \
                 '--interactive 等同于无参数调用，不能与部署参数混用。'
             exit 0 ;;
-        --check) [ "$#" = 1 ] || fail '--check 仅用于环境自检，请单独使用。'; shift; invocation=check ;;
+        --check) [ "$#" = 1 ] || fail '--check 仅用于环境自检，请单独使用。'; check_only ;;
         '') [ "$#" = 0 ] || fail '部署参数不能为空。'; invocation=wizard ;;
         --interactive) shift; [ "$#" = 0 ] || fail '--interactive 请单独使用。'; invocation=wizard ;;
         --non-interactive) shift; invocation=unattended ;;
@@ -614,23 +664,21 @@ main() {
             --interactive|--non-interactive) fail '交互模式选项必须单独放在最前面，不能混用。' ;;
         esac
     done
+    tag=v0.9.1
+    # Compose project names cannot contain version dots.
+    project=prism-v0-9-1
+    folder=prism-$tag
     if [ "$invocation" = wizard ]; then
         has_terminal ||
             fail '交互安装需要私有终端。请勿重定向输出，自动化安装请明确使用 --non-interactive。'
         exec 7</dev/tty
+        target=${HOME:-}/$folder
+        start_menu
     elif [ "$invocation" = parameters ] && ! has_terminal; then
         # A detached job may still inherit terminal outputs.
         invocation=unattended
     fi
-    host_tools
-    docker_host
-    case "${HOME:-}" in /*) ;; *) fail 'HOME 必须为绝对路径。' ;; esac
-    [ -d "$HOME" ] && [ -w "$HOME" ] && [ -x "$HOME" ] || fail '请用对 HOME 目录有写入和进入权限的安装账号运行。'
-    if [ "$invocation" = check ]; then
-        say "环境自检通过  ·  本机 Docker $platform  ·  Compose 支持 up --wait-timeout" \
-            '安装工具和 HOME 目录权限检查通过。未检查网络、证书、端口和现有部署，未下载或安装。'
-        return
-    fi
+    check_environment
     case "$platform" in
         linux/amd64)
             arch=amd64
@@ -645,16 +693,8 @@ main() {
     esac
     [ "${#checksum}" = 64 ] && [ "${#manifest}" = 64 ] || fail '请使用 GitHub Release 附件中的 install.sh。'
 
-    tag=v0.9.1
-    # Compose project names cannot contain version dots.
-    project=prism-v0-9-1
-    folder=prism-$tag
     cd -P "$HOME"
     target=$PWD/$folder
-    lock=.$project.install.lock
-    [ ! -L "$lock" ] && { [ ! -e "$lock" ] || [ -f "$lock" ]; } || fail '安装锁路径无效。'
-    exec 9>>"$lock"
-    flock -n 9 || fail '另一个安装进程正在运行。'
     [ ! -L "$target" ] || fail '安装目录不能是符号链接。'
     if [ "$invocation" = wizard ]; then
         if [ -e "$target" ]; then verify_files "$target"; fi

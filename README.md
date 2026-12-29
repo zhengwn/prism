@@ -8,7 +8,7 @@
 
 [![Atlas 项目的启动故障复盘。第 3 版修正了验证范围，文末的引文仍指向测试记录 17 的第 1 份快照。](assets/atlas-zh.png)](docs/USER-GUIDE.md)
 
-[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新加入 Linux 主机环境自检和两份独立 Compose 模板，保留云端 Agent 自动注册、浏览器授权和内置官方 Skill。工程版本仍为 [`0.9.1`](package.json)。已装过同版本的用户请先[核对构建](docs/DEPLOY-VERIFY.md#已装过-v091)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
+[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新把“仅检查环境并退出”加入安装向导首屏。工程版本仍为 [`0.9.1`](package.json)。已装过同版本的用户请先[核对构建](docs/DEPLOY-VERIFY.md#已装过-v091)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
 
 ## 连接云端 Agent
 
@@ -78,16 +78,18 @@ flowchart LR
 
 **直接使用已有的 Linux Docker 主机。** 一键安装支持 AMD64 和 ARM64，需要本机 Docker Engine、Compose 插件和[命令行工具](docs/DEPLOY-VERIFY.md#一键安装)。只在本机使用网页无需域名。
 
-- 已装过 v0.9.1 的用户请[核对安装目录中的 `REVISION`](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级旧包，请保留原目录和卷。上一构建 `c257afa` 已支持浏览器授权和官方 Skill，缺少安装器自检和面板的容器终端提示。更早的版本仍可[使用 API Key 接入](docs/DEPLOY-VERIFY.md#使用-api-key-接入)。
+- 已装过 v0.9.1 的用户请[核对安装目录中的 `REVISION`](docs/DEPLOY-VERIFY.md#已装过-v091)。同版本更新不会自动升级旧包，请保留原目录和卷。上一构建 `57dccc4` 已支持命令行自检，尚无首屏第 5 项。
 - 从 v0.9.0 或旧验证包迁移时，务必先[备份并停止旧实例](docs/DEPLOY-VERIFY.md#从旧版本迁移)。v0.9.1 沿用 Schema 16，与这些版本使用不同的数据卷，须在首次安装时选择恢复。
 
-全新安装时在服务器的私有终端执行以下命令。若想先[只检查环境](docs/DEPLOY-VERIFY.md#只检查环境)，可下载本次发布的 [install.sh](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh)，运行 `sh install.sh --check`。
+在服务器的私有终端运行下面这一条命令，按向导选择即可。
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-有独立域名且已解析到服务器、TCP 80 和 443 空闲并可从外网访问时，依次选 **2 自动 HTTPS → 输入域名 → 2 开启 MCP → 回车新建空库 → 核对后输入 `y`**。已有宿主机代理时第一项选 [4](docs/DEPLOY-VERIFY.md#使用宿主机反向代理)。默认仅提供服务器本机 Web，MCP 关闭。
+- **只想检查主机**　新装、已有配置或恢复未完成时，首屏都可选 **5 仅检查环境并退出**。直接安装也会自动检查，无需先跑一遍。已有配置或待恢复时，另一个选项是 **1 核对已有配置或恢复进度**。
+- **只在本机使用**　新装选 **1 本机 Web**，默认地址为 `http://127.0.0.1:18788`，MCP 关闭。
+- **用域名连接 Agent**　配置好域名，确认 TCP 80 和 443 空闲且可从外网访问。新装选 **2 自动 HTTPS → 输入域名 → 2 开启 MCP → 回车新建空库 → 核对后输入 `y`**。有自己的证书选 3，已有宿主机代理选 [4](docs/DEPLOY-VERIFY.md#使用宿主机反向代理)。
 
 用向导的 Web 地址和一次性码在 10 分钟内创建所有者。恢复旧库后用原账号登录，重新授权 Agent。新建并保存 `Atlas`，点“授权 Agent” → “新增文档” → “复制接入指令”，发给可信的云端 Agent。在浏览器核对回调，选中 Atlas 和“读取和新增”，点“允许访问”。再按[首次写入示例](docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档)交给它一项写作任务，核对新子文档、署名和版号。
 

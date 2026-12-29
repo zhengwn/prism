@@ -1,14 +1,14 @@
 # 本机文档库的升级、备份与授权管理
 
-本文适用于沿用 Schema 16 的 [Prism v0.9.1 体验版](PLAN-0.9.1.md)和当前源码。本次更新支持 Linux Docker 主机自检和独立 Compose 部署，继续提供[内置官方 Skill](#prism-规则的发布与恢复)和[远程 OAuth 动态注册](#持久库中的-agent-授权)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍在进行，真实跨厂商交接尚待验收。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
+本文适用于沿用 Schema 16 的 [Prism v0.9.1 体验版](PLAN-0.9.1.md)和当前源码。本次更新将 Linux Docker 主机自检加入安装向导首屏，继续提供独立 Compose 部署、[内置官方 Skill](#prism-规则的发布与恢复)和[远程 OAuth 动态注册](#持久库中的-agent-授权)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍在进行，真实跨厂商交接尚待验收。工程版本相同的构建也可能使用不同的数据库结构，升级前请核对提交标识和 Schema。历史变更见[路线图](ROADMAP.md)。
 
 **已有 Linux Docker 主机**　核对[安装条件](DEPLOY-VERIFY.md#一键安装)后即可使用。两种 Docker 部署方式默认只在宿主机回环地址提供 Web，MCP 关闭。请按启动时的方式管理实例。
 
-- [一键安装向导](DEPLOY-VERIFY.md#交互安装)可配置 HTTPS 和远程 MCP，使用安装目录里的 `prism.sh` 管理。可在下载本次发布的 `install.sh` 后用 `sh install.sh --check` [只检查环境](DEPLOY-VERIFY.md#只检查环境)。v0.9.1 发布附件沿用 `prism-ubuntu-*.tar.gz` 文件名。
+- [一键安装向导](DEPLOY-VERIFY.md#交互安装)可配置 HTTPS 和远程 MCP，使用安装目录里的 `prism.sh` 管理。新装、已有配置或待恢复时，首屏都可选 **5** [仅检查环境并退出](DEPLOY-VERIFY.md#只检查环境)。正常安装会自动检查。v0.9.1 发布附件沿用 `prism-ubuntu-*.tar.gz` 文件名。
 - [标准 Docker Compose](DEPLOY-VERIFY.md#标准-docker-compose)可导入发布镜像，并从同一[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)选用本机 Web 的 `compose.yaml` 或独立域名的 `compose.https.yaml`。将所选文件存为独立项目目录里的 `compose.yaml`。HTTPS 还需复制同一架构包的 `configure.mjs` 到该目录，配置 `PRISM_DOMAIN`，按需用 `PRISM_GATEWAY_MCP=1` 开启远程 MCP。**不要覆盖向导或仓库根目录中的同名文件，也不要混用项目名、卷和管理命令。** 切换部署方式不会自动迁移原库。
 - [从源码构建镜像](DEPLOY-VERIFY.md#从源码构建镜像)使用完整仓库根目录里的 `compose.yaml`，默认只在宿主机回环地址的 8787 端口提供 Web。
 
-**已用向导安装过 v0.9.1**　请[核对原目录中的 `REVISION`](DEPLOY-VERIFY.md#已装过-v091)。同版本更新共用安装目录、镜像标签和数据卷。重跑安装器不会自动升级。请保留原目录和卷。上一构建 `c257afa` 已有动态注册和内置官方 Skill，缺少安装器自检和面板容器终端提示。更早的构建可继续用[独立 API Key](DEPLOY-VERIFY.md#使用-api-key-接入)。
+**已用向导安装过 v0.9.1**　请[核对原目录中的 `REVISION`](DEPLOY-VERIFY.md#已装过-v091)。同版本更新共用安装目录、镜像标签和数据卷。重跑安装器不会自动升级。请保留原目录和卷。上一构建 `57dccc4` 已支持命令行自检，首屏没有第 5 项。更早的 `c257afa` 已有动态注册和内置官方 Skill，缺少安装器自检和面板容器终端提示。
 
 **从 v0.9.0 或旧验证包迁移时，请先[备份并停止旧实例](DEPLOY-VERIFY.md#从旧版本迁移)，保留旧卷和原始快照。** v0.9.1 安装包使用独立数据卷。首次安装时在向导中选择恢复，或使用 `--restore` 指定完整快照目录的绝对路径。安装后在 `$HOME/prism-v0.9.1` 运行[配套管理命令](DEPLOY-VERIFY.md#日常管理换配置与回退)。
 
@@ -44,7 +44,7 @@ pnpm start
 | 标准 Docker Compose，在启动项目的目录下 | `docker compose exec prism node apps/server/dist/owner.js setup` | `docker compose exec prism node apps/server/dist/owner.js recover` |
 | 面板里的 `prism` 容器终端，目录 `/opt/prism` | `node apps/server/dist/owner.js setup` | `node apps/server/dist/owner.js recover` |
 
-本次更新的 Compose 设置页可切换“服务器终端”和“容器终端”。上一构建 `c257afa` 只显示服务器命令，在面板的容器终端直接用上表最后一行即可。
+从构建 `57dccc4` 起，Compose 设置页可切换“服务器终端”和“容器终端”。更早的 `c257afa` 只显示服务器命令，在面板的容器终端直接用上表最后一行即可。
 
 ![Compose 方式下选择容器终端后显示获取一次性设置码的命令](../assets/compose-owner-zh.png)
 
