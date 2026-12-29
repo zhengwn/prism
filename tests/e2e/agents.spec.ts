@@ -49,20 +49,261 @@ async function editSource(page: Page) {
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
 }
 
+function checkSetup(text: string, endpoint: string) {
+  const mode = endpoint.startsWith('https:') ? ['OAuth', 'RFC 7591', 'PKCE', 'S256'] :
+    ['Bearer Token', 'prism_get_skill', 'prism/SKILL.md'];
+  for (const term of [endpoint, 'Prism', 'Streamable HTTP', 'prism_list_roots', 'prism_list_skills', ...mode]) {
+    expect(text.includes(term), 'Missing setup detail: ' + term).toBe(true);
+  }
+  if (endpoint.startsWith('https:')) expect(text).not.toMatch(/API Key|Bearer Token|client_id|redirect_uri/i);
+}
+
+test('cloud setup requests only the selected OAuth scope and keeps the API key form independent', async ({ page, library }) => {
+  const endpoint = 'https://prism.example.invalid/mcp';
+  await page.route('**/api/v1/agents', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { endpoint, items: [] } }) : route.continue());
+  await page.addInitScript(() => {
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { value = text; }, readText: async () => value,
+    } });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(library.url + '/?source=private-context#doc/' + library.root.id);
+  await page.getByRole('button', { name: '授权 Agent' }).click();
+  const dialog = page.getByRole('dialog');
+  const purposes = dialog.getByRole('group', { name: '接入用途' });
+  const read = purposes.getByRole('button', { name: '只读' });
+  const copy = dialog.getByRole('button', { name: '复制接入指令' });
+  const preview = dialog.locator('textarea');
+  await expect(read).toHaveAttribute('aria-pressed', 'true');
+  await dialog.getByText('预览指令', { exact: true }).click();
+  async function checkPurpose(permission: string, scope: string) {
+    await expect(copy).toHaveText('复制接入指令');
+    await copy.click();
+    await expect(copy).toHaveText('已复制，发给 Agent');
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    checkSetup(text, endpoint);
+    expect(text).toBe(await preview.inputValue());
+    expect(text.match(/prism:[a-z]+/g)?.join(' ')).toBe(scope);
+    for (const part of [permission, '权限不足', '重新发起授权', '浏览器', '批准', '不写入']) expect(text).toContain(part);
+    expect([library.root.id, 'Atlas', 'tester', 'private-context', '密钥助手'].some(value => text.includes(value))).toBe(false);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await checkPurpose('只读', 'prism:read');
+  await purposes.getByRole('button', { name: '新增文档' }).click();
+  await checkPurpose('读取和新增', 'prism:read prism:create');
+  const generate = dialog.getByRole('button', { name: '生成 API Key' });
+  await expect(generate).toBeHidden();
+  await dialog.getByText('使用 API Key（兼容方式）').click();
+  await expect(generate).toBeVisible();
+  await dialog.getByLabel('连接名称').fill('密钥助手');
+  await purposes.getByRole('button', { name: '修订文档' }).click();
+  await checkPurpose('读取、新增和修订', 'prism:read prism:create prism:write');
+  await expect(dialog.getByRole('radio', { name: /只读/ })).toBeChecked();
+  expect(library.agents.list(library.owner)).toHaveLength(0);
+  await generate.click();
+  await expect(dialog.getByText('连接密钥已生成')).toBeVisible();
+  await expect(purposes).toHaveCount(0);
+  const key = await dialog.locator('code').last().innerText();
+  await copy.click();
+  const keyPrompt = await page.evaluate(() => navigator.clipboard.readText());
+  expect(keyPrompt.includes(key) || /prism:|OAuth|密钥助手/.test(keyPrompt)).toBe(false);
+  expect(keyPrompt.includes('Bearer Token')).toBe(true);
+  await dialog.getByRole('button', { name: '已保存密钥' }).click();
+  await expect(read).toHaveAttribute('aria-pressed', 'true');
+  await checkPurpose('只读', 'prism:read');
+  expect(library.agents.list(library.owner).map(item => item.access)).toEqual(['read']);
+});
+
+test('dynamic consent identifies the recipient and needs an explicit root even with an empty library', async ({ page, library }) => {
+  const host = 'subdomain'.repeat(6) + '.client.example.invalid';
+  const callback = 'https://' + host + ':8443/oauth/callback';
+  const choices: unknown[] = [];
+  await page.route('**/api/v1/oauth/preview', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      dynamic: true, clientId: 'test-client', redirectUri: callback, maxAccess: 'write',
+    } });
+    choices.push(route.request().postDataJSON());
+    return route.fulfill({ status: 400, json: { error: 'invalid_request' } });
+  });
+  await page.route(url => url.pathname === '/api/v1/documents',
+    route => route.fulfill({ json: { items: [], next: null } }), { times: 1 });
+  await page.goto(library.url + '/#oauth/preview');
+  await expect(page.getByRole('heading', { name: /身份未经验证/ })).toBeVisible();
+  await expect(page.getByText(host + ':8443', { exact: true })).toBeVisible();
+  await expect(page.getByText(callback, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '允许访问' })).toBeDisabled();
+  await expect(page.getByRole('link', { name: '在新标签页新建文档' })).toHaveAttribute('target', '_blank');
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await expect(page.getByRole('heading', { name: /Unverified identity/ })).toBeVisible();
+  const name = page.getByLabel('Connection name');
+  const defaultName = '…' + host.slice(-63);
+  await expect(name).toHaveValue(defaultName);
+  await name.fill('My agent');
+  await page.getByRole('button', { name: 'Refresh document list' }).click();
+  const root = page.getByRole('radio', { name: 'Atlas', exact: true });
+  await expect(root).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: /Read only/ })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Allow access' })).toBeDisabled();
+  await root.check();
+  await expect(name).toHaveValue('My agent');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await name.clear();
+  await page.getByRole('button', { name: 'Allow access' }).click();
+  await expect.poll(() => choices).toEqual([{ approve: true, rootId: library.root.id, name: defaultName, access: 'read' }]);
+});
+
+test('a noncanonical MCP address cannot become an instruction for the agent', async ({ page, library }) => {
+  await page.route('**/api/v1/agents', route => route.fulfill({
+    json: { endpoint: library.url + '/mcp?source=private-context', items: [] },
+  }));
+  await page.goto(library.url);
+  await page.getByRole('button', { name: 'Agent 接入' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '复制接入指令' })).toHaveCount(0);
+  await expect(dialog.locator('textarea')).toHaveCount(0);
+  await expect(dialog).not.toContainText('private-context');
+  await expect(dialog.locator('code')).toHaveCount(0);
+});
+
+test('returning from another tab refreshes grants without losing the form or clearing the last good list', async ({ page, context, library }) => {
+  const { url, root, agents, owner } = library;
+  const doc = url + '/#doc/' + root.id;
+  await page.goto(doc);
+  await page.getByRole('button', { name: '授权 Agent' }).click();
+  const dialog = page.getByRole('dialog');
+  const reload = dialog.getByRole('button', { name: '刷新列表' });
+  const name = dialog.getByLabel('连接名称');
+  const access = dialog.getByRole('radio', { name: /仅建议/ });
+  await name.fill('未提交的连接');
+  await access.check();
+  await expect(dialog.getByText('还没有授权任何 Agent。')).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto(doc);
+  await other.getByRole('button', { name: '授权 Agent' }).click();
+  await other.getByLabel('连接名称').fill('另一标签页的连接');
+  await other.getByRole('button', { name: '生成 API Key' }).click();
+  await other.getByRole('button', { name: '已保存密钥' }).click();
+  await page.bringToFront();
+  // Headless browsers do not always emit a focus event when activating a tab.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const row = dialog.getByRole('group', { name: /另一标签页的连接/ });
+  await expect(row).toBeVisible();
+  await expect(reload).toBeEnabled();
+  await expect(name).toHaveValue('未提交的连接');
+  await expect(access).toBeChecked();
+
+  await page.route('**/api/v1/agents', route => route.abort(), { times: 1 });
+  await reload.click();
+  await expect(dialog.getByRole('alert')).toContainText('连接列表刷新失败');
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('button', { name: '撤销' })).toBeDisabled();
+  agents.revoke(owner, agents.list(owner)[0]!.id);
+  await reload.click();
+  await expect(row.getByText('已撤销')).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(name).toHaveValue('未提交的连接');
+  await expect(access).toBeChecked();
+  expect(agents.list(owner)).toHaveLength(1);
+});
+
+test('without an open document, a denied copy selects the server-provided setup instructions', async ({ page, library }) => {
+  const endpoint = 'https://prism.example.invalid:8443/mcp';
+  await page.route('**/api/v1/agents', route => route.fulfill({ json: { endpoint, items: [] } }));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: () => Promise.reject(new Error('Clipboard unavailable')) },
+  }));
+  await page.goto(library.url + '/?source=private-context');
+  await page.getByLabel('语言').selectOption('en');
+  await page.getByLabel('Dark').click();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.getByRole('button', { name: 'Connect an agent' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Copy setup instructions', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  const preview = dialog.locator('textarea');
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveJSProperty('readOnly', true);
+  await expect(preview).toBeFocused();
+  expect(await preview.evaluate(el =>
+    el instanceof HTMLTextAreaElement && el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
+  const text = await preview.inputValue();
+  checkSetup(text, endpoint);
+  expect(text).toContain('browser');
+  expect(text).not.toMatch(/private-context|127\.0\.0\.1|[\u4e00-\u9fff]/u);
+  const purposes = dialog.getByRole('group', { name: 'Connection purpose' });
+  await purposes.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(preview).toHaveValue(/prism:read prism:create prism:write.*Do not write/);
+  await purposes.getByRole('button', { name: 'Create', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Copy setup instructions' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(preview).toBeFocused();
+  const create = await preview.inputValue();
+  expect(create.match(/prism:[a-z]+/g)).toEqual(['prism:read', 'prism:create']);
+  expect(create).not.toMatch(/private-context|127\.0\.0\.1|[\u4e00-\u9fff]/u);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(library.agents.list(library.owner)).toHaveLength(0);
+});
+
 test('the owner shares a subtree, observes an agent contribution, rotates and revokes access', async ({ page, library }) => {
   const { url, root } = library;
+  await page.addInitScript(() => {
+    // Consume each write once. A stale clipboard must not make a later copy appear successful.
+    let value = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { value = text; },
+      readText: async () => { const result = value; value = ''; return result; },
+    } });
+  });
   await page.goto(url + '/#doc/' + root.id);
   const panel = page.getByRole('dialog');
+  const copySetup = async () => {
+    await panel.getByRole('button', { name: '复制接入指令', exact: true }).click();
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
   await page.getByRole('button', { name: '授权 Agent' }).click();
   await expect(panel.getByText('「Atlas」及其全部子文档')).toBeVisible();
+  await expect(panel.getByRole('group', { name: '接入用途' })).toHaveCount(0);
   await expect(panel.getByRole('radio', { name: /只读/ })).toBeChecked();
   await panel.getByLabel('连接名称').fill('Review bot');
+  await panel.getByText('预览指令', { exact: true }).click();
+  const preview = panel.locator('textarea');
+  await expect(preview).toHaveJSProperty('readOnly', true);
+  const prompt = await preview.inputValue();
+  checkSetup(prompt, url + '/mcp');
+  expect(prompt).toMatch(/[\u4e00-\u9fff]/u);
+  expect([root.title, root.id, 'Review bot', 'tester'].some(value => prompt.includes(value))).toBe(false);
+  expect(await copySetup() === prompt).toBe(true);
+  expect(library.agents.list(library.owner)).toHaveLength(0);
   await panel.getByRole('radio', { name: /读取和新增/ }).check();
   await panel.getByText('生成 API Key').click();
   await expect(panel.getByText('连接密钥已生成')).toBeVisible();
   const endpoint = await panel.locator('code').first().innerText();
   expect(endpoint).toBe(url + '/mcp');
   const key = await panel.locator('code').last().innerText();
+  // Compare booleans so a regression cannot print the issued key in an assertion diff.
+  expect(await copySetup() === prompt).toBe(true);
+  const returnWhileSavingKey = async (secret: string) => {
+    const directoryRequests: string[] = [];
+    const seen = (r: import('@playwright/test').Request) => {
+      if (r.url() === url + '/api/v1/agents') directoryRequests.push(r.method());
+    };
+    page.on('request', seen);
+    const currentDocument = new URL(page.url()).hash.split('/')[1];
+    const refreshed = page.waitForResponse(url + '/api/v1/documents/' + currentDocument + '?ancestors=1');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    page.off('request', seen);
+    expect(directoryRequests).toEqual([]);
+    expect(await panel.locator('code').last().innerText() === secret).toBe(true);
+  };
+  await returnWhileSavingKey(key);
   expect(await page.evaluate(secret => JSON.stringify([localStorage, sessionStorage]).includes(secret), key)).toBe(false);
   await panel.getByText('已保存密钥').click();
   await expect(panel.locator('code')).toHaveCount(1);
@@ -94,6 +335,8 @@ test('the owner shares a subtree, observes an agent contribution, rotates and re
   await panel.getByText('更换密钥').click();
   await expect(panel.getByText('连接密钥已生成')).toBeVisible();
   const newKey = await panel.locator('code').last().innerText();
+  expect(await copySetup() === prompt).toBe(true);
+  await returnWhileSavingKey(newKey);
   expect((await create(key)).status).toBe(401);
   expect((await create(newKey)).status).toBe(200);
   await panel.getByText('已保存密钥').click();

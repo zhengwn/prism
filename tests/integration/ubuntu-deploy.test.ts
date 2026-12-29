@@ -46,7 +46,9 @@ test('default verification server exposes only loopback Web and no gateway or MC
   const { prism } = result.services;
   expect(prism).not.toHaveProperty('network_mode');
   expect(prism.ports).toEqual(['127.0.0.1:18788:8787']);
-  expect(prism.environment).toEqual({ PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_CONTAINER_WEB_PORT: '18788' });
+  expect(prism.environment).toEqual({
+    PRISM_SERVER_DATA_DIR: '/data/instance', PRISM_CONTAINER_WEB_PORT: '18788', PRISM_UBUNTU_INSTALLER: '1',
+  });
   expect(prism.volumes).toEqual(['verification-data:/data']);
   expect(prism.pull_policy).toBe('never');
   expect(result['x-prism']).toMatchObject({ mode: 'local', mcp: 'false', oauth: 'false' });
@@ -59,7 +61,7 @@ test('automatic HTTPS shares only the network namespace and enables MCP independ
   const { services, volumes } = render(...managed);
   expect(services.prism.ports).toEqual(['0.0.0.0:80:80', '0.0.0.0:443:443']);
   expect(services.prism.environment).toMatchObject({
-    PRISM_CONTAINER_GATEWAY: '1', PRISM_GATEWAY_MCP: '0', PRISM_HTTPS_ORIGIN: 'https://prism.test',
+    PRISM_CONTAINER_GATEWAY: '1', PRISM_UBUNTU_INSTALLER: '1', PRISM_GATEWAY_MCP: '0', PRISM_HTTPS_ORIGIN: 'https://prism.test',
     PRISM_PROXY_SECRET_FILE: gateway + '/token', PRISM_SERVER_PORT: '8787',
   });
   expect(services.prism.healthcheck.test).toEqual(['CMD', 'node', 'apps/server/dist/gateway-health.js']);

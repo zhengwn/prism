@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, PenLine, Plus } from 'lucide-react';
 import type { Children, PageSummary } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
@@ -16,9 +16,10 @@ type Props = {
   tree?: TreeState;
   refresh: number;
   expired: () => void;
+  empty?: ReactNode;
 };
 
-export function PageList({ parent, tree, refresh, expired }: Props) {
+export function PageList({ parent, tree, refresh, expired, empty }: Props) {
   const { t, language } = useLanguage();
   const [pages, setPages] = useState<Children & { refresh: number; count: number }>();
   const [count, setCount] = useState(1);
@@ -74,7 +75,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
         <PenLine size={34} className="absolute bottom-1 right-0 rounded-full bg-accent p-2 text-paper" />
       </div>
       <h2 className="mb-3 text-xl font-semibold text-ink">{t('pages.first')}</h2>
-      <p className="mb-7 max-w-sm text-sm leading-6 text-muted">{t('pages.intro')}</p>
+      <p className="mb-7 max-w-sm text-sm leading-6 text-muted">{empty ?? t('pages.intro')}</p>
       <a href="#new" className="primary"><Plus size={16} />{t('pages.new')}</a>
       {retry}
     </section>
@@ -139,7 +140,7 @@ export function PageList({ parent, tree, refresh, expired }: Props) {
           {t(loading && pages.refresh === refresh ? 'pages.loading' : 'pages.more')}
         </button>
       )}
-      {!error && pages?.items.length === 0 && (
+      {!error && pages?.items.length === 0 && (empty ??
         <p className="px-2 py-2 text-xs text-muted">{t(tree ? 'pages.noPages' : 'pages.noChildren')}</p>
       )}
     </div>

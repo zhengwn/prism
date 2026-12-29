@@ -12,7 +12,7 @@ export async function getHealth(signal: AbortSignal): Promise<Health> {
 export async function sessionRequest(
   action: AuthAction | 'session' | 'logout', input: object, signal: AbortSignal,
 ): Promise<Session | string> {
-  const options = action === 'session' ? {} : {
+  const options = action === 'session' ? { headers: { 'X-Prism-Request': 'web' } } : {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Prism-Request': 'web' },
     body: JSON.stringify(input),

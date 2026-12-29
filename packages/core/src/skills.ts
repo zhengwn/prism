@@ -7,6 +7,7 @@ import type { PageStore } from './page-store.js';
 import { baseRevision, bodyText, fields, identifier, identifiers, PageError, pageLimit, positive, singleLine } from './page-input.js';
 import { once, requestKey, type WriteStore } from './requests.js';
 import { accessScope, ownerLibrary, type Actor } from './access.js';
+import { officialSkillBody, officialSkillFile, officialSkillInfo } from './official-skill.js';
 import type { TemplateStore } from './templates.js';
 import type { VisibilityStore } from './visibility.js';
 
@@ -102,6 +103,10 @@ export class Skills {
     return this.store.snapshot(() => {
       const { library, grant, visibility: visible } = accessScope(this.store, actor);
       if (!grant || !visible) throw new AgentError('forbidden');
+      if (id === officialSkillInfo.skillId) {
+        if (version !== undefined && positive(version) !== officialSkillInfo.version) throw new SkillChanged(officialSkillInfo.version);
+        return { ...officialSkillInfo, body: officialSkillBody };
+      }
       const item = this.store.skills.published(library, identifier(id), grant.id);
       if (!item) throw new PageError('missing');
       if (version !== undefined && item.release !== positive(version)) throw new SkillChanged(item.release);
@@ -158,6 +163,7 @@ export class Skills {
     return this.store.transaction(() => {
       const { library, grant } = accessScope(this.store, actor);
       if (!grant || grant.access === 'read') throw new AgentError('forbidden');
+      if (id === officialSkillInfo.skillId) throw new PageError('missing');
       this.get(actor, id, version);
       const receipt = once(this.store, library, requestKey(request, grant.id), ['skill-suggestion', id, version, suggestion], () => {
         const item = { id: randomUUID(), text: suggestion, createdAt: Date.now() };
@@ -170,6 +176,10 @@ export class Skills {
 
   export(actor: Actor, id: string, release: number) {
     const library = ownerLibrary(this.store, actor);
+    if (id === officialSkillInfo.skillId) {
+      if (positive(release) !== officialSkillInfo.version) throw new SkillChanged(officialSkillInfo.version);
+      return officialSkillFile;
+    }
     const entry = this.store.skills.published(library, identifier(id), null);
     if (!entry) throw new PageError('missing');
     if (positive(release) !== entry.release) throw new SkillChanged(entry.release);

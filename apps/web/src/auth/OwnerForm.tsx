@@ -1,14 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight, Check, Copy } from 'lucide-react';
-import { passwordLimits, usernameLimit, type AuthAction } from '@prism/contracts';
+import { passwordLimits, usernameLimit, type AuthAction, type OwnerSetup } from '@prism/contracts';
 import { useLanguage } from '@/hooks/useLanguage';
 import type { useSession } from '@/auth/useSession';
 
-function CodeCommand({ action }: { action: 'setup' | 'recover' }) {
+function CodeCommand({ action, deployment }: { action: 'setup' | 'recover'; deployment: OwnerSetup | undefined }) {
   const { t } = useLanguage();
   const [docker, setDocker] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const command = docker ? 'docker compose exec prism node apps/server/dist/owner.js ' + action
+  const command = deployment === 'ubuntu' ? 'sh prism.sh ' + action
+    : deployment === 'compose' || docker ? 'docker compose exec prism node apps/server/dist/owner.js ' + action
     : 'pnpm owner:' + (action === 'setup' ? 'init' : 'recover');
   async function copy() {
     try {
@@ -18,9 +19,11 @@ function CodeCommand({ action }: { action: 'setup' | 'recover' }) {
       setFeedback('copyFailed');
     }
   }
-  return (
-    <section className="rounded-xl border border-line bg-sidebar px-4 py-3 text-sm">
-      <div className="mb-2 flex items-center gap-4">
+  const instructions = (
+    <>
+      {deployment ? <p className="mb-2 text-xs leading-5 text-muted">
+        {t(deployment === 'ubuntu' ? 'auth.kitDirectory' : 'auth.projectDirectory')}
+      </p> : <div className="mb-2 flex items-center gap-4">
         {[false, true].map(container => (
           <button key={String(container)} type="button" aria-pressed={docker === container}
             className="border-b-2 border-transparent pb-1 text-muted aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-accent"
@@ -28,7 +31,7 @@ function CodeCommand({ action }: { action: 'setup' | 'recover' }) {
             {t(container ? 'auth.docker' : 'auth.source')}
           </button>
         ))}
-      </div>
+      </div>}
       <div className="flex items-center justify-between gap-2">
         <code className="select-all wrap-break-word text-[13px] text-ink">{command}</code>
         <button type="button" aria-label={t('auth.copy')} onClick={copy}
@@ -37,8 +40,17 @@ function CodeCommand({ action }: { action: 'setup' | 'recover' }) {
         </button>
       </div>
       {feedback && <p aria-live="polite" className="text-xs text-muted">{t('auth.' + feedback)}</p>}
-    </section>
+    </>
   );
+  const panel = 'rounded-xl border border-line bg-sidebar px-4 py-3 text-sm font-normal';
+  if (deployment === 'ubuntu' && action === 'setup') return (
+    <details className={panel}>
+      <summary className="cursor-pointer font-medium text-accent">{t('auth.needSetupCode')}</summary>
+      <p className="mt-3 mb-1 text-xs leading-5 text-muted">{t('auth.replaceSetupCode')}</p>
+      {instructions}
+    </details>
+  );
+  return <section className={panel}>{instructions}</section>;
 }
 
 const field = 'mt-1.5 w-full rounded-lg border border-line bg-paper px-3 py-2.5 text-base font-normal text-ink focus:border-accent';
@@ -69,18 +81,21 @@ export function OwnerForm({ auth }: { auth: ReturnType<typeof useSession> }) {
     </div>
   ) : <p className="text-center text-muted">{t('auth.checking')}</p>;
 
+  const deployment = session.state === 'authenticated' ? undefined : session.ownerSetup;
+  const kitSetup = deployment === 'ubuntu' && action === 'setup';
   return (
     <form method="post" key={action} onSubmit={submit} className="w-full max-w-[24rem]">
       <h1 className="text-3xl font-semibold tracking-tight text-ink">{t('auth.' + action + 'Title')}</h1>
       <p className="mb-6 mt-2 text-sm leading-6 text-muted">
-        {t(session.temporary ? 'auth.testHint' : 'auth.' + action + 'Hint')}
+        {t(session.temporary ? 'auth.testHint' : kitSetup ? 'auth.kitSetupHint' : 'auth.' + action + 'Hint')}
       </p>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4 text-sm font-medium text-body">
         {settingPassword && <>
-          <CodeCommand action={action} />
+          {!kitSetup && <CodeCommand action={action} deployment={deployment} />}
           <label>{t('auth.code')}
             <input className={field} name="code" type="password" autoComplete="one-time-code" required />
           </label>
+          {kitSetup && <CodeCommand action={action} deployment={deployment} />}
         </>}
         {action !== 'recover' && <label>{t('auth.username')}
           <input className={field} name="username" autoComplete="username" maxLength={usernameLimit} required />

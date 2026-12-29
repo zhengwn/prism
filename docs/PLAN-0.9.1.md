@@ -2,10 +2,18 @@
 
 [0.9.0 发布后复审](PLAN-0.9.0.md#发布后复审)发现了本机端口、MCP 历史快照续读、备份权限和快照路径问题。[v0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 收录这四类修正，沿用 Schema 16 和原有权限模型。
 
+## 云端 Agent 接入更新
+
+本次更新从 [808cf0b](https://github.com/zhengwn/prism/commit/808cf0be42e698ba4b1dd0663eb7b4101c4e6b5f) 继续，沿用 v0.9.1、Schema 16 和原有安装目录、卷名。通过安装目录中的 `REVISION` 和[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)核对构建。**已经安装过 v0.9.1 时，请保留原目录和卷，先看[同版本说明](DEPLOY-VERIFY.md#已装过-v091)。**
+
+- [一键安装](DEPLOY-VERIFY.md#一键安装)在终端提示后续操作。Web 根据安装方式显示首次设置和恢复命令，已有设置码可直接填写。
+- 显式开启 HTTPS 远程 MCP 后，支持 OAuth 动态注册、浏览器授权和独立 API Key。可按[接入用途](MCP-SETUP.md#云端-agent-的浏览器授权)复制只读、新增或修订指令，授权页仍默认只读。客户端从初始化响应获取[官方 Skill](../packages/core/skills/prism/SKILL.md)。
+- 使用本机验收，跳过 GitHub CI。双 Node 回归、Ubuntu 安装、三种权限的交接演练和未验证范围见[验收记录](PLAN-1.0.0.md#从-ubuntu-安装到首次写入)。最终镜像复验范围与下载摘要见发布页。
+
 ## 使用和迁移
 
 - [Ubuntu 安装向导](DEPLOY-VERIFY.md#交互安装)的命令不变。无参数要求私有终端。脚本也接受原有部署参数和显式自动化模式。
-- 安装目录为 `$HOME/prism-v0.9.1`，Compose 项目为 `prism-v0-9-1`。为保留资料，请先[备份并停掉旧版](DEPLOY-VERIFY.md#从旧版本迁移)，再在新版首次安装时显式恢复。恢复保留原所有者与旧修订，新库需重新授权 Agent。
+- 安装目录为 `$HOME/prism-v0.9.1`，Compose 项目为 `prism-v0-9-1`。从 v0.9.0 或旧验证包迁移，请先[备份并停掉旧版](DEPLOY-VERIFY.md#从旧版本迁移)，再在新版首次安装时显式恢复。恢复保留原所有者与旧修订，新库需重新授权 Agent。
 - 附件、安装脚本及校验文件按同一版本配套使用。旧版链接仍可在[原发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.0)找到。
 
 ## 核对范围
@@ -17,7 +25,7 @@
 | 备份恢复 | 新快照和独立恢复副本的数据库权限为 0600。可恢复只读快照，保留原内容和权限。 |
 | 部署脚本 | 交互和参数路径校验一致。接受包含空格、逗号、冒号或双引号的真实快照路径，拒绝用尾斜杠掩盖的符号链接。 |
 
-本机回归使用两套 Node、Chromium 和合成库。容器验收在隔离的 Ubuntu 环境运行，AMD64 通过 QEMU 检查。运行时从原锁文件独立构建，沿用已核验的系统底层并完整替换应用目录。本次重发使用本机验收，发布提交、最终镜像验证范围和下载摘要见 [GitHub Release](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
+本机回归使用两套 Node、Chromium 和合成库。容器验收在隔离的 Ubuntu 环境运行。双架构归档沿用上次已核验的系统层和冻结依赖，重新构建应用并替换应用目录。发布提交、最终镜像验证范围和下载摘要见 [GitHub Release](https://github.com/zhengwn/prism/releases/tag/v0.9.1)。
 
 公网 DNS、公共证书签发与续期、真实跨厂商客户端和长周期运行仍归入 [1.0.0 稳定交付评估](PLAN-1.0.0.md)。
 

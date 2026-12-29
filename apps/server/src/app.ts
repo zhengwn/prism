@@ -1,4 +1,4 @@
-import type { ExportStatus, MaintenanceStatus } from '@prism/contracts';
+import type { ExportStatus, MaintenanceStatus, OwnerSetup } from '@prism/contracts';
 import { maintenanceStatus as disabledMaintenance } from './maintenance-config.js';
 import fastifyStatic from '@fastify/static';
 import { type ObjectBackend, type EmbeddingProvider, AgentError, Agents, createLibrary, OwnerAuth, PrismService, type AgentStore, type DocumentStore, type AuthStore, type Storage } from '@prism/core';
@@ -32,6 +32,7 @@ interface AppOptions {
   embedding?: EmbeddingProvider | undefined;
   maxAttachmentBytes?: number;
   webRoot?: string;
+  ownerSetup?: OwnerSetup;
   containerWebPort?: number | undefined;
   vite?: boolean;
   protocolProbe?: boolean;
@@ -76,7 +77,10 @@ export function buildApp(options: AppOptions) {
   const library = createLibrary(storage.documents, {
     maxAttachmentBytes, embedding, backend, readingOrigin: origins.web,
   });
-  const current = registerAuth(app, new OwnerAuth(storage.auth), storage.temporary, localMcp || gatewayMcp, gateway?.origin);
+  const current = registerAuth(app, new OwnerAuth(storage.auth), {
+    temporary: Boolean(storage.temporary), mcp: localMcp || gatewayMcp,
+    httpsOrigin: gateway?.origin, ownerSetup: options.ownerSetup,
+  });
   registerDocuments(app, library);
   app.register(async routes => {
     documentErrors(routes);
@@ -100,7 +104,9 @@ export function buildApp(options: AppOptions) {
   registerTemplates(app, library.templates);
   if (localMcp || gatewayMcp) {
     const agents = new Agents(storage.agents);
-    const oauth = clients && registerOAuth(app, agents, storage.auth, storage.oauth, clients, gateway?.origin);
+    const oauth = (clients || gatewayMcp)
+      ? registerOAuth(app, agents, storage.auth, storage.oauth, clients ?? new Map(), gateway?.origin)
+      : undefined;
     registerAgents(app, agents, library, version, origins, oauth, gateway?.origin);
   }
   app.addHook('onClose', async () => {

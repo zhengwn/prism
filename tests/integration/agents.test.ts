@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import { Agents, Documents, markdownExport, OwnerAuth } from '../../packages/core/src/index.js';
-import { openMemoryStorage } from '../../packages/database/src/index.js';
+import { openMemoryStorage, openStorage } from '../../packages/database/src/index.js';
 import type { AgentScope, IssuedKey } from '../../packages/contracts/src/index.js';
 
 const endpoint = '/api/v1/agents';
@@ -184,10 +186,11 @@ test('architecture documents the actual MCP tools and registered HTTP routes', a
   const documented = Array.from(architecture.matchAll(/^\| `(prism_\w+)` \|/gm), match => match[1]);
   const registered = new Set([...await tools(issue('write').apiKey), ...await tools(issue('suggest').apiKey)]);
   expect(documented.sort()).toEqual([...registered].sort());
-  const app = buildApp({
-    storage: openMemoryStorage(), localMcp: true, oauthRedirectUri: 'http://127.0.0.1:8999/callback',
-  });
-  onTestFinished(() => app.close());
+  // The HTTPS gateway has the complete route set, including dynamic registration.
+  const dir = mkdtempDisposableSync(join(tmpdir(), 'prism-routes-'));
+  const app = buildApp({ storage: openStorage(dir.path), gatewayMcp: true,
+    gateway: { origin: 'https://prism.test', matchesToken: () => false } });
+  onTestFinished(async () => { await app.close(); dir.remove(); });
   // Fastify registers plugin routes while booting. Include disabled methods that deliberately return 405.
   const live = new Set<string>();
   app.addHook('onRoute', route => {

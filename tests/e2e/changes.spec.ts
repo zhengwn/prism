@@ -255,7 +255,7 @@ test('suggest-only API keys show their distinct capability and a retry accepts a
   await button(page, '已保存密钥').click();
   await expect(dialog.getByText(/权限上限为仅建议/)).toBeVisible();
   await button(page, '当前授权').click();
-  await expect(dialog.getByRole('region')).toContainText('可见入口 · 仅建议');
+  await expect(dialog.getByRole('region', { name: '当前授权' })).toContainText('可见入口 · 仅建议');
   await page.keyboard.press('Escape');
   await page.route('https://example.invalid/**', route => route.abort());
   const actor = agents.authenticate(key.apiKey);

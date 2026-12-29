@@ -1,28 +1,41 @@
-# Prism 文档目录
+# Prism 文档
 
-**[Prism v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1)** 支持通过 [Ubuntu 安装向导](DEPLOY-VERIFY.md#交互安装)部署 Web 和远程 MCP。服务版已完成 [0.9.0 本机协作验证](PLAN-0.9.0.md)，本版变更见 [0.9.1 修正与验收](PLAN-0.9.1.md)。[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
+[中文首页](../README.md) · [English](README.en.md) · [下载 v0.9.1 体验版](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · [更新日志](CHANGELOG.md)
 
-初次使用请看[运行说明](../README.md)，再跟着[上手教程](USER-GUIDE.md)写一篇有依据的项目复盘。核对已实现功能请看[当前架构](ARCHITECTURE.md)，逐项验收记录见[路线图](ROADMAP.md)。桌面版的源码、测试和安装资料见[归档与恢复](DESKTOP-ARCHIVE.md)。
+## 从你的任务开始
 
-## 产品与设计
-
-[English](README.en.md) · [更新日志](CHANGELOG.md) · [升级、备份与恢复](OPERATIONS.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](licenses/THIRD_PARTY_NOTICES.md) · [品牌资料](../assets/BRAND.md)
-
-| 想了解什么 | 文档 |
+| 你想做什么 | 推荐入口 |
 | --- | --- |
-| 在 Ubuntu 上安装体验版 | [Docker、HTTPS、OAuth 与远程 MCP](DEPLOY-VERIFY.md) · [从 v0.9.0 迁移](DEPLOY-VERIFY.md#从旧版本迁移) · [从旧验证包迁移](DEPLOY-VERIFY.md#从旧验证包迁移) |
-| 1.0.0 稳定交付评估的结果与待验项 | [本机专项验收](RELEASE-ACCEPTANCE.md) · [真实跨厂商交接要求](PLAN-1.0.0.md#外部验收记录要求) |
-| 产品边界、首要验收和后续目标 | [产品定位](PRODUCT.md) · [使用场景](SCENARIOS.md) · [路线图](ROADMAP.md) |
-| Web 与 MCP 如何共用业务逻辑 | [Core 服务装配与依赖边界](ARCHITECTURE.md#core-服务装配与依赖边界) · [目标架构](design/server-architecture.md) |
-| 文档权限、资料快照和关联规则 | [领域模型](design/domain-model.md) |
-| 确认可恢复时间、检查备份和磁盘余量 | [备份与巡检配置](OPERATIONS.md#自动备份与巡检) · [本机演练](PLAN-1.0.0.md#自动备份与巡检) · [终端命令](OPERATIONS.md#终端命令) |
-| 管理文件、核对引文、恢复文档 | [资料与附件](OPERATIONS.md#资料与附件) · [盘点与清理预览](OPERATIONS.md#附件存储盘点) · [修订历史](OPERATIONS.md#恢复单篇文档) · [回收站](OPERATIONS.md#回收站) |
-| 编辑、引用、来源与回滚 | [Web 交互](design/web.md) |
-| SQLite、Markdown 导出与检索 | [存储设计](design/storage.md) |
-| Agent 工具与操作规范 | [远程 MCP 草案](design/mcp.md) · [资料收录与引文示例](design/mcp.md#资料收录与引文示例) · [Skill 设计](design/skills.md) |
-| Agent 如何从搜索回查证据 | [一次交接示例](design/mcp.md#搜索时取回交接依据) · [MCP 调用次数与返回量](SEARCH-QUALITY.md#agent-知识复用) |
-| 复测中文检索和严格匹配 | [检索质量基线与局限](SEARCH-QUALITY.md) · [搜索示例](USER-GUIDE.md#搜索纠错和回看) |
-| 估计检索、备份与导出的成本 | [三档规模对照](PERFORMANCE.md) · [分支筛选与深层检索](PERFORMANCE.md#复审后的测量) · [附件引用与盘点](PERFORMANCE.md#附件引用与盘点) · [带附件的本机容量基线](PLAN-1.0.0.md#本机容量基线) |
-| 认证、部署、备份与迁移 | [部署设计](design/deployment.md) |
+| 先看看 Prism 能做什么 | [用一篇笔记试用](../README.md#在本机试用) · [产品定位](PRODUCT.md) · [实际使用场景](SCENARIOS.md) |
+| 有域名，想装好后让 Agent 写文档 | [Ubuntu 一键安装与首次登录](DEPLOY-VERIFY.md#一键安装) · [选用途、在浏览器授权并核对第一次写入](DEPLOY-VERIFY.md#让-agent-写第一篇文档) · [接入排错](DEPLOY-VERIFY.md#卡在哪一步) |
+| 写一篇以后能查证的复盘 | [在浏览器中写作、引用原文、纠正和回看](USER-GUIDE.md) |
+| 让现有 AI 客户端读取 Prism | [云端 Agent 浏览器授权](MCP-SETUP.md#云端-agent-的浏览器授权) · [API Key 接入](MCP-SETUP.md#2-给-atlas-创建只读连接) · [Codex CLI 手动配置](MCP-SETUP.md#codex-cli-示例) · [验证连接](MCP-SETUP.md#4-用新会话验证) |
+| 让 Agent 知道何时查库、怎样写回 | [随 MCP 连接提供的官方 Skill](../packages/core/skills/prism/SKILL.md) · [核对客户端是否使用指引](MCP-SETUP.md#让-agent-主动查库) · [按连接发布自定义规则](MCP-SETUP.md#按连接发布自定义规则) |
+| 作为 Agent 接手一个项目 | [Agent 使用手册](AGENT-GUIDE.md) · [查证与引用](AGENT-GUIDE.md#只读查证) · [建议与写回](AGENT-GUIDE.md#按任务和权限写回) · [失败处理](AGENT-GUIDE.md#失败时如何处理) |
+| 理解数据存在哪里、谁能读到 | [一次提问如何经过 Web、MCP 和存储](ARCHITECTURE.md#从一次提问看架构) · [文档与资料的权限](design/domain-model.md) · [安全与隐私](SECURITY.md) |
 
-设计文档描述目标行为，不能作为已交付清单。开发和验证规则见[开发指南](../AGENTS.md)。所有者在授权后才应向客户端开放个人资料。
+## 日常使用
+
+- **写作与整理**　[模板和文档链接](USER-GUIDE.md#整理文档和复用写法) · [搜索与版本比较](USER-GUIDE.md#搜索纠错和回看) · [恢复单篇文档](OPERATIONS.md#恢复单篇文档) · [回收站](OPERATIONS.md#回收站)
+- **保留依据**　[收录资料与固定引文](USER-GUIDE.md#收录测试记录固定一句原文) · [修订引文与替换附件](USER-GUIDE.md#修订引文和替换附件可选) · [查找文件占用](OPERATIONS.md#附件存储盘点)
+- **与 Agent 协作**　[选择连接权限](MCP-SETUP.md#要让-agent-帮忙维护文档) · [核对资料授权](USER-GUIDE.md#让-agent-核对原文) · [审核建议](USER-GUIDE.md#请本机-agent-提建议可选) · [移动与授权](OPERATIONS.md#移动与授权) · [排错与撤销](MCP-SETUP.md#排错与撤销)
+
+## 安装与维护
+
+| 场景 | 操作说明 |
+| --- | --- |
+| 本机保存数据 | [从源码或 Compose 启动](OPERATIONS.md#从源码启动) · [首次登录与恢复访问](OPERATIONS.md#首次登录与恢复访问) |
+| 在 Ubuntu 部署服务 | [安装向导](DEPLOY-VERIFY.md#交互安装) · [HTTPS 与反向代理](DEPLOY-VERIFY.md#使用宿主机反向代理) · [API Key](DEPLOY-VERIFY.md#使用-api-key-接入) · [预登记 OAuth](DEPLOY-VERIFY.md#可选-oauth) · [让两个 Agent 交接](DEPLOY-VERIFY.md#让两个-agent-交接) |
+| 升级或迁移 | [已装过 v0.9.1，核对构建](DEPLOY-VERIFY.md#已装过-v091) · [从 v0.9.0 或验证包迁移](DEPLOY-VERIFY.md#从旧版本迁移) · [早期服务库](OPERATIONS.md#首次启动与旧版本) · [桌面版归档](DESKTOP-ARCHIVE.md) |
+| 防止数据丢失 | [手动备份与恢复](OPERATIONS.md#终端命令) · [自动备份与巡检](OPERATIONS.md#自动备份与巡检) · [检查恢复点](USER-GUIDE.md#确认最近的恢复点) |
+| 导出与可选服务 | [离线 Markdown 副本](OPERATIONS.md#离线-markdown-副本) · [附件存储迁移](OPERATIONS.md#切换附件存储) · [本机向量化](OPERATIONS.md#检索和本机向量化) |
+
+## 原理与开发
+
+[当前架构](ARCHITECTURE.md)记录已经实现的行为。设计文档也包含目标和待验证方案。修改仓库代码请看[贡献指南](CONTRIBUTING.md)和[仓库协作说明](../AGENTS.md)。
+
+- **架构**　[Core 服务装配与依赖边界](ARCHITECTURE.md#core-服务装配与依赖边界) · [服务设计](design/server-architecture.md) · [Web 交互](design/web.md) · [存储](design/storage.md) · [部署](design/deployment.md)
+- **MCP 开发**　[工具清单](ARCHITECTURE.md#本机-agent-接入) · [接口设计与调用示例](design/mcp.md) · [资料收录与引文](design/mcp.md#资料收录与引文示例) · [Skill 设计](design/skills.md)
+- **测量与验收**　[检索质量](SEARCH-QUALITY.md) · [性能与容量](PERFORMANCE.md) · [本机专项验收](RELEASE-ACCEPTANCE.md) · [真实跨厂商交接要求](PLAN-1.0.0.md#外部验收记录要求)
+- **版本**　[路线图](ROADMAP.md) · [0.9.0 本机协作验证](PLAN-0.9.0.md) · [0.9.1 修正与验收](PLAN-0.9.1.md) · [1.0.0 稳定交付评估](PLAN-1.0.0.md)
+- **项目资料**　[安全报告](SECURITY.md#私下报告--report-privately) · [许可证](../LICENSE) · [第三方声明](licenses/THIRD_PARTY_NOTICES.md) · [品牌资料](../assets/BRAND.md)

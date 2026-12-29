@@ -1,6 +1,42 @@
 # Contributing · 参与开发
 
-从 [1.0.0 稳定交付评估](PLAN-1.0.0.md)和[当前实现](ARCHITECTURE.md)开始。开发规范见 [AGENTS.md](../AGENTS.md)。请用虚构数据复验，安全问题按[安全报告](SECURITY.md)私下处理。
+这里说明如何参与 Prism 开发。想把外部 AI 接到自己的知识库，请看 [MCP 接入指南](MCP-SETUP.md)和 [Agent 使用手册](AGENT-GUIDE.md)。[AGENTS.md](../AGENTS.md) 供修改本仓库的开发者和编程助手使用。
+
+## 本机开发测试
+
+在仓库根目录使用 Node.js 26 LTS 和 pnpm 12.31.0。使用 nvm 时，首次运行 `nvm install`，以后运行 `nvm use`。首次安装或依赖变化后运行 `pnpm install --frozen-lockfile`。按需要选一种临时实例。
+
+| 用途 | 命令 | 地址 |
+| --- | --- | --- |
+| 只试 Web | `pnpm dev:admin` | [本机 8788](http://127.0.0.1:8788) |
+| 同时试 Web 和 MCP | `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin` | [本机 8789](http://127.0.0.1:8789) |
+
+两种命令都会先构建，再启动独立的内存库。用户名和密码均为 `admin`，仅供虚构资料测试，不要共享或转发端口。刷新或退出登录不会清空已保存内容。按 Ctrl+C 正常停止会清空测试库和临时附件，异常退出可能留下临时文件。切换实例不会带走数据。常规服务没有这个预设账号。
+
+修改代码时运行 `pnpm dev`，在 [Vite](http://127.0.0.1:5173) 打开 Web。它会启动类型构建、后端和前端，使用[持久库](OPERATIONS.md#从源码启动)，可先用 `PRISM_SERVER_DATA_DIR` 指定独立测试目录。首次使用需[创建所有者](OPERATIONS.md#首次登录与恢复访问)。复制的阅读链接指向 5173，MCP 和 OAuth 仍使用后端端口。不要同时运行指向同一库的开发和生产命令。
+
+## 项目结构
+
+| 目录 | 职责 |
+| --- | --- |
+| [apps/web](../apps/web/) · [apps/server](../apps/server/) | React、Vite 和编辑器，Fastify、同源 API、静态资源与维护命令 |
+| [packages/mcp](../packages/mcp/) · [core](../packages/core/) · [contracts](../packages/contracts/) | MCP 工具、Web 和 MCP 共用的业务规则与类型 |
+| [packages/markdown](../packages/markdown/) · [database](../packages/database/) | Markdown 解析与定位，SQLite、索引、历史、附件、备份与升级 |
+| [config](../config/) · [deploy](../deploy/) · [scripts](../scripts/) | TypeScript、ESLint、容器、文档与许可检查 |
+| [tests/integration](../tests/integration/) · [tests/e2e](../tests/e2e/) | 存储、HTTP 与 MCP 集成测试，浏览器端到端测试 |
+
+## 开发与验证
+
+从 [1.0.0 稳定交付评估](PLAN-1.0.0.md)和[当前实现](ARCHITECTURE.md)开始。请用虚构数据复验，安全问题按[安全报告](SECURITY.md)私下处理。
+
+```sh
+pnpm check
+pnpm exec playwright install chromium
+pnpm test:e2e
+pnpm licenses:check
+```
+
+`pnpm check` 覆盖文档与版本、翻译键、架构边界、ESLint、TypeScript、Vitest 和生产构建。Chromium 首次安装后可直接运行浏览器测试。近期验收见[本机专项验收](RELEASE-ACCEPTANCE.md)、[检索质量](SEARCH-QUALITY.md)与[大库测量](PERFORMANCE.md)。
 
 Use Node 26 LTS and pnpm 12.31.0. The [CI workflow](../.github/workflows/ci.yml) is configured for Node 26 and 24. For routine changes, follow the [checks by scope](../AGENTS.md#按改动范围验证). For documentation alone, run `pnpm docs:check` and verify the affected instructions and examples. A full milestone review includes both Node versions. Use temporary data directories and synthetic data. Describe verification, permission changes and migration implications in the PR.
 
