@@ -37,6 +37,7 @@ export type { EmbeddingProvider } from './semantic.js';
 export { searchContextLimits } from './search-context.js';
 
 export { SkillChanged } from './skills.js';
+export { officialSkillBody, officialSkillInfo } from './official-skill.js';
 
 export { migrateAttachments, type ObjectBackend, type StoredObject, type DeliveryStore, type ExportDigest } from './delivery.js';
 

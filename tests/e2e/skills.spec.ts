@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { buildApp } from '../../apps/server/dist/app.js';
+import { officialSkill } from '../../packages/contracts/dist/index.js';
 import { Agents, Documents, OwnerAuth, type AgentSession } from '../../packages/core/dist/index.js';
 import { openMemoryStorage } from '../../packages/database/dist/index.js';
 
@@ -54,6 +55,43 @@ const reader = (page: Page, name: string) => page.getByRole('checkbox', { name: 
 const revision = (page: Page) => select(page, '版本记录');
 const entry = (baseVersion = 0, body = '初版规则') => ({
   name: '查找项目', description: '按任务搜索', body, requestId: randomUUID(), baseVersion,
+});
+
+test('an authorized client needs no custom skill and the optional official download stays separate', async ({ page, library }) => {
+  const { docs, owner, a, url, parentId } = library;
+  await page.goto(url + '/#doc/' + parentId);
+  await button(page, '授权 Agent').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('连接名称').fill('只读助手');
+  await button(page, '生成 API Key').click();
+  await expect(dialog.getByText(/自动收到 Prism 官方 Skill/)).toBeVisible();
+  await button(page, '已保存密钥').click();
+  await dialog.getByRole('link', { name: '管理 Prism 规则' }).click();
+  const official = page.getByRole('region', { name: 'Prism 官方 Skill' });
+  await expect(official).toContainText('只读 · v' + officialSkill.version);
+  await expect(official).toContainText('无需手动安装');
+  await expect(official.getByRole('button', { name: /编辑规则|预览发布|停用规则/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '还没有自定义规则' })).toBeVisible();
+  expect(docs.skills.list(owner).items).toEqual([]);
+
+  const custom = docs.skills.write(owner, null, { ...entry(), action: 'publish', agentIds: [a.id] });
+  await page.reload();
+  const link = page.getByRole('link', { name: /查找项目/ });
+  await expect(link).toBeVisible();
+  await expect(page.getByText('还没有自定义规则')).toHaveCount(0);
+  const downloading = page.waitForEvent('download');
+  await button(page, '下载官方 SKILL.md').click();
+  const file = await downloading;
+  expect(file.suggestedFilename()).toBe('SKILL.md');
+  const markdown = await readFile(await file.path(), 'utf8');
+  expect(markdown).toContain('name: ' + officialSkill.skillId + '\n');
+  expect(markdown).toContain('prism_search');
+  expect(markdown).not.toContain(custom.body);
+  expect(markdown).not.toContain(a.id);
+  expect(markdown).not.toContain(parentId);
+  await link.click();
+  await expect(button(page, '下载 SKILL.md')).toBeVisible();
+  await expect(button(page, '下载官方 SKILL.md')).toHaveCount(0);
 });
 
 test('an owner reviews the exact text and recipients, keeps the live version while drafting and exports it', async ({ page, library }) => {
@@ -300,11 +338,47 @@ test('unavailable and reserved IDs leave the rule list reachable', async ({ page
 
 test.describe('MCP disabled', () => {
   test.use({ mcp: false });
+  test('the setup entry copies preparation steps without fetching an agent directory or issuing a key', async ({ page, library }) => {
+    const requests: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/v1/agents')) requests.push(request.method());
+    });
+    await page.addInitScript(() => {
+      let value = '';
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async (text: string) => { value = text; },
+        readText: async () => value,
+      } });
+    });
+    await page.goto(library.url + '/#doc/' + library.parentId);
+    await button(page, 'Agent 接入').click();
+    const panel = page.getByRole('dialog');
+    await button(page, '复制准备指令').click();
+    await expect(button(page, '复制接入指令')).toHaveCount(0);
+    await expect(button(page, '生成 API Key')).toHaveCount(0);
+    await expect(panel.locator('code')).toHaveCount(0);
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    expect(text).toContain('Prism');
+    expect(text).toContain('MCP');
+    expect(text).not.toMatch(/https?:\/\/|\/mcp\b|Atlas|协作端/);
+    expect(text.includes(library.parentId)).toBe(false);
+    await page.keyboard.press('Escape');
+    await page.getByLabel('语言').selectOption('en');
+    await page.setViewportSize({ width: 360, height: 720 });
+    await button(page, 'Agent connections').click();
+    await button(page, 'Copy preparation instructions').click();
+    const english = await page.evaluate(() => navigator.clipboard.readText());
+    expect(english).toContain('MCP');
+    expect(english).not.toMatch(/https?:\/\/|\/mcp\b|[\u4e00-\u9fff]/u);
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(requests).toEqual([]);
+  });
+
   test('the owner can page through skills and keep a draft in a narrow dark English view', async ({ page, library }) => {
     const { docs: { skills }, owner, url } = library;
     for (let i = 0; i < 31; i++) skills.write(owner, null, { ...entry(), action: 'draft', name: '规则 ' + i });
     await page.goto(url);
-    await expect(button(page, 'Agent 接入')).toHaveCount(0);
+    await expect(button(page, 'Agent 接入')).toBeVisible();
     await page.getByRole('link', { name: 'Prism 规则' }).click();
     await expect(page.locator('article li a')).toHaveCount(30);
     await button(page, '加载更多').click();
@@ -325,5 +399,16 @@ test.describe('MCP disabled', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const id = page.url().split('/').at(-1)!;
     expect(skills.detail(owner, id).entry).toMatchObject({ action: 'draft', agentIds: [], release: 0 });
+    await page.getByRole('link', { name: 'Back to skills' }).click();
+    const official = page.getByRole('region', { name: 'Official Prism skill' });
+    await expect(official).toContainText('No installation is needed');
+    await official.getByText('How clients use skills').click();
+    await expect(button(page, 'Download official SKILL.md')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.route('**/api/v1/skills/' + officialSkill.skillId + '/export?*', route =>
+      route.fulfill({ status: 409, json: { error: 'skill_changed' } }));
+    await button(page, 'Download official SKILL.md').click();
+    await expect(official.getByRole('alert')).toContainText('official skill version has changed');
+    await expect(page.getByRole('link', { name: 'New skill' })).toBeVisible();
   });
 });

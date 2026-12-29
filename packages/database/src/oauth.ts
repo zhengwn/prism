@@ -50,6 +50,16 @@ export function oauthStore(db: Database) {
   const prune = db.prepare('DELETE FROM oauth_records WHERE expires_at<=?');
   const transaction = writer(db);
   return {
+    // Only owner-approved, live grants carry a dynamic registration across restarts.
+    // A restored database or a revoked connection cannot resurrect a client.
+    registeredClients(now: number) {
+      return db.prepare(`SELECT g.namespace, g.payload, g.expires_at
+        FROM oauth_records g JOIN agent_connections c ON c.key_digest = g.digest
+        WHERE g.model='Grant' AND g.expires_at > ? AND c.revoked_at IS NULL
+          AND json_type(g.payload, '$.registration')='object'
+          AND c.oauth_client_id=json_extract(g.payload, '$.clientId')`).all(now)
+        .map(row => ({ namespace: String(row.namespace), payload: String(row.payload), expiresAt: Number(row.expires_at) }));
+    },
     put(namespace: string, model: string, digest: string, payload: string, grantDigest: string, expiresAt: number) {
       put.run(namespace, model, digest, payload, grantDigest, expiresAt);
     },

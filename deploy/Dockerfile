@@ -27,6 +27,7 @@ COPY --from=builder /opt/prism/apps/server/dist/ apps/server/dist/
 COPY --from=builder /opt/prism/apps/web/dist/ apps/web/dist/
 COPY --from=builder /opt/prism/packages/contracts/dist/ packages/contracts/dist/
 COPY --from=builder /opt/prism/packages/core/dist/ packages/core/dist/
+COPY --from=builder /opt/prism/packages/core/skills/prism/SKILL.md packages/core/skills/prism/SKILL.md
 COPY --from=builder /opt/prism/packages/database/dist/ packages/database/dist/
 COPY --from=builder /opt/prism/packages/mcp/dist/ packages/mcp/dist/
 COPY --from=builder /opt/prism/packages/markdown/dist/ packages/markdown/dist/

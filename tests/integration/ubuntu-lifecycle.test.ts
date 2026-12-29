@@ -63,6 +63,10 @@ case "$1 $2" in
       *'config --quiet') : ;;
       *' up -d'*) test "$FAIL" != startup; touch "$STATE/running" ;;
       *' ps --status running '*) if [ -f "$STATE/running" ]; then echo "$last-container"; fi ;;
+      *' exec -T prism node -e '*)
+        while [ "$1" != 'node' ]; do shift; done
+        shift
+        exec "$NODE" "$@" ;;
       *' restore /snapshot '*)
         test "$FAIL" != restore
         if [ -f "$STATE/receipt" ]; then cmp -s "$STATE/receipt" "$(cat "$STATE/source")/sha256"
@@ -83,15 +87,33 @@ esac`;
 
 const curl = String.raw`
 origin() { sed -n 's/^    "origin": "\([^"]*\)".*/\1/p' compose.yaml; }
+for url; do :; done
+printf '%s\n' "$url" >> "$STATE/probes"
 case "$*" in
   *'-o /dev/null '*/health) : ;;
   */health)
     route=$(sed -n 's/^    "routeId": "\([^"]*\)".*/\1/p' compose.yaml)
     if [ "$FAIL" = stale ]; then route=old; fi
     printf 'X-Prism-Gateway: %s\r\n\r\n{"service":"prism","status":"ok"}' "$route" ;;
-  */.well-known/oauth-protected-resource/mcp) printf '{"resource":"%s/mcp"}' "$(origin)" ;;
-  */.well-known/oauth-authorization-server) printf '{"issuer":"%s"}' "$(origin)" ;;
-  */mcp) if grep -q '"mcp": "true"' compose.yaml; then echo 401; else echo 404; fi ;;
+  */.well-known/oauth-protected-resource/mcp)
+    server=$(origin)
+    if [ "$FAIL" = other-issuer ]; then server=https://other.test; fi
+    printf '{"resource":"%s/mcp","authorization_servers":["%s"]}|200' "$(origin)" "$server" ;;
+  */.well-known/oauth-authorization-server)
+    server=$(origin)
+    registration=$server/register
+    if [ "$FAIL" = bad-registration ]; then registration=https://other.test/register; fi
+    printf '{"issuer":"%s","authorization_endpoint":"%s/auth","token_endpoint":"%s/token",' "$server" "$server" "$server"
+    if [ "$FAIL" != no-registration ]; then printf '"registration_endpoint":"%s",' "$registration"; fi
+    printf '"code_challenge_methods_supported":["S256"]}'
+    if [ "$FAIL" = redirected-discovery ]; then printf '|302'; else printf '|200'; fi ;;
+  */mcp)
+    if grep -q '"mcp": "true"' compose.yaml; then
+      if [ "$FAIL" != no-challenge ]; then
+        printf 'WWW-Authenticate: Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"\r\n' "$(origin)"
+      fi
+      printf '|401'
+    else printf '|404'; fi ;;
   *'-w |%{http_code} '*/session)
     case "$FAIL" in
       redirect) echo '{"state":"setup"}|302' ;;
@@ -163,11 +185,24 @@ function fixture(session = 'anonymous') {
   return { state, kit };
 }
 
+function expectAgentSteps(output: string) {
+  expect(output.match(/复制接入指令/g)).toHaveLength(1);
+  expect(output).toMatch(/新建并保存.*已有文档.*授权 Agent/);
+  expect(output).toMatch(/只读.*新增文档.*修订文档.*复制接入指令/);
+  expect(output).toMatch(/浏览器.*回调地址.*文档.*允许访问/);
+  expect(output).toContain('读取和新增');
+  expect(output).toMatch(/API Key（兼容方式）.*Bearer Token/);
+  expect(output).toContain('不要把设置码、密码或密钥发到聊天里');
+}
+
 test('piped installer reads terminal replies and only reissues a setup code with consent', { timeout: 25_000 }, () => {
   const { wizard, compose } = fixture('setup').kit();
   const first = wizard(['', '', '', 'y']);
   expect(first.stdout).toContain('部署方式');
   expect(first.stdout).toContain('首次设置码');
+  expect(first.stdout).toContain('创建账户并登录');
+  expect(first.stdout).toContain('MCP 已关闭 · 查看接入方式');
+  expect(first.stdout).not.toContain('复制接入指令');
   expect(first.stdout.match(/synthetic-code/g)).toHaveLength(1);
   expect(first.calls.match(/owner\.js setup/g)).toHaveLength(1);
   const saved = compose();
@@ -228,19 +263,36 @@ test('bare sh and --interactive both require a private terminal before deploymen
 test('installer respects non-interactive mode and explicit options in a terminal', { timeout: 20_000 }, () => {
   const { wizard, compose } = fixture('setup').kit();
   const quiet = wizard([], ['--non-interactive', '--port', '19346']);
-  expect(quiet.stdout).not.toContain('部署方式');
+  expect(quiet.stdout).not.toMatch(/部署方式|查看接入方式/);
   expect(quiet.calls).toContain(' up -d');
   expect(quiet.calls).not.toContain('owner.js setup');
   expect(compose()['x-prism'].publicPort).toBe('19346');
   const detached = fixture('setup').kit().run(['install', '--port', '19345'], '', 'detached');
   expect(detached.calls).toContain(' up -d');
   expect(detached.calls).not.toContain('owner.js setup');
+  expect(detached.stdout).not.toContain('查看接入方式');
   const explicit = fixture().kit();
   const proxy = explicit.wizard([], ['--proxy', 'prism.test', '--port', '19344', '--upstream', '19789', '--mcp']);
   expect(proxy.stdout).not.toContain('部署方式');
+  expect(proxy.stdout).toContain('检查通过后，用浏览器打开 https://prism.test:19344');
+  expect(proxy.stdout).toMatch(/sh prism\.sh doctor.*复制接入指令/s);
+  expect(proxy.calls).not.toContain('owner.js setup');
+  expectAgentSteps(proxy.stdout);
   expect(explicit.compose()['x-prism']).toMatchObject({ mode: 'proxy', publicPort: '19344', mcp: 'true' });
   expect(explicit.compose().services.prism.environment.PRISM_SERVER_PORT).toBe('19789');
 });
+
+test('HTTPS parameters show the same handoff once in a terminal and omit it for automation',
+  { timeout: 15_000 }, () => {
+    const { wizard } = fixture('setup').kit();
+    const result = wizard([], ['--https', 'prism.test', '--mcp']);
+    expect(result.stdout).toContain('创建账户并登录');
+    expect(result.stdout.match(/synthetic-code/g)).toHaveLength(1);
+    expectAgentSteps(result.stdout);
+    const unattended = wizard([], ['--non-interactive']);
+    expect(unattended.calls).not.toContain('owner.js setup');
+    expect(unattended.stdout).not.toMatch(/复制接入指令|查看接入方式/);
+  });
 
 test('saved HTTPS settings require confirmation or explicit automation on rerun', { timeout: 20_000 }, () => {
   const { state, kit } = fixture();
@@ -253,7 +305,7 @@ test('saved HTTPS settings require confirmation or explicit automation on rerun'
   const restore = run(['install', '--restore', savedSnapshot(state), '--https', 'prism.test', '--mcp',
     ...clients.flatMap(({ clientId, redirectUri }) => ['--oauth-client', clientId, redirectUri])]);
   expect(restore.calls).toContain(' restore /snapshot ');
-  expect(restore.stdout).not.toContain('部署方式');
+  expect(restore.stdout).not.toMatch(/部署方式|复制接入指令/);
   const saved = compose();
   expect(saved['x-prism']).toMatchObject({ mode: 'https', origin: 'https://prism.test', mcp: 'true', oauth: 'true' });
   expect(JSON.parse(saved.services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual(clients);
@@ -315,8 +367,56 @@ test('interactive automatic HTTPS passes separate OAuth client registrations', {
   const input = clients.flatMap(({ clientId, redirectUri }, i) => [clientId, redirectUri, i ? '' : 'y']);
   const result = wizard(['2', 'prism.test', '3', ...input, '', 'y'], ['--interactive']);
   expect(result.stdout).toContain('请输入域名');
+  expect(result.stdout).toContain('已有所有者，请使用原账号登录');
+  expectAgentSteps(result.stdout);
   expect(compose()['x-prism']).toMatchObject({ mode: 'https', origin: 'https://prism.test', mcp: 'true', oauth: 'true' });
   expect(JSON.parse(compose().services.prism.environment.PRISM_OAUTH_CLIENTS)).toEqual(clients);
+});
+
+test('remote MCP discovers browser authorization without preregistration and keeps API key compatibility',
+  { timeout: 15_000 }, () => {
+    const { state, kit } = fixture('setup');
+    const { wizard, compose, run } = kit();
+    const result = wizard(['2', 'prism.test', '2', '', 'y']);
+    expectAgentSteps(result.stdout);
+    expect(result.stdout).toContain('浏览器授权');
+    expect(result.stdout).toContain('API Key');
+    expect(result.stdout).not.toContain('OAuth 客户端 ID');
+    expect(result.calls).not.toContain('--oauth-client');
+    expect(result.calls).toContain('owner.js setup');
+    const saved = compose();
+    expect(saved.services.prism.environment.PRISM_GATEWAY_MCP).toBe('1');
+    expect(saved.services.prism.environment).not.toHaveProperty('PRISM_OAUTH_CLIENTS');
+    const probes = readFileSync(join(state, 'probes'), 'utf8');
+    expect(probes).toContain('https://prism.test/.well-known/oauth-protected-resource/mcp');
+    expect(probes).toContain('https://prism.test/.well-known/oauth-authorization-server');
+    expect(probes).not.toContain('/register');
+    expect(run(['doctor']).stdout).toContain('已公布自动注册入口');
+    expect(wizard(['y', 'n']).stdout).toContain('自动注册');
+    expect(compose()).toEqual(saved);
+  });
+
+test('the wizard does not issue a setup code if a proxy breaks automatic discovery', { timeout: 20_000 }, () => {
+  const { state, kit } = fixture('setup');
+  const { wizard, run } = kit();
+  const result = wizard(['2', 'prism.test', '2', '', 'y'], [], 'no-registration');
+  expect(result.stdout).toContain('自动注册入口不匹配');
+  expect(result.stdout).not.toContain('复制接入指令');
+  expect(result.calls).not.toContain('owner.js setup');
+  for (const fault of ['no-challenge', 'other-issuer', 'bad-registration', 'redirected-discovery']) {
+    expect(run(['doctor'], fault).stderr).toContain('OAuth');
+  }
+  expect(readFileSync(join(state, 'probes'), 'utf8')).not.toContain('https://other.test');
+});
+
+test('the default HTTPS wizard keeps remote MCP and automatic registration off', { timeout: 15_000 }, () => {
+  const { state, kit } = fixture();
+  const { wizard, compose } = kit();
+  const result = wizard(['2', 'prism.test', '', '', 'y']);
+  expect(compose().services.prism.environment.PRISM_GATEWAY_MCP).toBe('0');
+  expect(result.stdout).toContain('MCP 已关闭 · 查看接入方式');
+  expect(result.stdout).not.toContain('复制接入指令');
+  expect(readFileSync(join(state, 'probes'), 'utf8')).not.toContain('/.well-known/');
 });
 
 test('OAuth registration retries reserved IDs and conflicting or invalid callbacks in place', { timeout: 15_000 }, () => {
@@ -393,6 +493,8 @@ test('interactive certificate and restore paths reach the packaged script before
   const invalid = invalidSnapshots(state, snapshot);
   const result = wizard(['3', 'prism.test', state + '/', '18443', 'y', '2', 'y', ...invalid, snapshot + '/', 'y']);
   expect(result.stdout.match(/请检查快照目录和文件类型/g)).toHaveLength(invalid.length);
+  expect(result.stdout).toContain('恢复后的库已停用原有连接');
+  expectAgentSteps(result.stdout);
   expect(result.calls).toContain('"source=' + snapshot + '",target=/input,readonly');
   expect(result.calls).toContain(' restore /snapshot ');
   expect(compose().services.prism.ports).toEqual(['127.0.0.1:18443:443']);
@@ -432,6 +534,8 @@ test.each([
   expect(compose()['x-prism']).toMatchObject({ mode: 'proxy', origin: 'https://prism.test:8443', mcp: 'true' });
   expect(compose().services.prism.environment.PRISM_SERVER_PORT).toBe('19889');
   expect(result.calls.includes('owner.js setup')).toBe(reload === 'y' && !fault);
+  if (reload === 'y' && !fault) expectAgentSteps(result.stdout);
+  else expect(result.stdout).not.toContain('复制接入指令');
 });
 
 test('two homes sharing one daemon cannot silently reuse volumes', { timeout: 15_000 }, () => {

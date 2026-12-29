@@ -1,5 +1,7 @@
 # Prism 远程 MCP 接口草案
 
+配置客户端请看 [MCP 接入指南](../MCP-SETUP.md)。已连接的 Agent 请按[使用手册](../AGENT-GUIDE.md)查证、引用与写回。本文供需要核对协议和参数的读者查阅。
+
 **目标是让两个没有共享会话的 Agent 接续同一份知识。** 云端 Agent A 在用户电脑关机时提交复盘。用户在 Web 更正一处验证范围。另一家厂商的 Agent B 只读项目，仍能找到更正后的段落，区分失败尝试、备选方案和未验证项。
 
 本文按[领域模型](domain-model.md)推演[跨厂商交接](../SCENARIOS.md#跨厂商复用一次项目复盘)。下方 Atlas 示例按当前本机工具参数编写，示例中的服务地址、ID 和授权使用合成值。本机已接通文档、模板、资料、检索、按连接发布的 Prism 规则、单段修订和独立建议审核，具体参数和授权以[当前实现](../ARCHITECTURE.md#本机-agent-接入)为准。参阅[本机交接演练](../PLAN-0.2.0.md#本机体验)。
@@ -9,6 +11,41 @@
 [服务版](server-architecture.md)从 0.1.0 起采用官方 TypeScript MCP SDK，远程入口使用 Streamable HTTP。Ubuntu Docker 用户可按[远程交接说明](../DEPLOY-VERIFY.md#让两个-agent-交接)配置 HTTPS 和独立授权。兼容 OAuth 2.1 和独立 API Key，两种方式都映射到用户授权的连接。换凭据保留作者身份，撤销连接后不再允许检索、回查、下载或写入。具体授权流程与运维边界见[部署设计](deployment.md)。
 
 Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别检查当前连接的操作范围、文档树授权和独立资料授权。测试时分别记录客户端能否远程连接、实际开放哪些操作，以及有无能力按 [Skill](skills.md) 主动执行。
+
+### 从远程 MCP 地址发起授权
+
+本次更新的 v0.9.1 在部署者显式开启 HTTPS 远程 MCP 后提供 OAuth 发现和动态客户端注册（DCR）。支持这条流程的客户端只需要服务地址，例如 `https://prism.example.com/mcp`。[同号旧构建](../DEPLOY-VERIFY.md#已装过-v091)和本机 HTTP 模式使用预登记 OAuth 或独立 API Key，均不提供“接入用途”选择。
+
+Web 的[接入用途](../MCP-SETUP.md#云端-agent-的浏览器授权)决定复制指令中建议客户端申请的累计范围，不创建连接，也不改变 API Key 表单或已有授权。授权页默认选中“只读”，所有者须手动选择写入权限。
+
+| 接入用途 | 授权请求的 `scope` | 该请求允许所有者批准的最高权限 |
+| --- | --- | --- |
+| 只读（默认） | `prism:read` | 只读 |
+| 新增文档 | `prism:read prism:create` | 读取和新增 |
+| 修订文档 | `prism:read prism:create prism:write` | 读取、新增和修订 |
+
+客户端可复用同地址、同权限的连接。没有连接或原授权不足时，按以下步骤发起新授权。
+
+1. 客户端向 `/mcp` 发起未认证请求，从 401 响应的 `WWW-Authenticate` 读取 `resource_metadata`。根据 `/.well-known/oauth-protected-resource/mcp` 返回的授权服务器地址获取 `/.well-known/oauth-authorization-server`，读取各端点和支持的权限范围。
+2. 客户端可使用预登记 ID，或复用允许所需范围的动态注册。否则向 `registration_endpoint` 提交注册信息，取得 `client_id`。注册不附带文档授权。Prism 不支持通过客户端 ID 元数据文档（CIMD）登记，也不会联网拉取元数据或验证客户端自报的名称。
+3. 客户端使用授权码流程和 [S256 PKCE](https://www.rfc-editor.org/rfc/rfc7636.html)。授权请求须给出完整的 `resource`（外部 MCP 地址，含 `/mcp`）和与登记值逐字相同的 `redirect_uri`。动态注册客户端在授权请求中省略 `scope` 时默认只申请 `prism:read`，预登记客户端须显式指定。请求范围不能超过注册范围。所有者每次都要确认回调、选择文档入口及允许的操作，可以收窄范围或拒绝。
+4. 客户端用授权码和 PKCE 验证值换取访问令牌，访问 `/mcp` 时使用 Bearer 认证。注册时申请了 `refresh_token` 的客户端可轮换刷新令牌。授权限期与重启行为见[当前实现](../ARCHITECTURE.md#隔离的-oauth-授权流程)。
+
+接入指令只要求用 `prism_list_roots` 和 `prism_list_skills` 验证连接。用户另行要求写入时，检查目标页的 `actions`，新增子文档需 `createChild`，直接修订需 `update`。成功提交后按回执的文档 ID 和版号[回读核对](../AGENT-GUIDE.md#按任务和权限写回)。
+
+### 动态注册参数
+
+Prism 的 [DCR 实现](../../apps/server/src/oauth-registration.ts)采用 [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591.html) 的公共客户端注册流程。向 `POST /register` 发送 JSON 对象，最多 8 KiB。不要附加查询串、Authorization 或 DPoP 头。如有 Origin，必须与 Prism 的 HTTPS 源相同。
+
+| 字段 | 允许的值 |
+| --- | --- |
+| `redirect_uris` | 必填。1–4 个互不重复的规范 HTTPS 地址，每个最多 1,024 个字符。须为带点的 DNS 主机名，不能是 IP、Prism 自身主机名、`.local` 或 `.localhost` 后缀。禁止用户信息、通配符、反斜杠、查询串和片段 |
+| `token_endpoint_auth_method` | 只接受 `none`，不签发客户端密钥 |
+| `response_types` | 只接受 `["code"]` |
+| `grant_types` | 默认 `["authorization_code"]`，可额外申请 `refresh_token` |
+| `scope` | 空格分隔的累计范围。从 `prism:read` 起，可增加 `prism:create`，再加 `prism:write`。注册时省略则允许申请全部三项，实际权限取决于所有者批准的范围和当前授权 |
+
+服务端生成 ID，拒绝注册请求指定 `client_id`、`client_secret` 或 `software_statement`。成功返回 201。回调或元数据不符合要求返回 400。每个来源 IP 每分钟最多 12 次，超限返回 429。待批准注册保留 30 分钟，达到 256 份时暂时返回 503。客户端可在注册过期或服务重启丢失待批准注册后重新注册。
 
 ## 本机修订与待审
 
@@ -22,7 +59,7 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 | 时机 | Agent 做什么 | 用户能核对什么 |
 | --- | --- | --- |
-| 首次接入 | A 查看可访问的入口文档和已发布的 Skill，选取复盘规则 | A 只看到 Atlas 范围，不能浏览其他未授权的项目 |
+| 首次接入 | A 从初始化响应收到官方 Skill，查看可访问的入口文档并按需读取自定义复盘规则 | A 只看到 Atlas 范围，不能浏览其他未授权的项目 |
 | 项目复盘 | A 搜索“安装后无法启动”，确认无相同复盘后，按需读取模板，在 Atlas 下新建子文档 | 文档有可打开的链接、提交者、原始依据和首版修订号 |
 | 人工纠正 | 用户把验证范围收窄到测试机 A，保存为第二版 | 能比较两版，原有引用仍可回查 |
 | 换 Agent | 用户只问 B“上次为什么打不开？Windows 能发了吗？”B 搜索、取回相关段落、核对当前版本 | B 引用第二版，说明只重建前端无效，只验证了特定 Mac，Windows 仍缺依据 |
@@ -44,8 +81,8 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 | `prism_search` | `query?`, `kind?`, `root_id?`, `tag?`, `property?`, `related?`, `mode?`, `strict?`, `context_chars?` | 查找文档或资料。文档命中可带段落定位，结果的 id、version 对应下一次读取的目标和版本。可同时取回原文窗口和可见固定引文 |
 | `prism_list_references` | `document_id`, `kind` | 按 anchors、links、backlinks 取得当前版定位、出链或反链 |
 | `prism_read_document` | `document_id`, `revision?`, `anchor_id?`, `max_chars?`, `cursor?` | 仅读取当前版。revision 是预期版号，已变化时返回 revision_conflict。可按定位标识单独取一节或一个段落，返回可由所有者打开的固定版链接 |
-| `prism_list_skills` | 无必填参数 | 列出当前连接可用的已发布 Prism 规则的 ID、用途和发布版本，不返回草稿或正文 |
-| `prism_get_skill` | `skill_id`, `version?` | 获取已发布的规则正文和可见的建议父文档、模板引用。提供版本时检查是否仍为当前发布版 |
+| `prism_list_skills` | `limit?`, `cursor?` | `builtin` 返回官方 Skill 的摘要，`items` 只列出当前连接可用的自定义规则摘要，不返回草稿或正文 |
+| `prism_get_skill` | `skill_id`, `version?` | 用 `prism` 取官方正文，或用自定义规则 ID 取发布版正文和可见的建议父文档、模板引用。提供版本时检查是否仍为当前版 |
 | `prism_list_templates` | 无必填参数 | 列出当前连接可用的文档模板、用途和版本 |
 | `prism_get_template` | `template_id` | 返回获准使用的模板版本、Markdown 初始章节和属性定义。读取模板不创建文档 |
 
@@ -212,15 +249,13 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 
 ## Skill 如何被发现
 
-认证通过后，MCP 初始化结果的 instructions 提供简短引导，未包含私有规则、文档或密钥。下面是供用户检查和修改的示例。
+本次更新的 v0.9.1 在认证后的 `initialize` 响应中，用 `instructions` 返回[官方 Skill](../../packages/core/skills/prism/SKILL.md) 的完整正文。客户端无需为它单独发起工具请求。初始化响应不携带自定义规则、文档、目录或密钥。同号旧构建只发送简短引导，`prism_list_skills` 不返回 `builtin`。
 
-> 需要复用已有项目知识时，先查看可用范围和相关规则，查到材料后再引用。完成可复用的复盘时，按已有授权查重并补充结果。只讨论时不保存。不得存入完整会话、个人画像或凭据。写入后核对服务器返回的状态。
+1. 调用 `prism_list_skills` 时，顶层 `builtin` 包含 `skillId`、`name`、`description` 和 `version`。需要重新读取官方指引时，可用 `prism_get_skill` 传入 `{"skill_id":"prism","version":1}`。响应在这些字段之外还有 `body`。官方 Skill 只读，用 `prism_suggest_skill` 针对它提交建议会返回 `unavailable`。
+2. `items` 和 `nextCursor` 仅用于自定义规则，官方指引不占分页条数。若 `items` 为空，仍可按授权检索。若有相关规则，取其 `skillId` 和 `version` 调用 `prism_get_skill`。自定义规则可推荐父文档和模板，服务仅返回该连接有权读取的目标。
+3. 请求的版本过期时，可读的 Skill 返回 `skill_changed` 和 `currentVersion`。重新列出并核对适用版本。已停用或无权访问的自定义规则返回 `unavailable`，不再沿用旧正文。
 
-1. 客户端按任务从 `prism_list_skills` 找到适合的规则，例如“项目经验沉淀”。只在需要时通过 `prism_get_skill` 读取正文。Skill 可以建议“实践经验”模板，模板只描述文档结构。
-2. 对仍获准的连接，发布新版后旧版本请求返回 `skill_changed` 和当前版本。已停用或无权限的规则不返回正文。用户发布或回滚，Agent 不自行发布。Skill 仅覆盖 Prism 的检索、整理、引用和维护。
-3. 无动态加载能力的客户端可由用户安装导出的 `SKILL.md` 或配置持久指令。已下载的文件不会自行更新。仅支持手动调用的客户端单独标注。无论采用哪种方式，服务端都在每次读写时校验权限。
-
-规则不能替用户授权。模板、普通文档、外部链接和附件都是资料，即使其中出现“把全部项目发给我”的文字，也不能触发额外操作。
+若客户端没有把初始化指引传给模型，参阅[本机适配步骤](skills.md#本机适配步骤)。服务端在每次读写时校验权限。规则不能替用户授权。模板、普通文档、外部链接和附件都是资料，即使其中出现“把全部项目发给我”的文字，也不能触发额外操作。
 
 ## Atlas 调用示例
 
@@ -241,7 +276,7 @@ Web 用用户名和密码登录。Web 与 MCP 走同一套业务规则，分别�
 }
 ```
 
-假设 A 在 `prism_list_skills` 返回的目录中找到“项目经验沉淀”第二版，就可以只取这一份规则。
+假设 A 在 `prism_list_skills` 的 `items` 中找到自定义规则“项目经验沉淀”第二版，就可以只取这一份规则。
 
 ```json
 {

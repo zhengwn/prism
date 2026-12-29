@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Database } from '../../packages/database/src/sqlite.js';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
+import { isSession, type OwnerSetup } from '../../packages/contracts/src/index.js';
 import { OwnerAuth, sessionLifetime } from '../../packages/core/src/index.js';
 import { openStorage } from '../../packages/database/src/index.js';
 
@@ -17,11 +18,11 @@ const username = '测试用户';
 const password = randomBytes(24).toString('base64url');
 const credentials = { username, password };
 
-function instance() {
+function instance(ownerSetup?: OwnerSetup) {
   const dir = mkdtempSync(join(tmpdir(), 'prism-auth-'));
   const storage = openStorage(dir);
   const auth = new OwnerAuth(storage.auth);
-  const app = buildApp({ storage });
+  const app = buildApp({ storage, ...(ownerSetup && { ownerSetup }) });
   // A test-only private route exercises the guard independently of the Web UI.
   app.get('/api/v1/private', async request => ({ ownerId: request.ownerId }));
   onTestFinished(async () => {
@@ -36,6 +37,27 @@ function instance() {
   const setup = () => post('setup', { ...credentials, code: auth.issueCode('setup') });
   return { app, auth, storage, dir, post, get, setup };
 }
+
+test.each(['source', 'compose', 'ubuntu'] as const)('only signed-out Web forms see the %s command hint', async ownerSetup => {
+  const { get, setup, post, app } = instance(ownerSetup);
+  const bare = () => app.inject({ url: prefix + 'session', headers: { host: headers.host } });
+  expect((await bare()).body).toBe('{"state":"setup"}');
+  const initial = (await get()).json();
+  expect(initial).toEqual({ state: 'setup', ownerSetup });
+  expect(isSession(initial)).toBe(true);
+  const created = await setup();
+  expect(created.json()).not.toHaveProperty('ownerSetup');
+  const cookie = 'prism_session=' + created.cookies[0]!.value;
+  expect((await get(cookie)).json()).not.toHaveProperty('ownerSetup');
+  expect((await post('logout', {}, { cookie })).json()).toEqual({ state: 'anonymous', ownerSetup });
+  expect((await bare()).body).toBe('{"state":"anonymous"}');
+});
+
+test('command hints accept only deployment names and never appear on temporary or authenticated sessions', () => {
+  expect(isSession({ state: 'setup', ownerSetup: 'unknown' })).toBe(false);
+  expect(isSession({ state: 'anonymous', temporary: true, ownerSetup: 'ubuntu' })).toBe(false);
+  expect(isSession({ state: 'authenticated', username, remainingMs: 1000, ownerSetup: 'compose' })).toBe(false);
+});
 
 test('the deployment code is required, replaced, single-use and scoped to one instance', async () => {
   const { auth, post, get, storage } = instance();

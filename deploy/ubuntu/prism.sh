@@ -136,6 +136,32 @@ probe() {
     esac
     curl -q -sS --noproxy '*' --connect-timeout 3 --max-time 8 "$@"
 }
+oauth_discovery() (
+    # Check the same discovery chain as an unconfigured client. No registration
+    # is submitted and no client ID or callback is needed for a health check.
+    resource_url=$origin/.well-known/oauth-protected-resource/mcp
+    printf '%s\n' "$1" | grep -i '^www-authenticate:[[:space:]]*Bearer ' |
+        grep -Fq "resource_metadata=\"$resource_url\"" ||
+        fail 'MCP 未返回当前服务的 OAuth 发现地址，请检查反向代理。'
+    resource=$(probe -f -w '|%{http_code}' "$resource_url") || fail 'OAuth 资源发现检查失败。'
+    server=$(probe -f -w '|%{http_code}' "$origin/.well-known/oauth-authorization-server") ||
+        fail 'OAuth 授权服务发现检查失败。'
+    [ "${resource##*|}" = 200 ] && [ "${server##*|}" = 200 ] || fail 'OAuth 发现入口应直接返回 200。'
+    # Parse JSON with the bundled runtime, without requiring jq or Node on the host.
+    printf '%s\000%s' "${resource%|200}" "${server%|200}" | compose exec -T prism node -e '
+        try {
+            const [resource, server] = require("node:fs").readFileSync(0, "utf8").split("\0").map(value => JSON.parse(value));
+            const origin = process.argv[1];
+            if (resource.resource !== origin + "/mcp" || !Array.isArray(resource.authorization_servers)
+                || resource.authorization_servers.length !== 1 || resource.authorization_servers[0] !== origin
+                || server.issuer !== origin || server.registration_endpoint !== origin + "/register"
+                || server.authorization_endpoint !== origin + "/auth" || server.token_endpoint !== origin + "/token"
+                || !Array.isArray(server.code_challenge_methods_supported)
+                || !server.code_challenge_methods_supported.includes("S256")) process.exit(1);
+        } catch { process.exit(1); }
+    ' "$origin" || fail 'OAuth 发现或自动注册入口不匹配，请核对镜像及代理配置。'
+    printf 'OAuth 发现通过，已公布自动注册入口。\n'
+)
 doctor() {
     ready
     origin=$(setting origin)
@@ -156,20 +182,15 @@ doctor() {
         [ "${#route}" = 32 ] && printf '%s\n' "$result" | tr -d '\r' | grep -iFxq "X-Prism-Gateway: $route" ||
             fail 'HTTPS 入口未指向当前网关配置。请重新导出、安装并重载代理配置。'
     fi
-    code=$(probe -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$origin/mcp")
+    response=$(probe -D - -o /dev/null -w '|%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$origin/mcp")
+    code=${response##*|}
     if [ "$(setting mcp)" = true ]; then
         [ "$code" = 401 ] || fail "MCP 匿名请求应拒绝并返回 401，实际为 $code。"
         printf 'MCP 入口 %s/mcp（未授权请求返回 401）\n' "$origin"
+        oauth_discovery "$response"
     else
         [ "$code" = 404 ] || fail '未启用的 MCP 入口应返回 404。'
         printf 'MCP 已关闭。\n'
-    fi
-    if [ "$(setting oauth)" = true ]; then
-        probe -f "$origin/.well-known/oauth-protected-resource/mcp" | grep -Fq "\"resource\":\"$origin/mcp\"" ||
-            fail 'OAuth 资源发现检查失败。'
-        probe -f "$origin/.well-known/oauth-authorization-server" | grep -Fq "\"issuer\":\"$origin\"" ||
-            fail 'OAuth 授权服务发现检查失败。'
-        printf 'OAuth 发现通过。\n'
     fi
     printf 'Web 入口 %s\n' "$origin"
 }
@@ -347,7 +368,14 @@ start() {
     compose up -d --wait --wait-timeout 150
     printf '安装目录 %s\n' "$PWD"
     if [ "$(setting mode)" = proxy ]; then
-        printf '请在宿主机接入 HTTPS 代理，运行 sh prism.sh proxy-config nginx 或 sh prism.sh proxy-config caddy。\n接入后运行 sh prism.sh doctor，首次使用再执行 sh prism.sh setup。\n'
+        printf '请在宿主机接入 HTTPS 代理，运行 sh prism.sh proxy-config nginx 或 sh prism.sh proxy-config caddy。\n'
+        if [ -t 1 ] && [ -t 2 ]; then
+            printf '%s\n' '导出文件含代理凭据，请私下配置。重载代理并运行 sh prism.sh doctor。' \
+                "检查通过后，用浏览器打开 $(setting origin)。已有所有者请用原账号登录。" \
+                '尚未创建所有者时，在安装目录的私有终端运行 sh prism.sh setup，将一次性码填入 Web。'
+        else
+            printf '接入后运行 sh prism.sh doctor，首次使用再执行 sh prism.sh setup。\n'
+        fi
         return
     fi
     origin=$(setting origin)
@@ -362,7 +390,7 @@ start() {
     case "$session" in
         *'"state":"setup"'*)
             if [ "$first" = 1 ] && [ -t 1 ] && [ -t 2 ]; then
-                printf '首次设置码仅限本人使用，10 分钟内有效。\n'
+                printf '首次设置码仅限本人使用，10 分钟内有效。在 Web 填入“一次性码”，设置用户名和密码，点“创建账户并登录”。\n'
                 setup
             else printf '请在安装目录的私有终端运行 sh prism.sh setup 获取设置码。\n'; fi ;;
         *'"state":"anonymous"'*) printf '请使用现有所有者账号登录。\n' ;;

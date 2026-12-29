@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, onTestFinished, test } from 'vitest';
 import { buildApp } from '../../apps/server/src/app.js';
 import type {
@@ -12,6 +13,7 @@ const list = 'prism_list_skills';
 const get = 'prism_get_skill';
 const suggest = 'prism_suggest_skill';
 const unavailable = { code: 'unavailable' };
+const builtin = { skillId: 'prism', version: 1, name: 'prism', description: expect.any(String) };
 const rule: SkillContent = {
   name: '项目复盘', description: '按症状查找已有结论', body: '先查重，按授权写入复盘。完成后回读确认修订号。',
 };
@@ -22,6 +24,7 @@ function publish(agents: IssuedKey[], baseVersion = 0, changes: Partial<SkillCon
 }
 
 type Directory = {
+  builtin: { skillId: string; version: number; name: string; description: string };
   items: { skillId: string; version: number; name: string; description: string }[];
   nextCursor: string | null;
 };
@@ -87,6 +90,55 @@ async function fixture() {
   return { owner, agents, docs, root, page, issue, read, write, correct, save, detail, rpc, exchange, call };
 }
 
+test('an authenticated connection gets the same built-in guide as the owner download without publishing anything', async () => {
+  const { issue, read, exchange, call, save, owner, agents, rpc, write, root } = await fixture();
+  const reader = issue('read');
+  const writer = issue('write');
+  const url = path + '/prism/export?release=';
+  const file = readFileSync('packages/core/skills/prism/SKILL.md', 'utf8').replaceAll('\r\n', '\n');
+  const download = await read(url + '1');
+  expect(download.statusCode).toBe(200);
+  expect(download.body).toBe(file);
+  expect(download.headers['content-disposition']).toBe('attachment; filename="SKILL.md"');
+  expect((await read(url + '1', { cookie: '' })).statusCode).toBe(401);
+  expect((await read(path)).json()).toEqual({ items: [], next: null });
+  const directory = await call<Directory>(reader, list);
+  expect(directory).toEqual({ builtin, items: [], nextCursor: null });
+  const args = { skill_id: directory.builtin.skillId, version: directory.builtin.version };
+  const guide = await call<SkillContent>(reader, get, args);
+  expect(guide).toEqual({ ...directory.builtin, body: expect.any(String) });
+  expect(file).toBe(['---', 'name: prism', 'description: ' + guide.description, '---', '', guide.body, ''].join('\n'));
+  const init = async (client: IssuedKey) => (await exchange<{ instructions: string }>(client, 'initialize', {
+    protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'reader', version: '1' },
+  })).result?.instructions;
+  expect(await init(reader)).toBe(guide.body);
+  expect(await call(writer, get, { skill_id: 'prism' })).toEqual(guide);
+  const changed = { code: 'skill_changed', currentVersion: 1 };
+  expect(await call(reader, get, { ...args, version: 2 }, true)).toEqual(changed);
+  const stale = await read(url + '2');
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json()).toEqual({ error: changed.code, currentVersion: 1 });
+  expect((await write(publish([writer], 1), '/prism')).statusCode).toBe(404);
+  expect(await call(writer, suggest, { ...args, request_id: randomUUID(), text: '更新' }, true)).toEqual(unavailable);
+
+  // Names are not identities. Publishing an identically named rule must not alter initialization.
+  const custom = await save(publish([reader], 0, { name: 'prism', parentId: root.id }));
+  expect(await init(reader)).toBe(guide.body);
+  expect(await init(writer)).toBe(guide.body);
+  expect(await call(reader, list)).toEqual({
+    builtin, items: [{ skillId: custom.id, name: 'prism', description: rule.description, version: 1 }], nextCursor: null,
+  });
+  expect(await call(reader, get, { skill_id: custom.id })).toMatchObject({ body: rule.body, parentId: root.id });
+  expect(await call(writer, get, { skill_id: custom.id }, true)).toEqual(unavailable);
+  expect(await call(reader, get, args)).toEqual(guide);
+  agents.revoke(owner, reader.connection.id);
+  for (const name of [list, get]) {
+    const denied = await rpc(reader, 'tools/call', { name, arguments: name === list ? {} : args });
+    expect(denied.statusCode).toBe(401);
+  }
+  expect((await rpc(reader, 'initialize')).statusCode).toBe(401);
+});
+
 test('only the signed-in owner can manage rules and private drafts cannot be read, suggested against or exported', async () => {
   const { owner, agents, issue, read, write, save, detail, call } = await fixture();
   const writer = issue('write');
@@ -106,7 +158,7 @@ test('only the signed-in owner can manage rules and private drafts cannot be rea
   expect((await write({ ...draft, name: '不同请求' })).statusCode).toBe(409);
   expect((await detail(item.id)).versions).toHaveLength(1);
   expect((await read(url + '/export?release=1')).statusCode).toBe(404);
-  expect(await call(writer, list)).toEqual({ items: [], nextCursor: null });
+  expect(await call(writer, list)).toEqual({ builtin, items: [], nextCursor: null });
   expect(await call(writer, get, { skill_id: item.id, version: 1 }, true)).toEqual(unavailable);
   expect(await call(writer, suggest, {
     skill_id: item.id, version: 1, request_id: randomUUID(), text: '尝试建议',
@@ -142,7 +194,7 @@ test('the latest draft stays private and exports carry only the current release 
   expect((await detail(first.id)).versions.map(item => item.version)).toEqual([3, 2, 1]);
   expect(await call(reader, get, { skill_id: first.id, version: 1 })).toEqual({ skillId: first.id, version: 1, ...rule });
   expect(await call(reader, list)).toEqual({
-    items: [{ skillId: first.id, version: 1, name: rule.name, description: rule.description }], nextCursor: null,
+    builtin, items: [{ skillId: first.id, version: 1, name: rule.name, description: rule.description }], nextCursor: null,
   });
   const download = path + '/' + first.id + '/export?release=1';
   const file = await read(download);
@@ -173,11 +225,13 @@ test('pagination excludes unshared rules and rollback explicitly replaces the re
   const hidden = await save(publish([b], 0, { name: '个人规则' }));
   const second = await save(publish([a], 0, { name: '复核规则' }));
   const later = issue('create');
-  expect(await call(later, list)).toEqual({ items: [], nextCursor: null });
+  expect(await call(later, list)).toEqual({ builtin, items: [], nextCursor: null });
   const page = await call<Directory>(a, list, { limit: 1 });
   expect(page.items).toHaveLength(1);
   expect(page.nextCursor).toEqual(page.items[0]!.skillId);
   const last = await call<Directory>(a, list, { limit: 1, cursor: page.nextCursor });
+  expect(page.builtin).toEqual(builtin);
+  expect(last.builtin).toEqual(page.builtin);
   expect(last.nextCursor).toBeNull();
   expect([...page.items, ...last.items].map(item => item.skillId).sort()).toEqual([first.id, second.id].sort());
   expect(await call(a, list, { cursor: hidden.id }, true)).toEqual(unavailable);
@@ -193,6 +247,7 @@ test('pagination excludes unshared rules and rollback explicitly replaces the re
   expect(await call(a, get, { skill_id: first.id, version: 1 }, true)).toEqual(unavailable);
   expect(await call(b, get, { skill_id: first.id })).toEqual({ ...rule, skillId: first.id, version: 3 });
   await save({ action: 'disable', baseVersion: 3, requestId: randomUUID() }, first.id);
+  expect(await call(b, get, { skill_id: 'prism' })).toMatchObject(builtin);
   expect(await call(b, get, { skill_id: first.id, version: 3 }, true)).toEqual(unavailable);
   expect((await read(path + '/' + first.id + '/export?release=3')).statusCode).toBe(404);
 });

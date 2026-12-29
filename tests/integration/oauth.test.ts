@@ -230,6 +230,8 @@ test('owner can narrow scope, reauthorization needs consent and revocation close
   const { authorize, exchange, refresh, agents, owner, root, mcp, form, post } = await fixture();
   const a: Tokens = await (await exchange(await authorize('read'))).json();
   expect(a.scope).toBe(read);
+  const guide = () => mcp(a.access_token, 'prism_get_skill', { skill_id: 'prism' });
+  expect(await (await guide()).text()).toContain('prism_search');
   const first = agents.list(owner)[0]!;
   const b: Tokens = await (await exchange(await authorize('create'))).json();
   expect(b.scope).toBe('prism:read prism:create');
@@ -239,6 +241,7 @@ test('owner can narrow scope, reauthorization needs consent and revocation close
   expect((await post('/api/v1/agents/' + first.id + '/revoke', {})).status).toBe(200);
   expect((await refresh(a.refresh_token)).status).toBe(400);
   expect((await mcp(a.access_token)).status).toBe(401);
+  expect((await guide()).status).toBe(401);
   expect((await mcp(b.access_token)).status).toBe(200);
   expect((await form('/token/revocation', { token: b.refresh_token })).status).toBe(200);
   expect((await mcp(b.access_token)).status).toBe(401);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { errors, type Adapter, type AdapterFactory, type AdapterPayload, type Provider } from 'oidc-provider';
 import { AgentError, oauthDigest, type AgentSession } from '@prism/core';
 import type { OAuthStore } from '@prism/database';
+import { CloudClients } from './oauth-registration.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -50,7 +51,7 @@ const tokenKey = (model: 'AccessToken' | 'RefreshToken', value: string) => diges
 
 // In opaque format jti IS the bearer credential. Only reconstruct it from the
 // presented token on a successful lookup. Do not serialize arbitrary SDK fields.
-function encode(model: Model, value: AdapterPayload) {
+function encode(model: Model, value: AdapterPayload, cloud: CloudClients | undefined) {
   const { kind, clientId, accountId, iat, exp, grantId, scope, gty } = value;
   if (kind !== model || !clientId || !accountId || !exp || !Number.isSafeInteger(exp) || exp <= now()
       || value.expiresWithSession || value.jkt || value['x5t#S256'] || value.attestationJkt) {
@@ -59,7 +60,9 @@ function encode(model: Model, value: AdapterPayload) {
   const base = { kind, clientId, accountId, iat, exp };
   if (model === 'Grant') {
     const { resources, rejected } = value as AdapterPayload & { resources?: unknown; rejected?: unknown };
-    return { data: JSON.stringify({ ...base, resources, rejected }), clientId, exp };
+    const registration = cloud?.get(clientId);
+    return { data: JSON.stringify({ ...base, resources, rejected, registration }), clientId, exp,
+      namespace: registration && cloud?.grantNamespace(clientId, registration) };
   }
   if (!grantId || !scope) throw new errors.InvalidGrant();
   const binding = model === 'AccessToken' ? { aud: value.aud }
@@ -79,8 +82,13 @@ export function oauthAdapter(store: OAuthStore, origin: string, clients: Readonl
     }
   }
   store.prune(now());
+  const cloud = origin.startsWith('https://') ? new CloudClients(origin, registrations, store) : undefined;
   let nextPrune = now() + 60;
   const adapter: AdapterFactory = model => {
+    if (model === 'Client' && cloud) return {
+      ...transient(revoke),
+      async find(id) { return cloud.find(id); },
+    };
     if (model !== 'Grant' && model !== 'AccessToken' && model !== 'RefreshToken') return transient(revoke);
     const key = (clientId: string, id: string) => model === 'Grant'
       ? grantKey(clientId, id) : tokenKey(model, id);
@@ -98,8 +106,9 @@ export function oauthAdapter(store: OAuthStore, origin: string, clients: Readonl
     }
     return {
       async upsert(id, payload) {
-        const { data, clientId, exp } = encode(model, payload);
-        const namespace = registrations.get(clientId);
+        const record = encode(model, payload, cloud);
+        const { data, clientId, exp } = record;
+        const namespace = record.namespace ?? registrations.get(clientId);
         if (!namespace) throw new errors.InvalidGrant();
         if (now() >= nextPrune) {
           store.prune(now());
@@ -162,5 +171,5 @@ export function oauthAdapter(store: OAuthStore, origin: string, clients: Readonl
       },
     };
   }
-  return { adapter, bind };
+  return { adapter, bind, cloud };
 }

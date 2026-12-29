@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, Plus, ScrollText } from 'lucide-react';
-import type { SkillSummary } from '@prism/contracts';
+import { officialSkill, type SkillSummary } from '@prism/contracts';
 import { useItem, useList } from './useSkillData';
 import { agentLabel } from '@/agents/identity';
 import { useLanguage } from '@/hooks/useLanguage';
@@ -25,13 +25,21 @@ function Catalog({ expired }: Session) {
       <h1 className="text-3xl font-bold tracking-tight text-ink">{t('skills.title')}</h1>
       <a className="primary" href="#skills/new"><Plus size={16} />{t('skills.new')}</a>
     </div>
-    <p className="mb-5 text-sm leading-6 text-muted">{t('skills.intro')}</p>
-    <details className="mb-6 rounded-xl bg-sidebar px-4 py-3 text-sm leading-6">
-      <summary className="cursor-pointer font-medium text-ink">{t('skills.guide')}</summary>
-      <ul className="mt-3 list-disc space-y-1 pl-4 wrap-anywhere">
-        {['dynamic', 'local', 'hook', 'manual'].map(key => <li key={key}>{t('skills.' + key)}</li>)}
-      </ul>
-    </details>
+    <section aria-labelledby="official-skill" className="mb-6 space-y-2 rounded-xl bg-sidebar px-4 py-3 text-sm leading-6">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id="official-skill" className="font-semibold text-ink">{t('skills.official')}</h2>
+        <span className="mr-auto text-xs text-muted">{t('skills.builtIn', { version: officialSkill.version })}</span>
+        <Export id={officialSkill.skillId} release={officialSkill.version} expired={expired} />
+      </div>
+      <p>{t('skills.officialIntro')}</p>
+      <details>
+        <summary className="cursor-pointer font-medium text-ink">{t('skills.guide')}</summary>
+        <ul className="mt-3 list-disc space-y-1 pl-4 wrap-anywhere">
+          {['dynamic', 'local', 'hook', 'manual'].map(key => <li key={key}>{t('skills.' + key)}</li>)}
+        </ul>
+      </details>
+    </section>
+    <p className="mb-4 text-sm leading-6 text-muted">{t('skills.intro')}</p>
     {list.items?.length === 0 && <div className="rounded-xl border border-line p-8 text-center">
       <ScrollText className="mx-auto mb-3 text-accent" />
       <h2 className="font-semibold text-ink">{t('skills.empty')}</h2>
@@ -54,7 +62,7 @@ function Catalog({ expired }: Session) {
   </>;
 }
 
-function Export({ item, expired, refresh }: Session & { item: SkillSummary; refresh: () => void }) {
+function Export({ id, release, expired, refresh }: Session & { id: string; release: number; refresh?: () => void }) {
   const { t } = useLanguage();
   const pending = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<'idle' | 'busy' | 'changed' | 'failed'>('idle');
@@ -65,7 +73,7 @@ function Export({ item, expired, refresh }: Session & { item: SkillSummary; refr
     pending.current = controller;
     setStatus('busy');
     try {
-      await downloadSkill(item.id, item.release, controller.signal);
+      await downloadSkill(id, release, controller.signal);
       setStatus('idle');
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -78,10 +86,14 @@ function Export({ item, expired, refresh }: Session & { item: SkillSummary; refr
   }
   return <>
     {status !== 'changed' && <button className="inline-flex items-center gap-1.5 text-accent hover:underline disabled:opacity-60"
-      disabled={status === 'busy'} onClick={() => void download()}><Download size={15} />{t('skills.download')}</button>}
+      disabled={status === 'busy'} onClick={() => void download()}><Download size={15} />
+      {id === officialSkill.skillId ? t('skills.downloadOfficial') : t('skills.download')}
+    </button>}
     {status === 'failed' && <p role="alert" className="text-warning">{t('skills.exportFailed')}</p>}
-    {status === 'changed' && <p role="alert" className="text-warning">{t('skills.changed')}{' '}
-      <button className="underline" onClick={refresh}>{t('skills.reload')}</button>
+    {status === 'changed' && <p role="alert" className="text-warning">
+      {refresh ? <>{t('skills.changed')}{' '}
+        <button className="underline" onClick={refresh}>{t('skills.reload')}</button>
+      </> : t('skills.officialChanged')}
     </p>}
   </>;
 }
@@ -115,7 +127,7 @@ function Detail({ id, version, open, expired, onDirty }: DetailProps) {
         {active && <>
           <bdi className="mr-auto font-medium wrap-anywhere">{active.name}</bdi>
           {!live && <button className="text-accent hover:underline" onClick={() => open(active.version)}>{t('skills.viewLive')}</button>}
-          <Export item={active} expired={expired} refresh={() => open()} />
+          <Export id={active.id} release={active.release} expired={expired} refresh={() => open()} />
         </>}
       </div>
       {active && <p className="text-xs leading-5 text-muted">{t('skills.static')}</p>}

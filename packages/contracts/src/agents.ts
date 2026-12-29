@@ -27,6 +27,6 @@ export type AgentScope = {
   templates: { id: string; name: string; version: number }[];
   skills: { id: string; name: string; release: number }[];
 };
-export type OAuthPrompt = { clientId: string; redirectUri: string; maxAccess: AgentAccess };
+export type OAuthPrompt = { clientId: string; redirectUri: string; maxAccess: AgentAccess; dynamic?: true };
 export type OAuthDecision = { approve: false } | { approve: true; rootId: string; name: string; access: AgentAccess };
 export type OAuthRedirect = { redirect: string };

@@ -49,6 +49,7 @@ const backend = storage.documents.delivery.target() ? s3FromEnv(process.env) : u
 let exportsJob: ReturnType<typeof startExports> | undefined;
 let maintenanceJob: ReturnType<typeof startMaintenance> | undefined;
 const app = buildApp({
+  ownerSetup: !container ? 'source' : process.env.PRISM_UBUNTU_INSTALLER === '1' ? 'ubuntu' : 'compose',
   maintenanceStatus: () => maintenanceJob?.status() ?? maintenanceStatus(maintenance),
   ...(process.env.PRISM_EXPORT_DIR !== undefined && { exportStatus: () => exportsJob!.status() }),
   backend, embedding, vite, containerWebPort: webPort,

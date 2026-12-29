@@ -80,6 +80,8 @@ test('the persistent entry point defaults to loopback without MCP or data downlo
   await run(local, {}, async origin => {
     expect((await fetch(origin + '/health')).status).toBe(200);
     expect(await (await fetch(origin + '/api/v1/auth/session')).json()).toEqual({ state: 'setup' });
+    const web = await fetch(origin + '/api/v1/auth/session', { headers: { 'x-prism-request': 'web' } });
+    expect(await web.json()).toEqual({ state: 'setup', ownerSetup: 'source' });
     if (existsSync(resolve('apps/web/dist/index.html'))) expect((await fetch(origin + '/')).status).toBe(200);
     for (const path of [resourceMetadata, issuerMetadata, '/mcp', '/api/v1/agents',
       '/assets/private.js', '/proxy.secret', '/prism.db', '/prism.db-wal']) {
@@ -213,6 +215,7 @@ test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only
   const local = fixture();
   const config = {
     ...containerGateway, ...local.gateway,
+    PRISM_UBUNTU_INSTALLER: '1',
     ...(mode !== 'web' && { PRISM_GATEWAY_MCP: '1' }),
     ...(mode === 'oauth' && { PRISM_OAUTH_CLIENTS: JSON.stringify([
       { clientId: 'reader', redirectUri: 'https://reader.example.invalid/callback' },
@@ -226,9 +229,9 @@ test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only
       host: new URL(httpsOrigin).host, 'x-forwarded-proto': 'https',
       'x-forwarded-for': '127.0.0.1', 'x-prism-proxy-token': local.proxyToken,
     };
-    async function request(path: string, statusCode: number) {
+    async function request(path: string, statusCode: number, extra: Record<string, string> = {}) {
       const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
-        get(origin + path, { headers, agent: false }, resolve).on('error', reject);
+        get(origin + path, { headers: { ...headers, ...extra }, agent: false }, resolve).on('error', reject);
       });
       expect(response.statusCode).toBe(statusCode);
       const result: unknown = await json(response);
@@ -237,9 +240,13 @@ test.each(['web', 'bearer', 'oauth'])('the opt-in container gateway listens only
     }
     expect(await request('/health', 200)).toMatchObject({ service: 'prism', status: 'ok' });
     expect(await request('/api/v1/auth/session', 200)).toEqual({ state: 'setup' });
+    expect(await request('/api/v1/auth/session', 200, { 'x-prism-request': 'web' }))
+      .toEqual({ state: 'setup', ownerSetup: 'ubuntu' });
     await request('/mcp', mode === 'web' ? 404 : 401);
-    const metadata = await request(issuerMetadata, mode === 'oauth' ? 200 : 404);
-    if (mode === 'oauth') expect(metadata).toMatchObject({ issuer: httpsOrigin, token_endpoint: httpsOrigin + '/token' });
+    const metadata = await request(issuerMetadata, mode === 'web' ? 404 : 200);
+    if (mode !== 'web') expect(metadata).toMatchObject({
+      issuer: httpsOrigin, token_endpoint: httpsOrigin + '/token', registration_endpoint: httpsOrigin + '/register',
+    });
 
     const probe = (extra: Record<string, string>, status: number) => {
       const processResult = spawnSync(process.execPath, [resolve('apps/server/dist/gateway-health.js')], {

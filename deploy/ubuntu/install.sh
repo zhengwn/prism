@@ -310,8 +310,8 @@ wizard() {
                 if [ "$public_port" != 443 ]; then origin=$origin:$public_port; fi
                 say '' 'Agent 接入' \
                     '   1) 关闭 MCP，仅使用 Web' \
-                    '   2) 开启 MCP，在 Web 给每个 Agent 单独签发 API Key' \
-                    '   3) 开启 MCP，支持 API Key 并预登记 OAuth 客户端'
+                    '   2) 开启 MCP，云端 Agent 自动发现和注册，你在浏览器授权（兼容 API Key）' \
+                    '   3) 开启上述功能，并额外预登记需要固定 ID 和回调地址的 OAuth 客户端'
                 number '接入方式' 1 1 3
                 agents=$answer
                 if [ "$agents" != 1 ]; then set -- "$@" --mcp; fi
@@ -348,8 +348,8 @@ wizard() {
         say '' '请核对本次配置' "  Web    $origin" "  网络   $scope" "  数据   $data"
         case "$agents" in
             1) say '  MCP    关闭' ;;
-            2) say "  MCP    $origin/mcp  ·  独立 API Key" ;;
-            3) say "  MCP    $origin/mcp  ·  API Key 和 OAuth$clients" ;;
+            2) say "  MCP    $origin/mcp  ·  自动注册、浏览器授权与 API Key" ;;
+            3) say "  MCP    $origin/mcp  ·  自动注册、浏览器授权与 API Key，另有预登记客户端$clients" ;;
         esac
         if [ "$existing" = yes ] && [ "$pending" = no ]; then
             confirm '按原配置继续？'
@@ -441,9 +441,10 @@ finish() {
         [ "$running_config" = "$approved_config" ] || fail '启动期间配置发生变化，请重新运行向导核对。'
     fi
     if [ "$agents" = 1 ]; then mcp=false; else mcp=true; fi
-    if [ "$agents" = 3 ]; then oauth=true; else oauth=false; fi
+    # The saved oauth flag denotes extra preregistered clients only.
+    if [ "$agents" = 3 ]; then preregistered=true; else preregistered=false; fi
     [ "$(setting origin)" = "$origin" ] && [ "$(setting mode)" = "$mode" ] &&
-        [ "$(setting mcp)" = "$mcp" ] && [ "$(setting oauth)" = "$oauth" ] ||
+        [ "$(setting mcp)" = "$mcp" ] && [ "$(setting oauth)" = "$preregistered" ] ||
         fail '运行入口与确认的配置不一致，未生成设置码。'
     if [ "$mode" = proxy ]; then proxy_ready; fi
     unchanged
@@ -467,13 +468,29 @@ finish() {
         fi
         [ -t 7 ] && [ -t 1 ] && [ -t 2 ] || fail '需要私有终端来显示首次设置码。'
         say '首次设置码  ·  仅限本人，10 分钟内有效，只能使用一次' \
-            '请勿分享此屏幕。复制下一行，在 Web 中创建所有者账号。'
+            '请勿分享此屏幕。把下一行填入 Web 的“一次性码”，设置用户名和密码，点“创建账户并登录”。'
         kit setup || fail '未能生成设置码。请重新运行向导核对所有者状态。'
-        say '' '若设置码过期，在安装目录执行 sh prism.sh setup 重新生成。'
+        say '' '已有有效设置码可直接使用。过期后在安装目录执行 sh prism.sh setup 重新生成。'
     fi
-    if [ "$mcp" = true ]; then
-        say '登录后为每个 Agent 分别授权。请勿把设置码当作 Agent 的 API Key。'
+}
+
+web_steps() {
+    if [ "$mcp" != true ]; then
+        say '' '登录 Web 后，点“新建文档”，写好后点“保存”。' \
+            '以后要连接 Agent，可在“我的知识库”点“MCP 已关闭 · 查看接入方式”。'
+        return
     fi
+    if [ "${1:-}" = --restore ]; then
+        say '' '恢复后的库已停用原有连接。登录 Web 后，请为每个 Agent 重新授权。'
+    else
+        say '' '登录 Web 后，给每个 Agent 单独授权。'
+    fi
+    say '1. 新建并保存一篇入口文档，或打开已有文档的最新版，点“授权 Agent”。' \
+        '2. 选“只读”、“新增文档”或“修订文档”，点“复制接入指令”，发给可信的云端 Agent。' \
+        '3. 在自己的浏览器核对 Prism 地址和客户端回调地址，选中文档，确认子文档范围和权限，再点“允许访问”。' \
+        '   要让 Agent 新建子文档，授权时选“读取和新增”。授权后再告诉它要写什么。' \
+        '不支持浏览器授权时，展开“使用 API Key（兼容方式）”生成密钥，只填在客户端的 Bearer Token 栏。' \
+        '不要把设置码、密码或密钥发到聊天里。'
 }
 
 deploy() {
@@ -512,7 +529,10 @@ deploy() {
         exit "$status"
     else
         kit up "$@"
+        config=./compose.yaml
+        mcp=$(setting mcp)
     fi
+    web_steps "${1:-}"
 }
 
 has_terminal() {
@@ -526,7 +546,8 @@ main() {
         -h|--help)
             printf '%s\n' 'Prism Ubuntu Docker 安装' \
                 'sh install.sh                     在私有终端启动交互向导' \
-                'sh install.sh --https prism.example.com --mcp  按参数直接安装' \
+                'sh install.sh --https prism.example.com --mcp  开启 HTTPS 和云端 Agent 浏览器授权，兼容 API Key' \
+                '--oauth-client ID URI 可选，用于额外预登记客户端。' \
                 'sh install.sh --non-interactive   自动复用配置，首次仅启用本机 Web' \
                 '--non-interactive 可放在部署参数之前，禁止自动显示设置码。' \
                 '--interactive 等同于无参数调用，不能与部署参数混用。'

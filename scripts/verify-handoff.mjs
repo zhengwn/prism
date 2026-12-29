@@ -13,7 +13,7 @@ const stamp = (baseVersion = 0) => ({ requestId: randomUUID(), baseVersion });
 async function verify() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { synthetic: { type: 'boolean' }, oauth: { type: 'boolean' }, port: { type: 'string' } },
+    options: { synthetic: { type: 'boolean' }, oauth: { type: 'boolean' }, register: { type: 'boolean' }, port: { type: 'string' } },
   });
   assert.ok(values.synthetic && !process.stdin.isTTY && positionals.length === 2);
   const [origin, certificate] = positionals;
@@ -55,7 +55,8 @@ async function verify() {
   const resource = origin + '/mcp';
   const accept = 'application/json, text/event-stream';
   const anonymous = await send('/mcp', { headers: { accept }, body: {}, status: 401 });
-  if (values.oauth) {
+  const oauth = values.oauth || values.register;
+  if (oauth) {
     stage = 'oauth-discovery';
     const metadata = '/.well-known/oauth-protected-resource/mcp';
     assert.ok(anonymous.headers['www-authenticate'].includes('resource_metadata="' + origin + metadata + '"'));
@@ -66,6 +67,7 @@ async function verify() {
     assert.equal(issuer.issuer, origin);
     assert.equal(issuer.authorization_endpoint, origin + '/auth');
     assert.equal(issuer.token_endpoint, origin + '/token');
+    if (values.register) assert.equal(issuer.registration_endpoint, origin + '/register');
   }
 
   stage = 'owner-setup';
@@ -170,9 +172,19 @@ async function verify() {
   assert.equal((await b.call('prism_search', { query: '隔离项目' })).total, 0);
   assert.equal((await b.call('prism_read_document', { document_id: hidden.id })).code, 'unavailable');
 
-  if (values.oauth) {
+  if (oauth) {
+    const redirect_uri = 'https://client.test/callback';
+    let client_id = 'handoff';
+    if (values.register) {
+      stage = 'oauth-registration';
+      const registered = (await send('/register', { body: {
+        redirect_uris: [redirect_uri], token_endpoint_auth_method: 'none',
+        response_types: ['code'], grant_types: ['authorization_code', 'refresh_token'],
+      }, status: 201 })).json();
+      assert.ok(registered.client_id && !registered.client_secret);
+      client_id = registered.client_id;
+    }
     stage = 'oauth-approval';
-    const client_id = 'handoff', redirect_uri = 'https://client.test/callback';
     const state = randomUUID(), verifier = randomBytes(32).toString('base64url');
     const params = new URLSearchParams({
       client_id, redirect_uri, response_type: 'code', resource, state, scope: 'prism:read',
@@ -221,7 +233,7 @@ async function verify() {
   await b.rpc('tools/list', {}, 401);
   assert.equal((await web('auth/logout', {})).state, 'anonymous');
   return { synthetic: true, https: true, serviceVersion: health.version, apiKeyClients: 2, revision: 2, confirmed: true, fixedSnapshot: 1,
-    currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: !!values.oauth };
+    currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: !!oauth, ...(values.register && { registered: true }) };
 }
 
 try {

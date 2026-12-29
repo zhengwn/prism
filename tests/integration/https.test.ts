@@ -19,7 +19,7 @@ const spoofed = {
   'x-forwarded-host': 'example.invalid', 'x-forwarded-proto': 'http', 'x-prism-proxy-token': 'forged',
 };
 
-async function fixture(handoff?: 'bearer' | 'oauth') {
+async function fixture(handoff?: 'bearer' | 'oauth' | 'register') {
   const proxy = await startHttpsGateway(handoff ? 'prism.test' : '127.0.0.1');
   onTestFinished(() => proxy.close());
   const dir = mkdtempSync(join(tmpdir(), 'prism-https-'));
@@ -43,7 +43,7 @@ async function fixture(handoff?: 'bearer' | 'oauth') {
   return { app, proxy, storage, listen, dir };
 }
 
-test.each(['bearer', 'oauth'] as const)('the synthetic handoff CLI completes over loopback TLS (%s)',
+test.each(['bearer', 'oauth', 'register'] as const)('the synthetic handoff CLI completes over loopback TLS (%s)',
   { timeout: 15_000 }, async mode => {
     const { proxy, storage, listen, dir } = await fixture(mode);
     await listen();
@@ -52,7 +52,7 @@ test.each(['bearer', 'oauth'] as const)('the synthetic handoff CLI completes ove
     const setup = new OwnerAuth(storage.auth).issueCode('setup');
     if (!setup) throw new Error('Missing synthetic setup code');
     const child = spawn(process.execPath, [
-      'scripts/verify-handoff.mjs', '--synthetic', proxy.origin, cert, ...(mode === 'oauth' ? ['--oauth'] : []),
+      'scripts/verify-handoff.mjs', '--synthetic', proxy.origin, cert, ...(mode === 'bearer' ? [] : ['--' + mode]),
     ], { env: {}, timeout: 12_000 });
     child.stdin.end(setup);
     const [[code], stdout, stderr] = await Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]);
@@ -61,7 +61,8 @@ test.each(['bearer', 'oauth'] as const)('the synthetic handoff CLI completes ove
     expect(code).toBe(0);
     expect(JSON.parse(stdout)).toMatchObject({
       synthetic: true, https: true, apiKeyClients: 2, confirmed: true, revision: 2,
-      fixedSnapshot: 1, currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: mode === 'oauth',
+      fixedSnapshot: 1, currentSnapshot: 2, filtered: true, revoked: true, oauthPkce: mode !== 'bearer',
+      ...(mode === 'register' && { registered: true }),
     });
   });
 

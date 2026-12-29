@@ -1,6 +1,6 @@
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
-import type { Session } from '@prism/contracts';
+import type { OwnerSetup, Session } from '@prism/contracts';
 import { sessionLifetime, type OwnerAuth } from '@prism/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
@@ -23,13 +23,24 @@ function webRequest(request: FastifyRequest, httpsOrigin?: string) {
   return Boolean(request.headers.origin) && request.headers['x-prism-request'] === 'web';
 }
 
-export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = false, mcp = false, httpsOrigin?: string) {
+type AuthOptions = {
+  temporary: boolean;
+  mcp: boolean;
+  httpsOrigin: string | undefined;
+  ownerSetup: OwnerSetup | undefined;
+};
+
+export function registerAuth(app: FastifyInstance, auth: OwnerAuth, options: AuthOptions) {
+  const { temporary, mcp, httpsOrigin, ownerSetup } = options;
   // Browsers share cookies across ports on the same host.
   const name = temporary
     ? (mcp ? 'prism_agent_test_session' : 'prism_test_session')
     : httpsOrigin ? '__Secure-prism_session' : 'prism_session';
-  const present = (session: Session): Session => ({
+  const present = (session: Session, request: FastifyRequest): Session => ({
     ...session, ...(temporary && { temporary: true }),
+    // The Ubuntu wizard matches the bare session JSON exactly. Only the Web form needs a command hint.
+    ...(!temporary && ownerSetup && session.state !== 'authenticated' && request.headers['x-prism-request'] === 'web'
+      && { ownerSetup }),
     ...(mcp && session.state === 'authenticated' && (httpsOrigin ? { gatewayMcp: true } : { localMcp: true })),
   });
   app.register(cookie);
@@ -58,7 +69,7 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = 
       return reply.code(503).send({ error: 'unavailable' });
     });
     await api.register(rateLimit, { global: false });
-    api.get(prefix + 'session', async request => present(auth.status(request.cookies[name])));
+    api.get(prefix + 'session', async request => present(auth.status(request.cookies[name]), request));
     for (const action of actions) {
       api.post(prefix + action, {
         bodyLimit: 4096,
@@ -70,13 +81,13 @@ export function registerAuth(app: FastifyInstance, auth: OwnerAuth, temporary = 
         }
         return reply.setCookie(name, result.token, {
           ...cookieOptions, secure: request.protocol === 'https', maxAge: sessionLifetime / 1000,
-        }).send(present(result.session));
+        }).send(present(result.session, request));
       });
     }
     api.post(prefix + 'logout', async (request, reply) => {
       auth.logout(request.cookies[name]);
       reply.clearCookie(name, { ...cookieOptions, secure: request.protocol === 'https' });
-      return present(auth.status(undefined));
+      return present(auth.status(undefined), request);
     });
   });
   return (request: FastifyRequest) => auth.current(request.cookies[name])?.id === request.ownerId;

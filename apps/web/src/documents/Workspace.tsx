@@ -169,8 +169,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
         <div className="order-last mt-5 border-t border-line bg-sidebar px-5 py-4 md:px-2 md:pt-3 md:pb-0">
           <button className="mb-3 flex items-center gap-2 text-sm font-medium hover:text-accent"
             onClick={() => library.setTemplates({})}><FileStack size={17} />{t('templates.title')}</button>
-          {mcp && <button className="mb-3 flex items-center gap-2 text-sm font-medium hover:text-accent"
-            onClick={() => setShowAgents(true)}><Bot size={17} />{t('agents.manage')}</button>}
+          <button className="mb-3 flex items-center gap-2 text-sm font-medium hover:text-accent"
+            onClick={() => setShowAgents(true)}><Bot size={17} />{t('agents.manage')}</button>
           {auth.session?.temporary && (
             <p className="mb-3 rounded-lg bg-selected px-3 py-2 text-xs leading-5 text-accent">
               {t('auth.testNotice')}
@@ -275,12 +275,14 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
               <>
                 <div className="mb-12 flex flex-wrap items-start justify-between gap-5">
                   <h1 className="text-3xl font-bold tracking-tight text-ink">{t('pages.library')}</h1>
-                  {!mcp && <span className="flex items-center gap-1.5 py-2 text-xs text-muted">
-                    <LockKeyhole size={14} />{t('pages.mcpOff')}
-                  </span>}
+                  <button className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm font-medium text-accent hover:bg-selected"
+                    onClick={() => setShowAgents(true)}>
+                    {mcp ? <Bot size={16} /> : <LockKeyhole size={16} />}
+                    {mcp ? t('agents.setup.open') : t('agents.setup.openOff')}
+                  </button>
                 </div>
                 <Changes key={key} recent username={username} refresh={refresh} expired={expired} />
-                <PageList {...list} parent={null} />
+                <PageList {...list} parent={null} empty={mcp ? t('pages.agentIntro') : undefined} />
               </>
             )}
         </article>
@@ -295,7 +297,8 @@ export function Workspace({ username, auth }: { username: string; auth: Auth }) 
             library.setTemplates(undefined);
           },
         })} />}
-      {mcp && showAgents && <AgentDialog key={key} page={draft || library.revision !== undefined ? undefined : page}
+      {showAgents && <AgentDialog key={key + (mcp ? ':on' : ':off')} enabled={mcp} refresh={refresh}
+        page={draft || library.revision !== undefined ? undefined : page}
         onClose={() => setShowAgents(false)} expired={expired} />}
     </div>
   );

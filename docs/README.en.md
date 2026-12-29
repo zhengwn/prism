@@ -1,143 +1,102 @@
 # Prism
 
-[中文](../README.md) · [Roadmap](ROADMAP.md) · [Documentation](README.md) · [Changelog](CHANGELOG.md) · [Desktop archive](DESKTOP-ARCHIVE.md) · [MITNC-1.0](../LICENSE)
+[中文](../README.md) · [Connect a cloud agent](#connect-a-cloud-agent) · [Try it locally](#try-it-locally) · [Install on Ubuntu](#install-on-ubuntu) · [Official skill](../packages/core/skills/prism/SKILL.md) · [Agent guide](AGENT-GUIDE.md) · [Documentation](README.md)
 
-Prism is a self-hosted personal knowledge base. Edit Markdown, check citations, compare revisions and restore earlier versions in your browser. You can authorize agents to search sources, suggest changes or edit documents directly through MCP.
+**Prism is a self-hosted personal wiki for you and your AI agents.** Write Markdown, organize sources and check quotations in your browser. Give each agent permission to search, cite a specific version, propose changes or edit documents directly through MCP.
 
-**[Prism v0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) is available to try on Ubuntu.** The packages and `/health` report [`0.9.1`](../package.json). The database stays on schema 16. The [0.9.1 fixes and checks](PLAN-0.9.1.md) cover local Docker links, paged MCP reads of historical snapshots and file permissions during backup and restore.
+Suppose you fixed an installation problem months ago. A new assistant can look up the fix and answer “Did we test upgrades too?” without the original conversation. Follow its citation back to the exact version it read and check the test log yourself.
 
-The [0.9.0 milestone](PLAN-0.9.0.md) passed local collaboration tests. The [1.0.0 stability assessment](PLAN-1.0.0.md) is still in progress. Handoff between cloud agents from different vendors while the owner's computer is offline still needs testing with real clients.
+[![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-## Ubuntu Docker and remote MCP
+The updated [Ubuntu preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) includes OAuth discovery, dynamic registration, browser consent and the built-in skill. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#install-on-ubuntu) first. See the [0.9.1 release notes](PLAN-0.9.1.md). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
-**If you are migrating from v0.9.0 or an earlier preview, [back up and stop the old instance](DEPLOY-VERIFY.md#从旧版本迁移) first.** Version 0.9.1 uses a separate data volume. Select restore in the wizard during the first installation.
+## Connect a cloud agent
 
-Open a private SSH terminal on an Ubuntu server (AMD64 or ARM64) with Docker and Compose v2. Run the latest [Chinese-language installer](DEPLOY-VERIFY.md#交互安装).
+**Copy the instructions into your agent’s chat and approve access in your browser.** Enable remote MCP over HTTPS in the [Ubuntu wizard](#install-on-ubuntu) or [from source](DEPLOY-VERIFY.md#使用当前源码接入云端-agent). The client needs Streamable HTTP MCP, OAuth dynamic client registration (RFC 7591), a separate HTTPS callback and the authorization code flow with S256 PKCE.
+
+1. If the library is empty, save a document titled `Atlas`. Open **Grant access** on the document or **My library → Connect an agent**. Choose **Read only** (default), **Create** for new child documents or **Edit** for existing pages. Select **Copy setup instructions** and paste them into a trusted client. The client can discover the authorization server and register automatically.
+2. Follow the client’s authorization link. Check the Prism address before signing in. Verify the callback domain and full URL against the agent platform. Select a document. Consent always starts at **Read only**. To allow writes, select **Read and create** or **Read, create and edit** before choosing **Allow access**. Existing and future children inherit access by default.
+3. Setup only verifies access. Prism supplies the [official skill](../packages/core/skills/prism/SKILL.md) at initialization. Give the agent a separate task, such as adding a child under the chosen document and returning the revision link. Review or revoke access under **Agent connections**.
+
+If the platform requires manual setup, enter the HTTPS MCP URL in the client and select OAuth. For clients without compatible OAuth or for **Suggest only** access, select **Grant access → Use an API key instead** on a document. Keep the key in the client’s credential settings and out of chat. See the [illustrated guide](MCP-SETUP.md#云端-agent-的浏览器授权).
+
+## Try it locally
+
+This demo runs the Web app and MCP on your computer. **Stopping the service discards the demo library, attachments and access keys.** Use fictional data and keep the port private. To keep your work, [start a persistent library](#keep-your-library) instead.
+
+Use Node.js 26 LTS, pnpm 12.31.0 and a source checkout that includes the [official skill file](../packages/core/skills/prism/SKILL.md). Run these commands in Bash or Zsh from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin
+```
+
+1. Open [Prism](http://127.0.0.1:8789). Use `admin` for both the username and password in this demo only.
+2. Choose **New document**, enter `Atlas` as the title and paste the text below. Choose **Save**.
+
+   > Rebuilding the frontend alone did not help. Bundling the runtime fixed startup. Only machine A passed the first offline launch test. Other devices and upgrades remain untested.
+
+3. In **Global search**, enter `runtime offline`, choose **Search** and select **Open latest** next to Atlas. You can write and search without a model or an AI account.
+
+The [full tutorial](USER-GUIDE.md) walks through the child document in the screenshot, a pinned quotation and the corrected revision. The detailed guides linked below are in Chinese.
+
+## Connect an AI client
+
+The demo address only works on the same computer. Open **Agent connections** to copy the local setup instructions. On Atlas, select **Grant access**, name the connection, keep **Read only** and choose **Generate API key**. Enter the key as the **Bearer Token** in the client’s credential settings. Clients may forward what they read to a model provider. See [Codex CLI setup](MCP-SETUP.md#codex-cli-示例). Once connected, start a new conversation.
+
+> How did we fix the Atlas startup problem? Did we test upgrades? Please cite the evidence.
+
+Look for a `prism_search` call and open the cited revision while signed in. The answer should distinguish a successful offline launch on machine A from an untested upgrade. If there is no call, ask the client to search Prism explicitly. Clients decide whether to pass initialization instructions to the model, and models may skip tools. For clients that require a local file, choose **Prism skills → Download official SKILL.md**. Update that copy manually.
+
+### Optional project rules
+
+In **Prism skills → New skill**, add a project convention such as “List tested and untested platforms separately.” Choose **Preview release**, select the receiving connections and approve the release. Agents can discover these rules with `prism_list_skills` and read them with `prism_get_skill`. Rules cannot grant access. To review edits before they take effect, issue a **Suggest only** key and use **Review suggestions**. See the [agent guide](AGENT-GUIDE.md) for tool arguments, conflicts and retries.
+
+Check access or revoke a connection under **Agent connections**. Revocation blocks future requests. It cannot recall copies a client already received. Press Ctrl+C to end the demo.
+
+## How Prism works
+
+```mermaid
+flowchart LR
+    Web["Browser"] -->|Web API| Core["Prism service<br/>Permissions and revision checks"]
+    Agent["AI client"] -->|MCP| Core
+    Core --> DB[("SQLite<br/>Documents, history and search index")]
+    Core --> Files["Attachment files"]
+```
+
+- **Keep conclusions and evidence together.** Collect a test log, an excerpt or a file once and link it to several documents. A regular source link follows the latest snapshot. A citation pins the snapshot and location that supported the claim. Prism does not fetch source URLs automatically.
+- **Control what each agent sees.** Set exceptions anywhere in a document tree. A source first collected from a document copies its permissions once. Later changes are independent. Check **Source permissions** if an agent can see the review but needs access to the original log. A grant covers every snapshot and attachment of that source.
+- **Review changes.** Web and MCP share the same search index, history and permission checks. Stale edits are rejected. Restoring an old version creates a new revision and keeps intervening changes. Text search works offline. [Local semantic search](OPERATIONS.md#检索和本机向量化) is optional and off by default.
+
+Read about [a request through the system](ARCHITECTURE.md#从一次提问看架构), the [data model](design/domain-model.md) and the [product goals](PRODUCT.md).
+
+## Keep your library
+
+After installing dependencies as above, run `pnpm build` and `pnpm start` for local Web access. To enable local MCP as well, use `PRISM_LOCAL_MCP=1 pnpm start` for each start. In a second private terminal at the repository root, run `pnpm owner:init`. Enter the code at [Prism](http://127.0.0.1:8787) within ten minutes and set the owner username and a 15–128 character password. There is no default account. For password recovery use `pnpm owner:recover`.
+
+The default directory is `data/server`. A new service library uses schema 16 and starts empty. Keep it separate from demo and [archived desktop](DESKTOP-ARCHIVE.md) data. Use [complete backups](OPERATIONS.md#终端命令) for recovery and [Markdown export](OPERATIONS.md#离线-markdown-副本) for offline reading.
+
+### Install on Ubuntu
+
+For a new installation, use Ubuntu on AMD64 or ARM64 with Docker Engine and Compose v2. Point a dedicated hostname at the server and choose a [compatible cloud client](#connect-a-cloud-agent).
+
+- **Already running v0.9.1?** Compare `$HOME/prism-v0.9.1/REVISION` with the commit on the [release page](https://github.com/zhengwn/prism/releases/tag/v0.9.1). The builds share the same installation directory, image tag and volumes. The installer cannot upgrade an earlier build in place. Keep its files and volumes intact. You can still use the API key instructions below.
+- **Moving from v0.9.0 or an older test package?** [Back it up and stop it first](DEPLOY-VERIFY.md#从旧版本迁移). Select restore during the first installation to keep your data.
+
+Run the latest [Ubuntu wizard](DEPLOY-VERIFY.md#一键安装) in a private terminal on the server.
 
 ```sh
 curl -fsSL https://github.com/zhengwn/prism/releases/latest/download/install.sh | sh
 ```
 
-For remote MCP, select **2** for automatic HTTPS, enter your domain, then select **2** for individual API keys. Configure DNS and allow TCP ports 80 and 443 first. If you already use Nginx or Caddy, select **4** at the first prompt.
+1. With TCP ports 80 and 443 free and reachable from the internet, choose **2** for automatic HTTPS, enter the hostname without a scheme or path, then choose **2** to enable remote MCP. The defaults leave MCP off. If Nginx or Caddy already serves the site, choose [4 at the first prompt](DEPLOY-VERIFY.md#使用宿主机反向代理).
+2. For a new library, press Enter at the restore prompt. Check the Web and MCP addresses and type `y`. Open the Web address within ten minutes, enter the terminal’s setup code and create the owner account. Expand **Missing or expired setup code?** only if you need a replacement. A restored library keeps its owner account and requires fresh agent grants.
+3. Save a document titled `Atlas`. Select **Grant access → Create → Copy setup instructions** and paste them into a trusted cloud agent’s chat. Follow its authorization link and verify the Prism address and client callback. Choose Atlas and change **Read only** to **Read and create**. Select **Allow access**.
+4. Ask the agent to create a child under Atlas called “Launch test” with the text “Machine A started offline”, read it back and return the revision link. Open that link while signed in and check the text, author and revision 1. Give a second agent its own **Read only** connection to Atlas to verify the handoff.
 
-For a new library, open the Web address shown in the terminal and use the setup code within ten minutes. For a restored library, sign in with the original owner account and authorize your agents again. Give each agent a separate key for the same MCP endpoint to [test handoff](DEPLOY-VERIFY.md#让两个-agent-交接) with synthetic data.
+**API key option for earlier builds or clients without compatible OAuth.** On the latest version of Atlas, select **Grant access** and expand **Use an API key instead** if shown. Name the connection, choose **Read and create**, then **Generate API key**. In the client, set the Streamable HTTP URL to the displayed address ending in `/mcp` and enter the key alone in **Bearer Token**. Save it before choosing **I saved the key**. Keep credentials out of chat. Continue with step 4 above.
 
-Running `install.sh` without arguments opens the wizard. Deployment options skip the prompts. For unattended use with default settings, pass `--non-interactive`. The default is local Web access with MCP disabled. The service does not automatically import desktop data.
-
-[Installer pinned to v0.9.1](https://github.com/zhengwn/prism/releases/download/v0.9.1/install.sh) · [Packages and checksums](https://github.com/zhengwn/prism/releases/tag/v0.9.1) · [Scripted installation](DEPLOY-VERIFY.md#参数式安装)
-
-Follow the [project review tutorial](USER-GUIDE.md) or try the [MCP examples for collecting, linking and citing sources](design/mcp.md#资料收录与引文示例). Both guides are in Chinese.
-
-## Run from source
-
-Use Node.js 26 LTS and pnpm 12.31.0. From the repository root, run `nvm install` once and `nvm use` in new shells. Node 24.x from 24.14.0 is also tested.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm start
-```
-
-Open [Prism](http://127.0.0.1:8787) or [health](http://127.0.0.1:8787/health). Use `pnpm dev` for [Vite](http://127.0.0.1:5173) with the API running alongside it. Development reading links point to Vite on port 5173. MCP and OAuth continue to use the API port. The default database is `data/server/prism.db`. Override the directory with `PRISM_SERVER_DATA_DIR` and the port with `PRISM_SERVER_PORT`. Never point the service at desktop data.
-
-The repository's Compose configuration publishes port 8787 on loopback and mounts a named volume. Use `docker compose up --build --wait` to start it and `docker compose down` to stop it while keeping data. Restart and volume reuse were verified on Linux ARM64.
-
-New installations create schema 16. If an existing library uses an earlier schema, startup will stop. Review existing write grants before upgrading. Agents with direct edit rights can remove or replace files on the corresponding documents or sources, and revise or remove readable citations. For a source installation, stop the service and run `pnpm db:upgrade` to create a verified backup and upgrade explicitly. See [maintenance commands](OPERATIONS.md#终端命令) for Compose. To roll back, restore the complete pre-upgrade backup into a separate directory and use the matching older build.
-
-## Local test account
-
-After installing dependencies, run `pnpm dev:admin` and open [the local test instance](http://127.0.0.1:8788). Use `admin` for both username and password. No setup code is required. This instance has a separate session and an in-memory database. Attachments use a temporary directory removed on normal shutdown. A crash can leave temporary files behind. Refreshing or signing out preserves saved content until the process stops. Use synthetic content only and keep this port private. The regular service, Vite development server and Docker deployment have no preset account.
-
-## Local MCP preview
-
-MCP is disabled by default. On the same machine, start an isolated test instance with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 pnpm dev:admin`. Sign in at [port 8789](http://127.0.0.1:8789), save a document, choose **Grant access** and create a connection. The default is read-only. Existing and future descendants inherit that grant unless you set an exception. Supply the endpoint and one-time key to a trusted Streamable HTTP client using Bearer authentication. In **Agent connections**, expand **Current access** to review document entries, exceptions, independent sources, templates and published rules. Use the short connection ID to distinguish namesakes in change history, proposals and key rotation or revocation prompts. The key is shown once and remains valid until rotated or revoked. Restoring a backup invalidates old keys in the restored copy only. Revoke keys separately on the original instance.
-
-For persistent storage in a source installation use `PRISM_LOCAL_MCP=1 pnpm start`. This mode is loopback-only. Standard Compose keeps MCP off. Remote access requires the explicit HTTPS gateway mode.
-
-For a separate in-memory OAuth rehearsal, pre-register an exact client callback with `PRISM_LOCAL_MCP=1 PRISM_DEV_PORT=8789 PRISM_OAUTH_REDIRECT_URI=http://127.0.0.1:8999/callback pnpm dev:admin`. The port and callback must match the trusted local client. Use client ID `prism-local`, authorization code with S256 PKCE and resource `http://127.0.0.1:8789/mcp`. The owner selects the document and may narrow the requested access. The in-memory instance clears its data on shutdown. With the same callback setting on `pnpm start`, a persistent instance retains granted access and refresh tokens across restarts under the original issuer and registration. Unfinished browser approvals and codes expire on restart. A restored copy revokes old credentials. HTTPS tests used isolated loopback endpoints. Verify your own DNS, certificate and client integration separately. See the [0.2.0 plan](PLAN-0.2.0.md).
-
-For a handoff, try `prism_search` with `context_chars: 512` and `limit: 1`. This adds an excerpt, pinned links and up to two visible citations per document. The page budget counts text and complete quotes in Unicode code points. Check the project, revision and scope of each claim. If the excerpt omits necessary evidence, conflicts with other findings or leaves the scope unclear, read the original using the pinned version. See the [MCP example](design/mcp.md#搜索时取回交接依据).
-
-To verify a document, pass the expected revision from search or a write receipt to `prism_read_document`. A changed page returns `revision_conflict`. A successful read provides a pinned Web link in `url`. For source snapshots use `snapshotUrl` instead of the external source address. The links require a signed-in owner and grant no additional access. Use `referencePath` and `snapshotPath` inside Prism Markdown. Restart a paged read on `cursor_changed` so the evidence stays consistent across chunks.
-
-## Owner access
-
-For an Ubuntu installation, use the code shown by the wizard. To issue a new setup code or recover access, open a private terminal in `$HOME/prism-v0.9.1` and run `sh prism.sh setup` or `sh prism.sh recover`, respectively.
-
-For a source installation or the repository's Compose file, use the commands below from the project root in a second terminal. Use the same `PRISM_SERVER_DATA_DIR` as the service.
-
-| Action | Source | Docker Compose |
-| --- | --- | --- |
-| First setup | `pnpm owner:init` | `docker compose exec prism node apps/server/dist/owner.js setup` |
-| Password recovery | `pnpm owner:recover` | `docker compose exec prism node apps/server/dist/owner.js recover` |
-
-Enter the private code in the Web form, choose a username and set a password of 15 to 128 characters. Each code is single-use, expires after 10 minutes and replaces the previous code. Keep it out of URLs, logs and chats. There is no public registration or default password. Use “Forgot password?” to set a new password with a recovery code. Recovery preserves the owner identity and invalidates all prior sessions.
-
-## Documents and recovery
-
-Select **New document**, save an overview, then add child documents. Use the arrow to expand a branch and the title to open a page. Edit text directly in the visual editor, or switch to Markdown source or preview. Click a code fragment to select its exact source. Switching modes does not save the document. Save with Ctrl/Cmd + S. With local MCP enabled, returning to the tab checks for new revisions. If someone else saved first, review the author and both versions, merge the title and text by hand and choose the new base before saving. When both sides changed metadata, choose which conflicting fields to keep. If the save result is unknown, retry without editing to reuse the same request. Unsaved drafts live in the current tab only. Save before reload, closing, sign-out or session expiry.
-
-Use **Document permissions** to see where each connection inherits access, set exceptions or return a page to inheritance. A separately granted page below a hidden parent is a new entry. **Move document** previews changes for the whole branch, including which document files become readable or unavailable and which linked or cited sources retain independent grants. You must accept any expanded access, including new readers and upgrades from read-only. Recheck a stale preview before moving.
-
-Use the template library to create and revise private templates. You can grant individual connections access to the latest version. Content applied to a document follows that document’s permissions. Tags and named properties belong to each revision. A field can hold text, be blank, be unverified or be explicitly marked as not applicable. Clearing all properties persists through subsequent edits. Navigating away from a nested template editor checks for unsaved work.
-
-Type `[[` in the editor to find documents by title. Check the path for duplicate names. Link to a live page or pin a revision, section or paragraph. The outline and revision history offer both full browser links and internal reference paths. Backlinks and offline export recognize full links for the current instance. Prefer internal paths if you expect to change the port or domain. If a location can no longer be identified reliably, return to the original revision.
-
-Use **Revision history** to inspect the author, copy a link to a specific revision or compare any two versions. **Restore this version** creates a new revision with the selected title, text, tags, properties, template reference, citations and document attachments. It preserves intervening edits, the current location and permissions. Check the latest changes again if another author saves while you are reviewing.
-
-Only the owner can use **Move to trash** or restore a branch from **Trash**. Save drafts in all tabs first. Review the impact and confirm each action. Restore the parent first if it is also in the trash. The branch returns to its original parent. Access follows the parent’s current permissions and the branch’s saved exceptions. History and attachments are retained. Independent sources keep their own permissions.
-
-## Sources and attachments
-
-Open **Sources** and choose **Add source**. Enter a title and at least one URL, text or file. Prism never fetches the URL automatically. Standalone sources start private. A source first collected from a document copies that document’s effective permissions once. Linking it to another document or moving the document does not change source access.
-
-Use **Source permissions** to control access to all snapshots and attachments of a source. When restricting document access, review the sources the connection can still read and select any you also want to restrict. Choose **Add snapshot** when the original changes. For file-only sources, duplicate detection checks all files in each snapshot, including retained files. Ordinary links follow the latest snapshot. Citations keep their original snapshot and location. Removing a link preserves the source and its history. Multiline quotations prefer a verbatim match and otherwise recover the original line endings from the snapshot.
-
-On the current document, edit or remove one citation at a time, or remove or replace an attachment. In **Add snapshot**, mark files for removal and choose replacements before saving. Earlier versions keep their citations and files. When names repeat, check the position shown next to the filename before removing or replacing it. The owner can trace each file across versions by content and open **Attachment storage** to review usage. The cleanup preview counts unbound and staged files without deleting anything.
-
-Files are stored under `attachments/` in the service data directory. The default limit per uploaded file is 64 MiB. Set `PRISM_MAX_ATTACHMENT_BYTES` to adjust it in bytes. The effective limit is capped at 4 GiB, with at most 8,192 chunks of up to 512 KiB each. Each document revision or source snapshot can carry up to 16 files, including retained files. The reading view shows how many of the 100 citations per revision are in use. You can still link more sources at the limit. If the document and its links changed during loading, click **Retry** and review the updated content.
-
-Open **Backups and checks** to see the latest automatic backup that passed a test restore, its approximate recovery point, free disk space and any failures. Scheduling is off by default. Set `PRISM_BACKUP_DIR` to a private absolute local path separate from data, Web and export directories. A persistent service with an owner then runs backups and checks every 24 hours by default.
-
-The retention preview defaults to seven automatic backups. Only `PRISM_BACKUP_PRUNE=1` enables removal of verified surplus copies created by this service. Manual and pre-upgrade copies stay outside that policy. If the configured backup directory goes missing or changes identity after use, automatic backups to that location stop. Check the mount before resuming. Run `pnpm db:check` to inspect the service database, search index and historical attachments. Run `pnpm db:rehearse <snapshot-folder>` to restore a backup in isolation, check it and discard the temporary copy. Keep a separate protected copy on independent media. See the [scheduling and retention settings](OPERATIONS.md#自动备份与巡检).
-
-Run `pnpm db:backup ./backups` and keep the entire snapshot folder private, including `snapshot.sqlite`, `sha256` and the `attachments/` directory when present. Prism refuses to initialize a new instance in a backup folder or over an existing empty database. To test recovery, run `pnpm db:restore <snapshot-folder> ./data/recovered` with an unused destination under an existing parent directory on a filesystem that supports hard links. Preserve any failed restore directory and retry in a different location. Restored copies require a fresh login and new agent authorizations. Never serve data or backups as static files. See the [operations guide](OPERATIONS.md).
-
-## Changes and review
-
-Recent changes include nested documents. Inspect the author, time and revisions before confirming a particular version. An edit or restore creates a separate unconfirmed revision.
-
-Existing and new write connections with effective edit access can replace one paragraph using its current ID and base revision. Review active grants before upgrading. A separate suggestion-only API key can propose a new child or a paragraph change on a readable page. Only the owner can accept or reject an item. Acceptance does not confirm the new revision.
-
-## Search
-
-Use **Global search** for current documents and sources, including short Chinese phrases and mixed scripts. Prism first looks for all space-separated terms. Narrow the results by visible subtree, tag, property or related item. A result links to the matching revision or snapshot and offers a separate link to the latest version.
-
-If no literal result matches your filters, a Chinese query may return items labeled **Approximate match**. Check the original text. Enable **Strict matching** or pass `strict: true` to `prism_search` to require literal matches and turn off hybrid search.
-
-Text search runs offline. Hybrid search requires both `PRISM_EMBEDDING_URL` and `PRISM_EMBEDDING_MODEL` on the server and an explicit hybrid request. Only a loopback HTTP endpoint at `/v1/embeddings` with a literal IPv4 or IPv6 loopback address and an explicit port is accepted. Prism never downloads a model or falls back to an external provider. When semantic coverage is partial, paging uses the existing index. Run a fresh search to index more passages. See [operations](OPERATIONS.md#检索和本机向量化) for cache and rebuild details.
-
-## Prism skills
-
-Write a private draft under **Prism skills**. Review the contents and explicitly select each recipient before publishing or rolling back. A private edit leaves the published release unchanged. Future connections receive no access automatically.
-
-Dynamic clients discover rules through `prism_list_skills` and request the relevant version with `prism_get_skill`. File-based clients can install an owner-exported `SKILL.md` and must update their copy separately. Disabling a rule stops dynamic reads. A saved copy cannot restore revoked access.
-
-## Exports and storage
-
-Plaintext export is off by default. Set `PRISM_EXPORT_DIR` to a private, dedicated absolute path outside the data and web roots. Open `index.md` for live documents, independent sources, linked files and pinned historical evidence. External changes cause a conflict instead of being overwritten. This copy includes the text and files you supplied. Keep it private.
-
-Attachments default to local storage. An explicit offline migration can switch to an S3-compatible target after verifying all historical objects. The complete local replica is retained. Restoring a full backup resets the target to local storage and clears export tracking. See [operations](OPERATIONS.md#离线-markdown-副本) before changing storage.
-
-## Verification
-
-Run `pnpm check`, `pnpm exec playwright install chromium`, `pnpm test:e2e` and `pnpm licenses:check`. See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) and [Architecture](ARCHITECTURE.md).
-
-The [Core review](PLAN-1.0.0.md#core-拆分复审) covered permission filtering, write receipts, worker recovery and automated dependency checks. Phase 6 introduced a [128-query benchmark](SEARCH-QUALITY.md) for Chinese retrieval. The [phase 6.3 review](SEARCH-QUALITY.md#交接复审) checked passage location, citation budgets and revoked access across local MCP connections. The [follow-up scale review](PERFORMANCE.md#复审后的测量) covered concurrent reads, rollbacks, deep paths and filtered change history using synthetic libraries of up to 50,000 documents, 100,000 sources and 500,000 revisions.
-
-The [local verification record](PLAN-1.0.0.md#本机评估记录) lists checks by build. The [local release checks](RELEASE-ACCEPTANCE.md) covered browser compatibility, recovery, containers and sustained writes. The [browser review](RELEASE-ACCEPTANCE.md#工程和浏览器) distinguishes Chromium, Firefox and WebKit tests from a six-step native Safari smoke test. The [performance baseline](PLAN-1.0.0.md#本机容量基线) describes the synthetic workload and how to repeat the measurements.
-
-The previous release passed its [v0.9.0 CI run](https://github.com/zhengwn/prism/actions/runs/52255522044). Its [post-release review](PLAN-0.9.0.md#发布后复审) documents the issues found in that build. The [v0.9.1 reissue](PLAN-0.9.1.md#发布后复审) improves restore retries and schema checks. Verification uses local tests on both Node versions, Chromium and isolated containers. Download the installer, archives and checksums from the same build. This build includes [further fixes](PLAN-0.9.1.md#重发版复审) for interrupted Docker installations, snapshot paths and database checks during recovery. The [versioning rules](ROADMAP.md#版本规则) explain how package versions relate to milestones.
+[Operations](OPERATIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

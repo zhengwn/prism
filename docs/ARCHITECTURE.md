@@ -1,8 +1,41 @@
 # Prism 服务版当前架构
 
-本文记录 [Prism v0.9.1 体验版](PLAN-0.9.1.md)已实现的功能。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
+本文记录当前源码的行为。`/health` 和 MCP 初始化返回的工程版本为 [`0.9.1`](../apps/server/package.json)，数据库沿用 Schema 16。本次 [v0.9.1 更新](PLAN-0.9.1.md#云端-agent-接入更新)包含[官方 Skill](#prism-规则与发布)和[远程 OAuth 动态注册](#隔离的-oauth-授权流程)。同版本旧安装包只提供简短指引，OAuth 需预登记。服务版已通过 [0.9.0 本机协作验证](PLAN-0.9.0.md)，[1.0.0 稳定交付评估](PLAN-1.0.0.md)仍待真实跨厂商交接验收。
 
-目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
+如果你正在配置客户端，从 [MCP 接入指南](MCP-SETUP.md)开始。已经连上的 Agent 可按[使用手册](AGENT-GUIDE.md)工作。目标架构见[服务版设计](design/server-architecture.md)，各里程碑的验收记录见[路线图](ROADMAP.md)。
+
+## 从一次提问看架构
+
+Prism 是一个模块化单体。浏览器和 Agent 都连接到同一个 Fastify 服务，分别使用 Web 会话和 MCP 凭据。两条路径在 Core 汇合，使用同一套授权、检索和修订规则。SQLite 保存 Markdown 正文、修订、资料快照、授权和索引。附件文件默认存放在本机，库中记录它们属于哪些版本。
+
+以[上手教程](USER-GUIDE.md)为例。你把“所有设备都能首次离线启动”改成“仅验证测试机 A”，随后 Agent 被问到“升级安装测过吗？”
+
+```mermaid
+sequenceDiagram
+    participant W as 所有者的浏览器
+    participant P as Prism 服务
+    participant D as SQLite
+    participant A as AI 客户端
+    W->>P: 保存复盘，基于第 2 版
+    P->>D: 核对身份和基准，提交第 3 版并更新索引
+    P-->>W: 返回第 3 版
+    A->>P: prism_search 检索启动故障，指定 context_chars
+    P->>D: 在当前连接可见的范围内搜索
+    P-->>A: 第 3 版片段、固定链接及可见引文
+    opt 引文可见且需核对测试范围
+        A->>P: prism_read_source 指定快照 1
+        P->>D: 复查资料授权并读取指定快照
+        P-->>A: 测试记录原文和快照链接
+    end
+```
+
+这条路径解释了三个日常操作。
+
+- **为什么新会话能找到更正？** 保存时，文档、修订和检索索引在同一事务中更新。后续搜索按当前授权读取已提交内容。Agent 需要主动调用工具，Prism 不保存聊天来推断上下文。全文检索由本机完成，可选的[本机向量服务](OPERATIONS.md#检索和本机向量化)默认关闭。
+- **为什么能读复盘却看不到测试记录？** 子页动态继承父页权限，独立资料只在首次从文档收录时复制授权。后加的连接可能需要单独的资料权限。关联、引文、模板和规则都不会扩大权限。
+- **如何核对旧结论？** 固定链接让登录后的所有者回看当时的修订。MCP 读取文档时只提供当前版，指定过期版号会返回冲突，防止把新内容当成旧证据。资料则能按引用的快照号回读原文。提交更改也要核对基准，避免覆盖其他人的更正。
+
+## 服务入口与数据流
 
 ```text
 浏览器 → Vite 开发代理或 Fastify 静态资源
@@ -10,7 +43,7 @@
        → /api/v1/sources、/api/v1/uploads、/api/v1/attachments → Sources、Attachments → SQLite、本机文件及可选 S3
        → /api/v1/search → Search → SQLite FTS5 与显式配置的本机向量服务
        → /api/v1/trash → Trash 与 DocumentTree → SQLite 回收批次
-       → /api/v1/skills → Skills → SQLite 草稿、发布、连接名单与建议
+       → /api/v1/skills → Skills → 随服务提供的官方 Skill，SQLite 自定义规则、发布、连接名单与建议
        → /api/v1/templates → Templates → SQLite 模板与按连接授权
        → /api/v1/auth/* → OwnerAuth → SQLite 所有者与会话
        → /api/v1/agents → Agents → SQLite 连接与授权范围
@@ -46,7 +79,9 @@ Web 的[请求模块](../apps/web/src/lib/request.ts)统一构建业务请求、
 
 ## 本机所有者与会话
 
-部署者通过[终端命令](../README.md#首次登录与恢复访问)签发一次性码。初始化和恢复各有指定用途，仅最新一枚可用，10 分钟过期。常规服务没有发码接口、预设账户或公开注册。所有者 ID 在服务端生成，部分唯一索引限制一个所有者，改密保留 ID。
+部署者通过[终端命令](OPERATIONS.md#首次登录与恢复访问)签发一次性码。初始化和恢复各有指定用途，仅最新一枚可用，10 分钟过期。常规服务没有发码接口、预设账户或公开注册。所有者 ID 在服务端生成，部分唯一索引限制一个所有者，改密保留 ID。
+
+当前源码的[服务入口](../apps/server/src/main.ts)按运行方式选择所有者命令提示。Ubuntu 安装器生成的容器配置带有 `PRISM_UBUNTU_INSTALLER=1`，与仓库 Compose 区分。未登录的常规 Web 请求带 `X-Prism-Request: web` 时，会话和登出响应可附带 `ownerSetup`（`ubuntu`、`compose` 或 `source`）。[设置页](../apps/web/src/auth/OwnerForm.tsx)只展示对应的固定命令。此提示不包含目录、设置码或命令文本，不参与身份校验。向导检查的无标记会话响应保持原格式。
 
 仅[本机测试入口](../scripts/dev-admin.mjs)在新的 SQLite 内存库中创建固定测试账号。它绑定 127.0.0.1，端口默认为 8788，可用 `PRISM_DEV_PORT` 调整。忽略常规服务的数据路径和端口，拒绝生产及 Prism 容器环境，启动脚本不随镜像分发。登录仍通过原有校验和限速。测试实例使用 `prism_test_session`，启用本机 MCP 的测试实例使用 `prism_agent_test_session`，常规本机服务使用 `prism_session`，隔离 HTTPS 网关使用 `__Secure-prism_session`。服务端在测试会话响应中标明 `temporary`，供界面提示数据生命周期。
 
@@ -142,18 +177,20 @@ Web 的[请求模块](../apps/web/src/lib/request.ts)统一构建业务请求、
 
 ## Prism 规则与发布
 
+[官方 Skill](../packages/core/skills/prism/SKILL.md) 的 ID 和名称均为 `prism`，当前为第 1 版。它随服务提供，只读，不写入数据库，也不改变自定义规则的分页、发布版本或连接授权。所有者可在“Prism 规则”中单独下载原文件。下载沿用已有导出接口 `GET /api/v1/skills/prism/export?release=1`，仍须登录。
+
 | HTTP | 行为 |
 | --- | --- |
-| `GET /api/v1/skills` | 按 after 和 limit 分页查看所有者的最新记录，默认 30 条 |
+| `GET /api/v1/skills` | 按 after 和 limit 分页查看所有者的自定义规则最新记录，默认 30 条 |
 | `GET /api/v1/skills/agents` | 当前可选的活动连接 |
 | `GET /api/v1/skills/:id` | 按可选 version 查看指定记录、历史摘要和只读建议 |
 | `POST /api/v1/skills` | 以 baseVersion 0 和 requestId 新建草稿或由所有者直接批准发布 |
 | `PATCH /api/v1/skills/:id` | 核对 baseVersion 和 requestId，保存草稿、发布、停用或回滚 |
 | `GET /api/v1/skills/:id/export` | 按当前 release 下载静态 SKILL.md，旧发布版返回 409，已停用返回 404 |
 
-- [Skills](../packages/core/src/skills.ts) 只处理 Prism 的使用规则。所有者操作产生连续 version。只有 publish、rollback 增加对外的 release。publishedVersion 是当前生效的所有者记录，草稿保留此前指针，停用时清空。发布与回滚都要提交非空的显式连接名单，回滚从曾经发布的记录复制正文，不恢复原授权。
+- [Skills](../packages/core/src/skills.ts) 对每条自定义规则按所有者操作产生连续 version。只有 publish、rollback 增加对外的 release。publishedVersion 是当前生效的所有者记录，草稿保留此前指针，停用时清空。发布与回滚都要提交非空的显式连接名单，回滚从曾经发布的记录复制正文，不恢复原授权。
 - 连接只能查看有效的获准发布版，无权或已停用时拒绝读取，不返回版本提示。公开目录没有草稿、接收者与建议。父文档和模板按当前权限单独过滤。建议按提交时的发布版和连接保存，不能自动写入规则。
-- 导出包含规范名称、用途、规则 ID、发布版和正文，省略连接、结构化目标和建议，屏蔽内部文档与资料路由。文件需在外部客户端单独安装和更新。Prism 不安装客户端 Hooks，不运行外部 Agent。验证路径见[客户端适配](design/skills.md#一份规则如何到达多个客户端)。
+- 自定义规则导出包含规范名称、用途、规则 ID、发布版和正文，省略连接、结构化目标和建议，屏蔽内部文档与资料路由。选择静态文件的客户端需单独安装和更新。Prism 不安装客户端 Hooks，不运行外部 Agent。验证路径见[客户端适配](design/skills.md#一份规则如何到达多个客户端)。
 
 ## 全文与关联检索
 
@@ -250,6 +287,8 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 `PRISM_LOCAL_MCP=1` 显式启用本机入口。常规启动默认不挂载管理和协议路由。只允许回环来源和本机 Host，有 Origin 时须同源。开发容器监听全部接口，拒绝与该开关同时使用。Web 会话不能用于 MCP，API Key 也不能替代 Web 会话。
 
+登录后，首页和侧栏打开同一个[接入窗口](../apps/web/src/agents/AgentDialog.tsx)。MCP 关闭时只显示准备说明，窗口不会请求连接目录或生成密钥。启用后，[复制接入指令](../apps/web/src/agents/SetupInstructions.tsx)使用中英文文案、`GET /api/v1/agents` 返回的规范 MCP 地址和所选用途，不读取浏览器当前地址、文档或已有授权。HTTPS 的 OAuth 用途默认只读，也可按[对应范围](design/mcp.md#从远程-mcp-地址发起授权)申请新增或修订。用途与 API Key 表单相互独立。复制不会授权，授权页仍默认只读，最终权限由所有者批准并由服务端逐次校验。
+
 | 入口 | 身份 | 行为 |
 | --- | --- | --- |
 | `GET /api/v1/agents` | 所有者 | 返回当前库连接列表与当前实例的 MCP 地址，不返回密钥或摘要 |
@@ -263,7 +302,7 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 每次生成 32 字节随机密钥，SQLite 仅存 SHA-256 摘要。每次调用重新获取有效连接。新建和修订在同一 SQLite 写事务中重新鉴权、检查范围与动作、处理请求重试并提交修订。原有 author_id 保留库所有者关联，agent_id 记录实际提交连接。前端通过服务端返回的署名区分用户与 Agent。
 
-认证后的 MCP 初始化响应通过 instructions 介绍按任务发现规则、查重、讨论时不写入、写后回读和冲突核对。引导不含正文、连接清单或私有规则。工具是否实际被调用仍由客户端决定。
+MCP 客户端通过认证后，`initialize` 响应的 `instructions` 直接包含[官方 Skill](#prism-规则与发布)的完整正文，不附带个人资料、文档、连接清单或自定义规则。即使用户从未发布规则，Agent 也能从初始化响应了解何时检索、怎样引用和如何按权限写回。是否将指引提供给模型、是否实际调用工具，仍取决于客户端和模型。
 
 文档创建、修订和读取结果中的 url 指向本次修订，referencePath 可在 Prism 正文中引用。Web 的引用和历史详情返回 readingOrigin，复制链接使用该地址。读取段落时带上具体定位。资料的 snapshotPath 是站内快照路径，snapshotUrl 指向固定快照，原始 url 仍属于外部来源。常规阅读链接使用服务绑定的回环端口或部署者已配置的 HTTPS 源。v0.9.1 的本机 Web 容器可用 `PRISM_CONTAINER_WEB_PORT` 指定宿主机实际映射端口，Web 和导出据此生成回环阅读地址。服务监听与容器健康检查仍用内部端口，地址不取自请求头。根目录的 `pnpm dev` 为后端显式传入 `--vite`，本机阅读链接和自动导出使用固定的 Vite 地址 `http://127.0.0.1:5173`，MCP 和 OAuth 仍使用后端端口。两种模式的路径由 Web 和服务端共用的[路由函数](../packages/contracts/src/references.ts)生成。链接不含凭据，浏览器访问仍要登录，未获采纳的提交不返回正式链接。
 
@@ -273,9 +312,9 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 | --- | --- |
 | `prism_list_roots` | 分页返回所有可见且无可见直属父页的入口，以及各自允许的操作，不返回隐藏上级信息 |
 | `prism_list_children` | document_id，分页读取可见直属子页摘要及允许的操作，hasChildren 只统计可见子页 |
-| `prism_list_skills` | 分页列出本连接可见的 Skill ID、名称、用途与发布版本。可选 cursor 和 limit |
-| `prism_get_skill` | skill_id，可选 version。当前获准但版本不符返回 skill_changed 和 currentVersion，否则按现行权限过滤建议父页与模板 |
-| `prism_suggest_skill` | create 或 write 连接提交 skill_id、version、request_id 和 text。版本及权限均需有效，只提交建议 |
+| `prism_list_skills` | 顶层 builtin 返回官方 Skill 的 skillId、name、description 和 version。items 与 nextCursor 只对当前连接获准的自定义规则分页。可选 cursor 和 limit |
+| `prism_get_skill` | skill_id 传 prism 取官方指引，传自定义规则 ID 取已授权的发布版及可见的建议父页与模板。可选 version，规则可读但版本不符时返回 skill_changed 和 currentVersion |
+| `prism_suggest_skill` | create 或 write 连接提交 skill_id、version、request_id 和 text，只能对获准的自定义规则当前发布版提出建议。官方 Skill 返回 unavailable |
 | `prism_search` | 统一查询，query、kind、root_id、tag、property、related、mode、strict、limit、cursor 和 context_chars 均可省略。普通模式返回可见命中、总数、next、本机语义状态和适用时的近似匹配标记。可选上下文返回当页原文窗口和固定版本链接 |
 | `prism_search_documents` | query，可选 root_id。默认搜索全部可见页面，指定入口时只沿可见的父子关系搜索。按授权范围匹配字面文本，返回当前修订与片段。正文命中时保留最多 50 个码点的上文，片段可从 180 个码点扩展至 250 个码点以容纳完整命中 |
 | `prism_read_document` | document_id，可选 revision、anchor_id、max_chars、cursor。只读当前版，revision 与当前版不符先返回 revision_conflict，不加载历史。按全文或章节、段落读取，含属性、标签、附件、可读引文、确认状态和固定版 url。默认读取 8000 个 Unicode 码点，单次上限 32000。truncated 表示仍有下一个片段 |
@@ -301,18 +340,25 @@ Web 仅对空正文填入模板内容，并为尚未定义的字段补上未填�
 
 ## 隔离的 OAuth 授权流程
 
-开启 MCP 且[预登记客户端](PLAN-0.2.0.md#本机-oauth-演练)时挂载。支持 1–16 个公共客户端，不自动联网发现客户端，不开放动态注册。每次授权都要由所有者重新确认。授权码、授权流程的签名材料和浏览器交互保存在进程内，重启后不能继续。所有者 Web 会话独立管理。
+默认关闭 MCP。当前源码在 HTTPS 网关下显式开启远程 MCP 后，同时提供 OAuth 发现和[动态客户端注册（DCR）](https://www.rfc-editor.org/rfc/rfc7591.html)。公共客户端可从 `/mcp` 开始发现并注册，无需预登记或客户端密钥。本机回环 HTTP 模式只在[预登记客户端](OPERATIONS.md#持久库中的-agent-授权)后提供 OAuth，不开放动态注册。两种模式均兼容独立 API Key，也可预登记 1–16 个客户端。
+
+注册只产生客户端标识。每次授权均须所有者登录 Web，核对回调并选择文档入口和操作范围。新授权不会继承其他连接的权限。授权码、授权流程的签名材料和浏览器交互保存在进程内，重启后不能继续。所有者 Web 会话独立管理。
 
 | 入口 | 当前行为 |
 | --- | --- |
 | `GET /.well-known/oauth-protected-resource/mcp` | 按 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)提供资源标识、授权服务器和 scope，401 的 Bearer 挑战指向这里 |
-| `GET /.well-known/oauth-authorization-server` | 提供预登记客户端可用的授权、换码、撤销端点和 PKCE 方法。本机地址由实际监听端口确定，代理模式使用配置的 HTTPS 源 |
+| `GET /.well-known/oauth-authorization-server` | 提供授权、换码、撤销端点和 PKCE 方法。远程 HTTPS 模式另返回指向 `/register` 的 `registration_endpoint` |
+| `POST /register` | 仅远程 HTTPS MCP。接收公共客户端的 JSON 元数据，成功返回 201、服务端生成的 `client_id` 和已登记参数，不发放访问令牌 |
 | `GET /auth` | 校验已登记的客户端、完整回调、资源和累计权限。授权服务器处理授权码流程，引导浏览器进入 `#oauth/<uid>` |
-| `GET /api/v1/oauth/:uid` | 同源所有者会话和交互 Cookie 同时有效时返回申请信息 |
+| `GET /api/v1/oauth/:uid` | 同源所有者会话和交互 Cookie 同时有效时返回申请信息。动态注册带 `dynamic: true`，授权页突出显示回调主机并提示核对身份 |
 | `POST /api/v1/oauth/:uid` | 拒绝或确认一次授权。所有者选择入口和操作上限，不得超过申请值。仅返回继续授权的同源地址 |
-| `GET /auth/:uid` | 授权服务器核对恢复流程的 Cookie，向预登记的回调返回授权码或拒绝结果 |
-| `POST /token` | 使用 S256 PKCE 换码，或轮换刷新令牌。访问令牌为不透明 Bearer。交互 5 分钟，授权码 60 秒，访问令牌 10 分钟，刷新令牌和授权记录最长各 24 小时 |
+| `GET /auth/:uid` | 授权服务器核对恢复流程的 Cookie，向本次申请中已匹配登记值的回调返回授权码或拒绝结果 |
+| `POST /token` | 使用 [S256 PKCE](https://www.rfc-editor.org/rfc/rfc7636.html) 换码，或轮换刷新令牌。访问令牌为不透明 Bearer。交互 5 分钟，授权码 60 秒，访问令牌 10 分钟，刷新令牌和授权记录最长各 24 小时 |
 | `POST /token/revocation` | 客户端撤销令牌，关联授权失效。重复使用已轮换的刷新令牌也会撤销该授权 |
+
+[注册服务](../apps/server/src/oauth-registration.ts)仅接受公共客户端的授权码模式，可选刷新令牌。回调必须是独立主机名上的完整 HTTPS 地址。服务不支持客户端 ID 元数据文档（CIMD），不联网获取客户端元数据。详细限制和错误见[动态注册参数](design/mcp.md#动态注册参数)。
+
+待批准注册只保存在进程内，有效期 30 分钟，每个服务进程最多保留 256 份。所有者批准后，注册参数随 Grant 写入现有 `oauth_records`。动态客户端按 HTTPS 服务源、客户端 ID、回调列表、刷新能力和注册范围隔离。重启后仅从仍有有效连接和未过期 Grant 的记录恢复与当前服务源匹配的注册。
 
 授权服务器使用 [oidc-provider](https://github.com/panva/node-oidc-provider)。连接表保存客户端 ID 与绑定摘要，OAuth 连接不能换出 API Key。读取和写入都重新核对连接。资源端对[受众和令牌生命周期](https://www.rfc-editor.org/rfc/rfc9700.html)做检查，叠加实际获准的 scope 上限。Web 撤销后，已有访问令牌、后续换码和刷新都无法再取得知识权限。
 
@@ -340,4 +386,4 @@ v0.9.1 的安装目录是 `$HOME/prism-v0.9.1`，Compose 项目名是 `prism-v0-
 
 [本次修订](PLAN-0.9.1.md#重发版复审)使用已保存的配置及 Docker 卷清单确认安装状态。核验当前 Schema 的副本时，根据迁移结果比对 Prism 表的列结构，检查所有者和资料库的对应关系、模板版本连续性和请求回执格式。手动诊断备份仍可保存这些异常的原始状态。恢复目标、临时目录和备份目录不得位于已有快照内。
 
-授权与发现端点每个来源 IP 每分钟共 90 次，MCP 协议接口每分钟 120 次。Fastify 请求体默认上限 1 MiB，授权确认 4 KiB，令牌表单按授权组件限制为 56 KiB。服务关闭请求日志，返回通用错误。外部代理的日志和数据保留仍须由部署者独立核查。代理假设参照 [RFC 9700 第 4.13 节](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.13)。公网部署与真实跨厂商验收见[接入计划](PLAN-0.2.0.md)。
+按来源 IP 计，动态注册端点每分钟单独限 12 次，其余授权与发现端点每分钟共 90 次，MCP 协议接口每分钟 120 次。Fastify 请求体默认上限 1 MiB，动态注册 8 KiB，授权确认 4 KiB，令牌表单按授权组件限制为 56 KiB。服务关闭请求日志，返回通用错误。外部代理的日志和数据保留仍须由部署者独立核查。代理假设参照 [RFC 9700 第 4.13 节](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.13)。公网部署与真实跨厂商验收见[接入计划](PLAN-0.2.0.md)。

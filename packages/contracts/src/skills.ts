@@ -1,3 +1,6 @@
+// Owner-created rules use UUIDs. This stable ID identifies the bundled release.
+export const officialSkill = { skillId: 'prism', version: 1 } as const;
+
 export type SkillContent = {
   name: string;
   description: string;

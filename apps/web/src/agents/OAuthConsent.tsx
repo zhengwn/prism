@@ -11,14 +11,19 @@ type Props = { uid: string; username: string; expired: () => void; dirty: boolea
 
 export function OAuthConsent({ uid, username, expired, dirty, temporary }: Props) {
   const { t } = useLanguage();
-  const [prompt, setPrompt] = useState<OAuthPrompt>();
+  const [prompt, setPrompt] = useState<OAuthPrompt & { callback: URL }>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [root, setRoot] = useState<PageSummary>();
+  const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState(new Set<string>());
   const pending = useRef<AbortController | null>(null);
   const path = '/oauth/' + encodeURIComponent(uid);
+  // The host is derived from the validated URI. Never use a registrant's display
+  // name as proof of identity. Preserve the domain suffix in long default names.
+  const hostname = prompt?.dynamic ? prompt.callback.hostname : '';
+  const defaultName = hostname.length > 64 ? '…' + hostname.slice(-63) : hostname;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -26,7 +31,11 @@ export function OAuthConsent({ uid, username, expired, dirty, temporary }: Props
       if (controller.signal.aborted) return;
       if (typeof data.clientId !== 'string' || !data.clientId || typeof data.redirectUri !== 'string'
           || !data.redirectUri || !agentAccess.includes(data.maxAccess)) throw new Error('invalid');
-      setPrompt(data);
+      const callback = new URL(data.redirectUri);
+      if (data.dynamic !== undefined && (data.dynamic !== true || callback.protocol !== 'https:'
+          || callback.username || callback.password || callback.origin === location.origin
+          || callback.href !== data.redirectUri)) throw new Error('invalid');
+      setPrompt({ ...data, callback });
     }).catch(reason => {
       if (controller.signal.aborted) return;
       if (reason instanceof Error && reason.message === 'expired') expired();
@@ -75,9 +84,9 @@ export function OAuthConsent({ uid, username, expired, dirty, temporary }: Props
     const fields = new FormData(form);
     const name = fields.get('name');
     const access = agentAccess.find(value => value === fields.get('access'));
-    if (typeof name !== 'string' || !name.trim() || !access
+    if (typeof name !== 'string' || !(name.trim() || defaultName) || !access
         || agentAccess.indexOf(access) > agentAccess.indexOf(prompt.maxAccess)) return;
-    void decide({ approve: true, rootId: root.id, name: name.trim(), access });
+    void decide({ approve: true, rootId: root.id, name: name.trim() || defaultName, access });
   }
 
   return (
@@ -101,6 +110,12 @@ export function OAuthConsent({ uid, username, expired, dirty, temporary }: Props
           </button>
         </div> : <p role="status" className="mb-5 text-muted">{t('pages.loading')}</p>)}
         {prompt && <>
+          {prompt.dynamic && <section aria-labelledby="oauth-destination" className="mb-4 space-y-2 rounded-xl border border-warning p-4">
+            <h2 id="oauth-destination" className="text-sm font-semibold text-warning">{t('oauth.unverified')}</h2>
+            <p className="text-xs text-muted">{t('oauth.destination')}</p>
+            <p dir="ltr" className="select-all font-mono text-lg font-semibold wrap-anywhere text-ink">{prompt.callback.host}</p>
+            <p className="text-sm leading-6">{t('oauth.verifyDomain')}</p>
+          </section>}
           <dl className="grid gap-x-4 rounded-xl border border-line bg-sidebar p-4 text-xs leading-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-2">
             <dt className="text-muted">{t('oauth.client')}</dt>
             <dd dir="ltr" className="select-all font-mono wrap-anywhere text-ink">{prompt.clientId}</dd>
@@ -109,21 +124,29 @@ export function OAuthConsent({ uid, username, expired, dirty, temporary }: Props
             <dt className="mt-2 text-muted sm:mt-0">{t('oauth.requested')}</dt>
             <dd className="font-medium text-ink">{t('agents.' + prompt.maxAccess)}</dd>
           </dl>
-          <p className="mt-3 mb-6 leading-6 text-warning">{t('oauth.verify')}</p>
-          <form onSubmit={event => event.preventDefault()}>
+          {!prompt.dynamic && <p className="mt-3 leading-6 text-warning">{t('oauth.verify')}</p>}
+          <form className="mt-6" onSubmit={event => event.preventDefault()}>
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
               <fieldset className="min-w-0" aria-describedby="scope-warning">
                 <legend className="font-medium text-ink">{t('oauth.choose')}</legend>
                 <div className="mt-2 max-h-52 overflow-auto rounded-lg border border-line p-1">
                   <PageList parent={null} tree={{ current: root?.id ?? '', expanded, toggle, choose: setRoot }}
-                    refresh={0} expired={expired} />
+                    refresh={refresh} expired={expired} empty={<div className="space-y-2 p-3 leading-6">
+                      <p>{t('oauth.empty')}</p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-2 text-accent">
+                        <a href="/#new" target="_blank" rel="noopener noreferrer" className="hover:underline">{t('oauth.create')}</a>
+                        <button type="button" className="hover:underline" onClick={() => setRefresh(n => n + 1)}>
+                          {t('oauth.refresh')}
+                        </button>
+                      </div>
+                    </div>} />
                 </div>
                 <p aria-live="polite" className="mt-2 wrap-anywhere font-medium text-accent">
                   {root && t('agents.subtree', { title: root.title })}
                 </p>
                 <p id="scope-warning" className="mt-1.5 text-xs leading-5 text-muted">{t('agents.warning')}</p>
               </fieldset>
-              <AgentFields maxAccess={prompt.maxAccess} />
+              <AgentFields maxAccess={prompt.maxAccess} defaultName={defaultName} />
               {dirty && <p className="text-warning">{t('oauth.drafts')}</p>}
               {error && <p role="alert" className="text-warning">{t('oauth.failed')}</p>}
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
@@ -6,15 +6,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildApp } from '../../apps/server/dist/app.js';
+import type { OwnerSetup } from '../../packages/contracts/dist/index.js';
 import { openStorage } from '../../packages/database/dist/index.js';
 
 let directory: string;
 let app: ReturnType<typeof buildApp>;
 let url: string;
+const test = base.extend<{ ownerSetup: OwnerSetup | undefined }>({ ownerSetup: [undefined, { option: true }] });
 
-test.beforeEach(async () => {
+test.beforeEach(async ({ ownerSetup }) => {
   directory = mkdtempSync(join(tmpdir(), 'prism-web-'));
-  app = buildApp({ storage: openStorage(directory), webRoot: resolve('apps/web/dist') });
+  app = buildApp({ storage: openStorage(directory), webRoot: resolve('apps/web/dist'), ...(ownerSetup && { ownerSetup }) });
   url = await app.listen({ host: '127.0.0.1', port: 0 });
 });
 
@@ -46,6 +48,45 @@ async function createOwner(page: Page) {
   await page.getByLabel('确认新密码').fill(password);
   await page.getByRole('button', { name: '创建账户并登录' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('我的知识库');
+}
+
+test.describe('Ubuntu installer', () => {
+  test.use({ ownerSetup: 'ubuntu' });
+
+  test('accepts the terminal code directly and offers only installer commands for replacement and recovery', async ({ page }) => {
+    await page.goto(url);
+    await expect(page.getByText(/Ubuntu 安装终端/)).toBeVisible();
+    await expect(page.getByLabel('一次性码')).toBeVisible();
+    await expect(page.locator('code')).toBeHidden();
+    await expect(page.getByText(/pnpm|Docker Compose|源码部署/)).toHaveCount(0);
+    await page.getByText('没收到设置码，或已过期？').click();
+    await expect(page.locator('code')).toHaveText('sh prism.sh setup');
+    await expect(page.getByText(/旧码会立即失效/)).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 660 });
+    await page.getByLabel('语言').selectOption('en');
+    await page.getByLabel('Dark').click();
+    await expect(page.getByText(/Ubuntu installation terminal/)).toBeVisible();
+    await expect(page.getByText('Missing or expired setup code?')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByLabel('Language').selectOption('zh');
+    await createOwner(page);
+    await page.getByRole('button', { name: '退出登录' }).click();
+    await page.getByText('忘记密码？').click();
+    await expect(page.locator('code')).toHaveText('sh prism.sh recover');
+    await expect(page.locator('code')).toBeVisible();
+  });
+});
+
+for (const ownerSetup of ['compose', 'source'] as const) {
+  test.describe(ownerSetup, () => {
+    test.use({ ownerSetup });
+    test('shows the matching setup command without asking the owner to select a deployment', async ({ page }) => {
+      await page.goto(url);
+      await expect(page.locator('code')).toHaveText(ownerSetup === 'compose'
+        ? 'docker compose exec prism node apps/server/dist/owner.js setup' : 'pnpm owner:init');
+      await expect(page.getByRole('button', { name: /Docker Compose|源码部署/ })).toHaveCount(0);
+    });
+  });
 }
 
 test('opening the editor directly allows a tree retry without losing input', async ({ page, context }) => {
