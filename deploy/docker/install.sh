@@ -9,6 +9,36 @@ fail() {
     exit 1
 }
 
+# Published v0.9.1 CONTENTS.sha256 digests (amd64, arm64). These pins
+# identify a previous kit for diagnostics only, never for deployment.
+previous_build() {
+    case "$1" in
+        a7af423cd31b8de2f4395fccb47e3591d1dccbb5cc2bfabdbc0ac2bd2c335823|\
+        2bde3b874bccdd1b353e7a7c450c9fc37cb50fd099e3af6134272d041a3cfa32) echo ed355d0 ;;
+        0724fbb974475eccd423ce72a474a270f815bc24a4cc337595442c25ab1db98b|\
+        bf7c0fffbac8735ccf868de805afed6037c28701da4ae0fc44c96c40ce04ba63) echo 57dccc4 ;;
+        410639b4135dd1f953a5c03697f32d5b5bdec834838db8041c4c71cc70937b8f|\
+        065ed9eebf7da725edb42ba0573ee9d8ae5e810cf4b7ba6d06a715c375e932e0) echo c257afa ;;
+        407b3961234c9d32b2fa57c6c7240bc71f82f34cf77bdb5c64ed3b76c2d029f9|\
+        a11ec9caeb36b230fe3c4ee8cafd0244f0a26da99dc179022ad2a6e6c1023139) echo 808cf0b ;;
+    esac
+}
+
+previous_steps() {
+    say "Prism: 原目录是 $tag 的构建 $1，安装包校验通过。此安装器不会升级或启动旧构建，请保留原目录和卷。"
+    if [ -e .restore-pending ] || [ -L .restore-pending ]; then
+        say '恢复尚未完成。请保留恢复标记和原快照，按原目录 README.md 的“恢复中断”说明继续。'
+    elif [ -e .compose.pending ] || [ -L .compose.pending ] || ! regular_file compose.yaml; then
+        say '未找到完整的部署配置。请按原目录 README.md 核对安装进度，若已有数据卷请先找回原配置。'
+    else
+        say '请用原安装账号查看服务状态：' \
+            '  cd "$HOME/prism-v0.9.1" && sh prism.sh status' \
+            '若服务正在运行，在该目录执行 sh prism.sh doctor 检查入口。' \
+            '若服务已停止，确认原配置、数据卷和访问范围无误后，可用 sh prism.sh up 启动。'
+    fi
+    exit 1
+}
+
 verify_files() (
     [ -d "$1" ] && [ ! -L "$1" ] || fail '安装包目录缺失或为符号链接。'
     cd -P "$1" || fail '无法进入安装包目录。'
@@ -16,10 +46,17 @@ verify_files() (
         [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c %h "$file")" = 1 ] ||
             fail "安装包缺少独立的普通文件：$file"
     done
-    printf '%s  CONTENTS.sha256\n' "$manifest" | sha256sum -c --status - ||
-        fail '文件清单与当前版本或架构不一致。请保留原目录并检查文件。'
+    actual=$(sha256sum < CONTENTS.sha256) || fail '无法校验安装包文件清单。'
+    actual=${actual%% *}
+    previous=''
+    if [ "$actual" != "$manifest" ]; then
+        if [ "$PWD" = "$target" ] && [ "$tag" = v0.9.1 ]; then previous=$(previous_build "$actual"); fi
+        [ -n "$previous" ] ||
+            fail '文件清单与当前版本或架构不一致。请保留原目录和卷，找回可信的原始安装包核对文件，勿执行目录中的脚本。'
+    fi
     sha256sum -c --strict --status CONTENTS.sha256 || fail '文件校验失败，未执行启动脚本。'
     [ "$(cat architecture)" = "$arch" ] || fail '安装包架构不匹配。'
+    if [ -n "$previous" ]; then previous_steps "$previous" >&2; fi
 )
 
 # With curl | sh, stdin contains the script. Read answers from the
@@ -168,6 +205,25 @@ oauth_client() {
     done
 }
 
+# The first menu must work without opening saved files or taking a lock.
+# Use the same metadata snapshot to choose the menu and validate its answer.
+menu_state() (
+    case "$target" in /*) ;; *) exit 1 ;; esac
+    if [ -L "$target" ]; then echo saved:link; exit 0; fi
+    if [ ! -e "$target" ]; then echo absent; exit 0; fi
+    stat -c '%d:%i' "$target" || exit 1
+    for name in compose.yaml .compose.pending .restore-pending; do
+        if [ -e "$target/$name" ] || [ -L "$target/$name" ]; then
+            printf 'saved:%s ' "$name"
+            stat -c '%d:%i:%s:%y:%z' "$target/$name" || exit 1
+        fi
+    done
+)
+menu_unchanged() {
+    current=$(menu_state) || fail '无法核对安装目录，请检查权限后重跑向导。'
+    [ "$current" = "$initial_menu" ] || fail '配置或恢复状态已变化，请重新运行向导核对。'
+}
+
 # The bundled manager has its own lock. A separate terminal can complete
 # a reconfigure or restoration while the operator is reading a prompt.
 deployment_state() (
@@ -233,21 +289,22 @@ start_menu() {
     say '' "Prism  ·  Linux Docker 安装向导  ·  $tag" \
         '回车采用方括号中的默认值，输入 q 退出。请使用未录屏的私有终端。'
     entry=''
-    if [ -L "$target" ] || [ -e "$target/compose.yaml" ] || [ -e "$target/.compose.pending" ] ||
-        [ -e "$target/.restore-pending" ]; then
-        say '' '检测到已有安装或未完成的操作' \
-            '   1) 核对已有配置或恢复进度' \
-            '   5) 仅检查环境并退出'
-        while :; do
-            ask '选择操作 [1]' 1
-            case "$answer" in
-                1) return ;;
-                5) check_only ;;
-                *) say '请输入 1 或 5。' ;;
-            esac
-        done
-    fi
-    choose_entry
+    initial_menu=$(menu_state 2>/dev/null) || initial_menu=unavailable
+    case "$initial_menu" in
+        unavailable) say '' '暂时无法核对安装目录。' ;;
+        *saved:*) say '' '检测到已有安装或未完成的操作' ;;
+        *) choose_entry; return ;;
+    esac
+    say '   1) 核对已有配置或恢复进度' \
+        '   5) 仅检查环境并退出'
+    while :; do
+        ask '选择操作 [1]' 1
+        case "$answer" in
+            1) return ;;
+            5) check_only ;;
+            *) say '请输入 1 或 5。' ;;
+        esac
+    done
 }
 
 # Build the exact argv to hand off to the verified kit. No shell evaluation
@@ -271,6 +328,7 @@ wizard() {
     fi
     pending=no
     if [ -d "$target/.restore-pending" ]; then pending=yes; fi
+    menu_unchanged
     retry_snapshot=''
     while :; do
         set --
@@ -593,8 +651,10 @@ host_tools() {
         sha256sum --check --strict --status - 2>/dev/null ||
         fail 'sha256sum 需要 --check --strict --status。请在 PATH 中优先使用 GNU coreutils，部分 BusyBox 版本不支持。'
     stat -c %h /dev/null 2>/dev/null | grep -Eq '^[0-9]+$' &&
-        stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' ||
-        fail '需要支持 stat -c %h 和 %a 的工具。请使用 GNU coreutils。'
+        stat -c %a /dev/null 2>/dev/null | grep -Eq '^[0-7]+$' &&
+        stat -c '%d:%i' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+$' &&
+        stat -c '%d:%i:%s:%y:%z' /dev/null 2>/dev/null | grep -Eq '^[0-9]+:[0-9]+:[0-9]+:[^%?]+:[^%?]+$' ||
+        fail 'stat -c 需支持文件权限、链接数、设备号、inode、大小及修改和变更时间。请使用 GNU coreutils。'
     [ "$(realpath -e / 2>/dev/null)" = / ] || fail '需要 realpath -e。请使用 GNU coreutils。'
     mv -Tn --help >/dev/null 2>&1 || fail '需要 mv -Tn 防止覆盖已有目录。请使用 GNU coreutils。'
     find /dev/null -mindepth 0 -maxdepth 0 -exec true {} + >/dev/null 2>&1 ||
@@ -697,6 +757,7 @@ main() {
     target=$PWD/$folder
     [ ! -L "$target" ] || fail '安装目录不能是符号链接。'
     if [ "$invocation" = wizard ]; then
+        menu_unchanged
         if [ -e "$target" ]; then verify_files "$target"; fi
         wizard
     else

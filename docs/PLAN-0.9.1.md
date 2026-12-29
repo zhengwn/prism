@@ -2,9 +2,17 @@
 
 [0.9.0 发布后复审](PLAN-0.9.0.md#发布后复审)发现了本机端口、MCP 历史快照续读、备份权限和快照路径问题。[v0.9.1](https://github.com/zhengwn/prism/releases/tag/v0.9.1) 收录这四类修正，沿用 Schema 16 和原有权限模型。
 
+## 首屏状态复核与旧包识别
+
+本次更新沿用 v0.9.1、Schema 16 和原有[一键安装命令](DEPLOY-VERIFY.md#交互安装)。
+
+- 首屏等待期间若安装目录、配置或恢复标记发生变化，向导会停止并提示重新核对。自检新增对 `stat -c` 所需字段的检查，首屏选 5 仍只读。
+- 若清单不匹配，安装器仅在校验通过后识别[原构建并提示管理方法](DEPLOY-VERIFY.md#已装过-v091)，不启动或覆盖旧包。
+- [合并前验证](PLAN-1.0.0.md#交互自检验证)使用本机测试环境和历史归档。本次跳过 GitHub CI，最终附件的验证范围由[发布页](https://github.com/zhengwn/prism/releases/tag/v0.9.1)单独记录。
+
 ## 安装向导首屏自检
 
-本次更新在 [57dccc4](https://github.com/zhengwn/prism/commit/57dccc4f8ff3dfbb33a31ab43e29169f639ec85a) 基础上改进了[交互安装](DEPLOY-VERIFY.md#交互安装)，工程版本仍为 v0.9.1，数据库仍为 Schema 16。
+上一构建 `ed355d0` 在 [57dccc4](https://github.com/zhengwn/prism/commit/57dccc4f8ff3dfbb33a31ab43e29169f639ec85a) 基础上改进了[交互安装](DEPLOY-VERIFY.md#交互安装)，工程版本仍为 v0.9.1，数据库仍为 Schema 16。
 
 - 运行同一条无参数安装命令。首屏选 **5 仅检查环境并退出**，不创建安装锁、不下载架构包、不启动服务或改动数据卷。正常安装会自动检查，无需先自检。
 - 新装保留原部署方式 1–4。检测到已有配置或待恢复状态时，选 1 先核对，确认后才继续。原有自动化参数仍可使用。
@@ -12,7 +20,7 @@
 
 ## Linux Docker 部署更新
 
-前一构建 `57dccc4` 从 [c257afa](https://github.com/zhengwn/prism/commit/c257afa9e9d93705fdd2f29498866ff37f9d329b) 继续，保持工程版本 0.9.1 和 Schema 16。已用向导安装过同版本时，先[核对构建](DEPLOY-VERIFY.md#已装过-v091)，保留原安装目录、镜像和数据卷。重跑脚本不会自动升级旧构建。
+构建 `57dccc4` 从 [c257afa](https://github.com/zhengwn/prism/commit/c257afa9e9d93705fdd2f29498866ff37f9d329b) 继续，保持工程版本 0.9.1 和 Schema 16。已用向导安装过同版本时，先[核对构建](DEPLOY-VERIFY.md#已装过-v091)，保留原安装目录、镜像和数据卷。重跑脚本不会自动升级旧构建。
 
 - [一键安装](DEPLOY-VERIFY.md#一键安装)面向 Linux AMD64 和 ARM64，按实际工具与 Docker 能力检查环境。该构建加入了供自动化使用的 `--check` 参数。为兼容已有下载地址，架构归档沿用 `prism-ubuntu-*.tar.gz`。
 - [标准 Compose](DEPLOY-VERIFY.md#标准-docker-compose)提供两份独立附件。本机 Web 使用 `compose.yaml`，独立 HTTPS 使用 `compose.https.yaml` 和架构归档中的 `configure.mjs`。两种入口均需先载入镜像，MCP 默认关闭。首次设置和恢复可在 Web 查看服务器或容器终端命令。
