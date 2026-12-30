@@ -8,7 +8,7 @@
 
 [![Atlas 项目的启动故障复盘。第 3 版修正了验证范围，文末的引文仍指向测试记录 17 的第 1 份快照。](assets/atlas-zh.png)](docs/USER-GUIDE.md)
 
-[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新修复了合并相邻格式、在引用块中连续输入、撤销表格补写和替换链接时的问题，改进了中文检索排序。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [合并前本机回归](docs/PLAN-1.0.0.md#相邻格式与引用块回归) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
+[Docker 体验包](https://github.com/zhengwn/prism/releases/tag/v0.9.1)本次更新修复了长按删除键时误删源码、简写表格列错位和英文感叹号后插入链接的问题，改进了中文否定表达的检索排序。工程版本仍为 [`0.9.1`](package.json)。[0.9.1 更新说明](docs/PLAN-0.9.1.md) · [合并前本机回归](docs/PLAN-1.0.0.md#长按删除与简写表格回归) · [0.9.0 本机协作验证](docs/PLAN-0.9.0.md)已通过 · [1.0.0 评估](docs/PLAN-1.0.0.md)仍待真实跨厂商交接验证。
 
 ## 连接云端 Agent
 

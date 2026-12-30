@@ -353,6 +353,33 @@ test.each(['已生效', '当前有效'])('非正式版 followed by %s ranks as c
   expect(items.slice(2)).toMatchObject([{ id: draft.id }, { id: retired.id, historical: true }]);
 });
 
+test.each([['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]])(
+  'a negation covers the whole %squoted statement%s but not a later effective date or status', async (open, close) => {
+    const { add, library } = fixture();
+    const quoted = (text: string) => open + text + close;
+    const status = (value: string): PageMetadata => ({ properties: [{ name: '状态', state: 'value', value }] });
+    const denied = '并非' + quoted('正式版已生效');
+    const current = [
+      add('产品手册（非' + quoted('正式版') + '已生效）'),
+      add('产品手册（试行）', '', null, { tags: ['非' + quoted('现行') + '，已生效'] }),
+      add('产品手册（补充）', '', null, status(denied + '，当前有效')),
+      add('产品手册（公告）', '', null, { tags: [denied, '当前有效'] }),
+    ];
+    // An extra body match would put each denied statement ahead of the current ones on a status tie.
+    const mention = '编写产品手册。';
+    add('产品手册（' + denied + '）', mention);
+    add('产品手册（非现行的' + quoted('正式版') + '）', mention);
+    add('产品手册（草稿）', mention, null, { tags: ['不是' + quoted('正式版当前有效')] });
+    add('产品手册（初稿）', mention, null, status('不算是 ' + quoted('本次发布的正式版，已生效')));
+    const retired = add('产品手册（归档）', mention, null, { tags: ['已废弃', '非' + quoted('正式版') + '已生效'] });
+    const { items } = await library.discovery.run(owner, { query: '产品手册' });
+    expect(items).toHaveLength(9);
+    expect(items.slice(0, current.length).map(hit => hit.id).sort()).toEqual(current.map(doc => doc.id).sort());
+    expect(items.filter(hit => hit.historical).map(hit => hit.id)).toEqual([retired.id]);
+    expect(items.at(-1)?.id).toBe(retired.id);
+  },
+);
+
 test('retired labels are visible but do not penalize a request for that historical status', async () => {
   const { add, root, search } = fixture();
   const former = add('度假制度已废止', '', root.id);

@@ -29,9 +29,14 @@ const filler = /上次|这次|最后|之前|之后|后来|哪里|哪儿|多久|�
 const token = /\p{Script=Han}+|[a-z0-9_]+(?:[.:/-][a-z0-9_]+|[+#]+[a-z0-9_]*)*/gu;
 const durations = /(?:[零〇一二两三四五六七八九十百千万]+|\d+)(?:天|周|个月|小时|分钟)半?/gu;
 const retired = /已废弃|已作废|已废止|已停用|已撤销|已失效|不再适用|过期版本|历史草案|(?:^|[（(【\s])(?:旧版|历史版本(?=$|[）)】\s]))|\b(?:deprecated|obsolete)\b/iu;
-// “现行的正式版” is one phrase under negation. End the match at “正式版”
-// so “非正式版已生效” still has an independent affirmative marker.
-const currentMarker = /(?:(非|未|无|没有?|不(?:再)?(?:是|算是?|属于?)?)[\s"'“‘「『＂＇]*)?(?:正式版|(?:现行|已生效|当前有效)+(?:的?正式版)?)/gu;
+const negation = /(?:非|未|无|没有?|不(?:再)?(?:是|算是?|属于?)?)/u;
+// Both 非“现行的正式版” and 非现行的“正式版” negate the quoted label.
+const quoted = /\s*(?:现行的\s*)?(?:“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'|＂[^＂]*＂|＇[^＇]*＇)/u;
+const currentPhrase = /(?:正式版|(?:现行|已生效|当前有效)+(?:的?正式版)?)/u;
+// Consume a complete negated quote before looking for individual markers.
+// In 非“正式版”已生效 or 非正式版已生效, the later 已生效 is still affirmative.
+const currentMarker = new RegExp(
+  `(${negation.source})(?:${quoted.source}|[\\s"'“‘「『＂＇]*${currentPhrase.source})|${currentPhrase.source}`, 'gu');
 
 export function materialStatus(title: string, metadata: string[] = []) {
   const labels = [title, ...metadata];
@@ -40,7 +45,7 @@ export function materialStatus(title: string, metadata: string[] = []) {
   if (labels.some(label => retired.test(label)) ||
       metadata.some(label => /^(?:历史(?:方案|通知|记录|版本)|废弃|废止|停用|作废|失效|已过期)$/u.test(label))) return 'historical';
   for (const label of labels) {
-    for (const [, negation] of label.matchAll(currentMarker)) if (!negation) return 'current';
+    for (const [, negated] of label.matchAll(currentMarker)) if (!negated) return 'current';
   }
 }
 

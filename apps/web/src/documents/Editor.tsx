@@ -204,6 +204,15 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
           }}><Link2 size={15} />{t('refs.title')}</button>
         <textarea ref={textarea} aria-label={t('pages.body')} placeholder={t('pages.placeholder')}
           className="min-h-[48vh] w-full resize-y rounded-lg bg-transparent p-1 font-mono text-[15px] leading-7 text-ink placeholder:text-muted"
+          onKeyDownCapture={event => {
+            // A held key can follow focus from the visual editor into the source.
+            // A fresh press after keyup has repeat=false and may edit normally.
+            if (joinWarning && event.repeat && !event.nativeEvent.isComposing
+                && (event.key === 'Backspace' || event.key === 'Delete')) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
           disabled={busy} {...body} />
         </>}
       </>}

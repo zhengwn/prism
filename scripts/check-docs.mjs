@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
+import { deploymentBuilds } from './deployment-builds.mjs';
 
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const json = file => JSON.parse(read(file));
@@ -48,12 +49,12 @@ for (const file of ['README.md', 'docs/README.en.md']) {
 // The guide is the build comparison linked from the architecture. Allow extra
 // entries and any ordering. Only require coverage for kits the installer names.
 const deployment = read('docs/DEPLOY-VERIFY.md');
-const comparison = deployment.split(/^#+ +/m).find(section => section.startsWith('已装过 v'));
+const comparison = deploymentBuilds(deployment);
 const lookup = read('deploy/docker/install.sh').match(/^previous_build\s*\(\)\s*\{([\s\S]*?)^\}/m)?.[1];
 const previous = [...(lookup ?? '').matchAll(/\)\s*echo\s+['"]?([a-f0-9]{7,40})\b/g)];
 assert(previous.length, 'Unable to read the installer’s previous build IDs');
 for (const [, build] of previous) {
-  assert(comparison?.includes(build), 'docs/DEPLOY-VERIFY.md missing installer build ' + build);
+  assert(comparison.has(build), 'docs/DEPLOY-VERIFY.md missing installer build ' + build);
 }
 
 // The cloud walkthrough and the local demo deliberately store different evidence.
