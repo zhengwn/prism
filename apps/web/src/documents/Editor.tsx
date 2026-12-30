@@ -7,7 +7,7 @@ import { useSourceText } from '@/hooks/useSourceText';
 import { Preview } from './Markdown';
 import { RevisionInfo } from './RevisionInfo';
 import { VisualEditor } from './VisualEditor';
-import type { LinkSelection } from './visualText';
+import { linkPosition, type LinkSelection } from './visualText';
 import { LinkPicker } from './LinkPicker';
 import { Metadata, MetadataEditor } from './Metadata';
 import type { ChooseTemplate } from './Templates';
@@ -111,9 +111,12 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
     const { replacement } = link;
     const label = replacement ? replacement.open + caption + replacement.close : caption;
     const text = '[' + label + '](' + href + ')';
+    const source = replacement?.source ?? markdown;
+    // Apply the same boundary rule to the toolbar, typed brackets and selections.
+    const position = linkPosition(source, link);
     let next: string | undefined;
     try {
-      next = insertMarkdownLink(replacement?.source ?? markdown, link, text);
+      next = insertMarkdownLink(source, position, text);
     } catch {
       next = undefined;
     }
@@ -123,7 +126,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
     }
     update({ markdown: next });
     if (mode === 'source') window.requestAnimationFrame(() => {
-      const caret = projectText(next.slice(0, link.start + text.length)).length;
+      const caret = projectText(next.slice(0, position.start + (position.gap?.length ?? 0) + text.length)).length;
       textarea.current?.focus();
       textarea.current?.setSelectionRange(caret, caret);
     });

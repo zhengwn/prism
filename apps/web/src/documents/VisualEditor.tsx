@@ -3,7 +3,7 @@ import { Bold, Code2, Heading2, Italic, Link2, Plus, Strikethrough } from 'lucid
 import { editText, parseMarkdown, projectText, sourceOffset } from '@prism/markdown';
 import { useLanguage } from '@/hooks/useLanguage';
 import {
-  blockKey, clearText, emptyTask, replacementLink, selectionPath, textRange, withoutParagraph,
+  blockKey, clearText, emptyTask, prefixEscapeStart, replacementLink, selectionPath, textRange, withoutParagraph,
   type BlockKey, type LinkSelection, type MarkdownNode,
 } from './visualText';
 import './markdown.css';
@@ -93,22 +93,75 @@ function selectionOffsets(element: HTMLElement) {
   return { start, end: start + range.toString().length };
 }
 
-// GFM treats literal spaces as padding at open edges and inside mark
-// delimiters. Encode whitespace-only replacements there, just like newlines.
-function cellSource(text: string, protectBlank = false) {
-  if (protectBlank && /^[ \t]+$/.test(text)) {
-    return text.replace(/[ \t]/g, char => char === ' ' ? '&#32;' : '&#9;');
-  }
-  return text.replace(/[\\|\n]/g, char => char === '\n' ? '&#10;' : '\\' + char);
+// GFM trims only ASCII spaces and tabs, not full-width spaces.
+function cellContent(text: string) {
+  let left = 0;
+  let right = text.length;
+  while (text[left] === ' ' || text[left] === '\t') left++;
+  while (right > left && (text[right - 1] === ' ' || text[right - 1] === '\t')) right--;
+  return { left, right };
+}
+
+// Four columns of indentation can end the table, even when a previously
+// blank cell is refilled. Resolve the edges before projecting the caret.
+function cellSource(text: string, protectEdges = false, offset = text.length) {
+  const { left, right } = protectEdges ? cellContent(text) : { left: 0, right: text.length };
+  return text.slice(0, offset).replace(/[ \t\\|\n]/g, (char, at: number) => {
+    if (char === '\n') return '&#10;';
+    if (char === '\\' || char === '|') return '\\' + char;
+    if (at >= left && at < right) return char;
+    return char === ' ' ? '&#32;' : '&#9;';
+  });
+}
+
+function paddedCellMark(source: string, range: NonNullable<ReturnType<typeof textRange>>, text: string, encoded: string) {
+  const { from, to, start, end, path, index } = range;
+  const marked = source.slice(0, start) + encoded + source.slice(end);
+  // Entities next to a word can turn the mark's delimiters into literal
+  // stars or tildes. Keep them only when GFM still sees the same mark.
+  const next = textRange(marked, start, start + encoded.length);
+  if (next?.from === from && next.to === to + encoded.length - (end - start)) return marked;
+  const parent = path[index - 1];
+  if (!parent || !('children' in parent)) return marked;
+  const first = parent.children[0] === range.node;
+  const last = parent.children.at(-1) === range.node;
+  // Keep padding outside the delimiters when the user continues typing
+  // before blur. A whitespace-only edit needs no literal empty delimiters.
+  const { left, right } = cellContent(text);
+  const content = left < right
+    ? cellSource(text.slice(0, left), first) + source.slice(from, start) + cellSource(text.slice(left, right))
+      + source.slice(end, to) + cellSource(text.slice(right), last)
+    : first || last ? encoded : text;
+  return source.slice(0, from) + content + source.slice(to);
+}
+
+// Keep the literal prefix editable without decoding arbitrary Markdown.
+// Its final backslashes and optional ! each occupy two source characters.
+function linkPrefix(text: string, direction: 'read' | 'write') {
+  const start = prefixEscapeStart(text);
+  const suffix = text.slice(start);
+  return text.slice(0, start) + (direction === 'read'
+    ? suffix.replace(/\\([\\!])/g, '$1') : suffix.replace(/[\\!]/g, '\\$&'));
 }
 
 function leafOffset(element: HTMLElement, raw: string, offset: number) {
+  const beforeLink = element.hasAttribute('data-before-link');
   if (element.hasAttribute('data-cell')) {
-    const text = element.textContent ?? '';
-    const encodedSpaces = /^[ \t]+$/.test(text) && text !== raw;
-    if (cellSource(text, encodedSpaces) === raw || (text.endsWith('\n') && cellSource(text.slice(0, -1)) === raw)) {
-      return cellSource(text.slice(0, offset), encodedSpaces).length;
+    let text = element.textContent ?? '';
+    // Table cells already encode their own backslashes.
+    if (beforeLink && raw.endsWith('\\!')) {
+      if (offset === text.length) return raw.length;
+      raw = raw.slice(0, -2) + '!';
     }
+    const encodedSpaces = /^&#(?:32|9);|&#(?:32|9);$/.test(raw);
+    if (text.endsWith('\n') && cellSource(text, encodedSpaces) !== raw) text = text.slice(0, -1);
+    if (cellSource(text, encodedSpaces) === raw) {
+      return cellSource(text, encodedSpaces, offset).length;
+    }
+  } else if (beforeLink) {
+    const start = prefixEscapeStart(raw);
+    const within = offset - projectText(raw.slice(0, start)).length;
+    if (within > 0) return start + within * 2;
   }
   return sourceOffset(raw, offset);
 }
@@ -296,11 +349,13 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
   function leaf(start: number, end: number, { append, cell, separators = '', blank = false, plainCell }: LeafOptions = {}) {
     const tail = original.length - end;
     const raw = original.slice(start, end);
-    const rendered = blank ? '' : cell ?? projectText(raw);
+    const beforeLink = original[end] === '[';
+    const rendered = blank ? '' : cell ?? projectText(beforeLink ? linkPrefix(raw, 'read') : raw);
     const { ending, gap } = append ? paragraphBreak(original) : { ending: '\n', gap: separators };
     const pending = gap && value === original ? gap : undefined;
     return <VisualLeaf nativeCell={cell !== undefined} data-leaf={pending ? start : start + gap.length} data-gap={pending}
       data-tail={tail} data-append={append || undefined} data-cell={cell !== undefined || undefined}
+      data-before-link={beforeLink || undefined}
       split={() => {
         if (original === value) return false;
         let nextStart = start + separators.length;
@@ -361,15 +416,24 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
           }
         }
         if (element.lastChild && fillers.current.has(element.lastChild) && text.endsWith('\n')) text = text.slice(0, -1);
-        const replacement = cell !== undefined ? text === cell ? raw : cellSource(text, !plainCell || plainCell.openEdge)
-          : append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
+        let replacement: string;
+        if (cell !== undefined) {
+          replacement = text === cell ? raw : cellSource(text, !plainCell || plainCell.openEdge);
+          if (beforeLink && text !== cell) replacement = replacement.replace(/!$/, '\\!');
+        } else if (append) {
+          replacement = projectText(text).replaceAll('\n', ending);
+        } else {
+          replacement = editText(beforeLink ? linkPrefix(segment, 'read') : segment, text, selection.current);
+          if (beforeLink) replacement = linkPrefix(replacement, 'write');
+        }
         // The focused tree still describes the original source. Reuse its delimiters if
         // the user types again (or undoes a deletion) before leaving this span.
         clearedLink.current = undefined;
         clearedBlock.current = undefined;
         // Replacing or clearing a whole cell needs its parsed range, not the
         // extra padding retained for native undo.
-        const erased = ast && rendered && (!text || text === '[[')
+        const paddedMark = cell !== undefined && !plainCell && /^[ \t]|[ \t]$/.test(text);
+        const erased = ast && rendered && (!text || text === '[[' || paddedMark)
           ? textRange(ast, plainCell?.start ?? start, plainCell?.end ?? end) : undefined;
         if (separators && text) insertedColumns.current.set(element, separators);
         const inserted = insertedColumns.current.get(element);
@@ -395,13 +459,15 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         } else if (!text && !rendered) {
           if (blank && start < end) clearedLink.current = { start, end };
           update(original);
+        } else if (paddedMark && erased && erased.from < start) {
+          update(paddedCellMark(original, erased, text, replacement));
         } else update(original.slice(0, start) + gap + replacement + original.slice(end));
         selection.current = undefined;
         const caret = selectionOffsets(event.currentTarget)?.end ?? text.length;
         if (caret >= 2 && text.slice(caret - 2, caret) === '[[' && event.nativeEvent instanceof InputEvent
             && !event.nativeEvent.isComposing && event.nativeEvent.inputType === 'insertText') {
           const cursor = start + gap.length + leafOffset(element, replacement, caret);
-          link(erased ? replacementLink(original, erased) : { start: cursor - 2, end: cursor });
+          link(erased && text === '[[' ? replacementLink(original, erased) : { start: cursor - 2, end: cursor });
         }
       }}
       onBlur={event => {
@@ -498,9 +564,15 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         const at = start + prefix.length - Number(raw[prefix.length] === '#');
         return createElement('h' + node.depth, {}, leaf(at, at, { blank: true, separators: original[at - 1] === '#' ? ' ' : '' }));
       }
-      case 'text':
-        if (inCell && (node.value === raw || cellSource(node.value, true) === raw)) return leaf(start, end, { cell: node.value });
-        return node.value === raw ? leaf(start, end) : fallback(node.value);
+      case 'text': {
+        const beforeLink = original[end] === '[';
+        if (inCell) {
+          const content = beforeLink ? raw.replace(/\\!$/, '!') : raw;
+          if (node.value === content || cellSource(node.value, true) === content) return leaf(start, end, { cell: node.value });
+          return fallback(node.value);
+        }
+        return node.value === (beforeLink ? linkPrefix(raw, 'read') : raw) ? leaf(start, end) : fallback(node.value);
+      }
       case 'strong':
       case 'emphasis':
       case 'delete': {
