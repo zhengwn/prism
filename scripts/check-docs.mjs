@@ -45,6 +45,17 @@ for (const file of ['README.md', 'docs/README.en.md']) {
   assert.deepEqual(overview(file), roadmap, file + ' overview milestones differ from the roadmap');
 }
 
+// The guide is the build comparison linked from the architecture. Allow extra
+// entries and any ordering. Only require coverage for kits the installer names.
+const deployment = read('docs/DEPLOY-VERIFY.md');
+const comparison = deployment.split(/^#+ +/m).find(section => section.startsWith('已装过 v'));
+const lookup = read('deploy/docker/install.sh').match(/^previous_build\s*\(\)\s*\{([\s\S]*?)^\}/m)?.[1];
+const previous = [...(lookup ?? '').matchAll(/\)\s*echo\s+['"]?([a-f0-9]{7,40})\b/g)];
+assert(previous.length, 'Unable to read the installer’s previous build IDs');
+for (const [, build] of previous) {
+  assert(comparison?.includes(build), 'docs/DEPLOY-VERIFY.md missing installer build ' + build);
+}
+
 // The cloud walkthrough and the local demo deliberately store different evidence.
 // Check the quoted text against the linked exercise, independent of the answer wording.
 const home = read('README.md');
@@ -54,7 +65,7 @@ function atlasExcerpt(href) {
   assert(excerpt, 'Missing Atlas evidence for ' + href);
   return excerpt;
 }
-const firstWrite = [...read('docs/DEPLOY-VERIFY.md').matchAll(/```text\n([\s\S]*?)\n *```/g)]
+const firstWrite = [...deployment.matchAll(/```text\n([\s\S]*?)\n *```/g)]
   .map(match => match[1]).find(code => code.includes('prism_create_document'));
 const demo = atlasExcerpt('#在本机试用');
 assert(firstWrite?.includes(atlasExcerpt('docs/DEPLOY-VERIFY.md#让-agent-写第一篇文档')), 'Missing evidence in first write');

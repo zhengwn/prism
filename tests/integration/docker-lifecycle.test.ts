@@ -142,6 +142,7 @@ const previousManifests = {
   'cd8768b': '28e81a03df7a5b1ce64c6f3e7150d441172e51a1d52007330469ca775a845306',
   '4615e11': 'ad2261c1a85e8dac01de6009eb03ad87ad77e593a9cc4053b5a3c56116b4eb28',
   'bec1a73': '1261fe8e3dd6098fe5eef9d6dd981e6104eeea670b610e79eb21037f2c27fa87',
+  '5301148': 'dbc3e4c368e3175d77dffaa435fb0dbd28236a819cfaf22b177548cfdca34641',
 };
 
 function fixture(session = 'anonymous', build: 'current' | keyof typeof previousManifests = 'current') {
@@ -458,7 +459,7 @@ test('a verified previous build explains how to manage the original installation
   expect(unattended.calls).not.toMatch(/volume |image |load | up -d/);
 });
 
-test.each(['494c004', 'cd8768b', '4615e11', 'bec1a73'] as const)(
+test.each(['494c004', 'cd8768b', '4615e11', 'bec1a73', '5301148'] as const)(
   'after archive-pending the new installer points to the matching wizard or the original manager (%s)',
   { timeout: 20_000 }, build => {
     const { state, kit } = fixture('anonymous', build);

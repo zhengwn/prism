@@ -70,10 +70,12 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [link, setLink] = useState<LinkSelection>();
   const [invalidLink, setInvalidLink] = useState(false);
+  const [joinWarning, setJoinWarning] = useState(false);
   const { markdown, title } = draft;
   const tooLarge = new TextEncoder().encode(markdown).length > markdownBytes;
   const canSave = !busy && !latest && !tooLarge && Boolean(title.trim());
-  function editSource(start: number, end: number) {
+  function editSource(start: number, end: number, reason?: 'join') {
+    setJoinWarning(reason === 'join');
     setMode('source');
     window.requestAnimationFrame(() => {
       const field = textarea.current;
@@ -84,6 +86,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
   }
   function update(patch: Partial<PageWrite>) {
     setInvalidLink(false);
+    if (patch.markdown !== undefined) setJoinWarning(false);
     const updated = { ...draft, ...patch };
     if (draft.problem) {
       delete updated.problem;
@@ -136,7 +139,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
       <div className="mb-7 flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex flex-wrap gap-1 rounded-lg bg-sidebar p-1" role="group" aria-label={t('pages.mode')}>
           {(['visual', 'source', 'preview'] as const).map(item => (
-            <button key={item} onClick={() => setMode(item)} aria-pressed={mode === item}
+            <button key={item} onClick={() => { setJoinWarning(false); setMode(item); }} aria-pressed={mode === item}
               className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-muted aria-pressed:bg-paper aria-pressed:text-accent">
               {item === 'visual' ? <PenLine size={15} /> : item === 'preview' ? <Eye size={15} /> : <Code2 size={15} />}
               {t('pages.' + item)}
@@ -193,6 +196,7 @@ export function Editor({ draft, latest, username, busy, change, save, cancel, ex
         <MetadataEditor value={draft} update={update} busy={busy} chooseTemplate={chooseTemplate} />
         {mode === 'visual' ? <VisualEditor value={markdown} busy={busy} source={editSource} link={setLink}
           update={text => update({ markdown: text })} /> : <>
+        {joinWarning && <p role="status" className="mb-3 text-sm text-warning">{t('visual.joinWarning')}</p>}
         <button type="button" disabled={busy} className="mb-3 flex items-center gap-1.5 text-sm text-accent"
           onMouseDown={event => event.preventDefault()} onClick={() => {
             const field = textarea.current;

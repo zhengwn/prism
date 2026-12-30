@@ -325,7 +325,9 @@ test('quoted and compound negations stay neutral without hiding a separate curre
   const separate = add('产品手册（非正式版）', '', null, { tags: ['现行'] });
   const later = add('产品手册（非「现行」，已生效）');
   const retired = add('产品手册（正式版）', mention, null, { tags: ['已废弃'] });
-  for (const label of ['不是“正式版”', '非「现行」', '并非现行正式版', '不属正式版', '不再属于正式版']) {
+  const negated = ['不是“正式版”', '非「现行」', '非现行正式版', '并非现行正式版', '非现行的正式版',
+    '不属正式版', '不再属于正式版', '不算是‘正式版’'];
+  for (const label of negated) {
     add('产品手册（' + label + '）', mention);
   }
   add('产品手册（内测）', mention, null, { tags: ['非 "现行"'] });
@@ -333,10 +335,22 @@ test('quoted and compound negations stay neutral without hiding a separate curre
     properties: [{ name: '状态', state: 'value', value: '不再是『当前有效』' }],
   });
   const { items } = await library.discovery.run(owner, { query: '产品手册' });
-  expect(items).toHaveLength(11);
+  expect(items).toHaveLength(negated.length + 6);
   expect(items.slice(0, 3).map(hit => hit.id).sort()).toEqual([current.id, separate.id, later.id].sort());
   expect(items.filter(hit => hit.historical).map(hit => hit.id)).toEqual([retired.id]);
   expect(items.at(-1)?.id).toBe(retired.id);
+});
+
+test.each(['已生效', '当前有效'])('非正式版 followed by %s ranks as current with or without a comma', async status => {
+  const { add, library } = fixture();
+  const joined = add('产品手册（非正式版' + status + '）');
+  const separated = add('产品手册（非正式版，' + status + '）');
+  // An extra body match puts the draft ahead of either title if the affirmative marker is lost.
+  const draft = add('产品手册（草稿）', '产品手册正在编写。');
+  const retired = add('产品手册（归档）', '', null, { tags: ['非正式版' + status, '已废弃'] });
+  const { items } = await library.discovery.run(owner, { query: '产品手册' });
+  expect(items.slice(0, 2).map(hit => hit.id).sort()).toEqual([joined.id, separated.id].sort());
+  expect(items.slice(2)).toMatchObject([{ id: draft.id }, { id: retired.id, historical: true }]);
 });
 
 test('retired labels are visible but do not penalize a request for that historical status', async () => {
