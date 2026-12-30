@@ -380,6 +380,42 @@ test.each([['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"',
   },
 );
 
+test('a denial of retirement preserves independent status markers within and across labels', async () => {
+  const { add, library } = fixture();
+  const status = (value: string): PageMetadata => ({ properties: [{ name: '状态', state: 'value', value }] });
+  const current = [
+    add('产品手册（并非“已废弃”，当前有效）'),
+    add('产品手册（公告）', '', null, { tags: ['不是「已停用」', '现行'] }),
+    add('产品手册（补充）', '', null, status('并非已失效，已生效')),
+  ];
+  const mention = '编写产品手册。';
+  const draft = add('产品手册（草稿）', mention, null, status('并非“正式版已废止”'));
+  const retired = [
+    add('产品手册（不是“已作废”，但已停用）', mention),
+    add('产品手册（并非已废止，当前有效）', mention, null, { tags: ['已废弃'] }),
+    add('产品手册（现行）', mention, null, status('不再适用')),
+  ];
+  const { items } = await library.discovery.run(owner, { query: '产品手册' });
+  expect(items.slice(0, current.length).map(hit => hit.id).sort()).toEqual(current.map(doc => doc.id).sort());
+  expect(items[current.length]?.id).toBe(draft.id);
+  expect(items.filter(hit => hit.historical).map(hit => hit.id).sort()).toEqual(retired.map(doc => doc.id).sort());
+});
+
+test.each(['当前有效', '已生效'])('a negated %s modifier also covers the quoted version name', async modifier => {
+  const { add, library } = fixture();
+  const current = add('产品手册（正式版）');
+  const mention = '编写产品手册。';
+  add('产品手册（非' + modifier + '的“正式版”）', mention);
+  add('产品手册（内测）', mention, null, { tags: ['不是' + modifier + '的「正式版」'] });
+  add('产品手册（初稿）', mention, null, {
+    properties: [{ name: '版本状态', state: 'value', value: '不算是 ' + modifier + '的 "正式版"' }],
+  });
+  const { items } = await library.discovery.run(owner, { query: '产品手册' });
+  expect(items).toHaveLength(4);
+  expect(items[0]?.id).toBe(current.id);
+  expect(items.every(hit => !hit.historical)).toBe(true);
+});
+
 test('retired labels are visible but do not penalize a request for that historical status', async () => {
   const { add, root, search } = fixture();
   const former = add('度假制度已废止', '', root.id);

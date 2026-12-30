@@ -8,7 +8,7 @@ Suppose you fixed an installation problem months ago. A new assistant can look u
 
 [![An Atlas troubleshooting note. Version 3 narrows the test result to one machine and cites snapshot 1 of Test log 17.](../assets/atlas-en.png)](USER-GUIDE.md)
 
-The updated [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) prevents accidental edits to Markdown when you hold down Backspace or Delete. It also fixes column shifts in compact tables, links after an exclamation mark and search ranking for negated Chinese phrases. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md) and [local tests before the merge](PLAN-1.0.0.md#长按删除与简写表格回归). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
+The [Docker preview](https://github.com/zhengwn/prism/releases/tag/v0.9.1) now preserves table structure when you type after leading spaces, keeps text editable after inserting a link next to an exclamation mark and improves search ranking for negated status labels in Chinese. The package version remains [`0.9.1`](../package.json). If you already run this version, [check your build](#deploy-with-docker) first. See the [0.9.1 release notes](PLAN-0.9.1.md) and [local tests before the merge](PLAN-1.0.0.md#表格续写与链接回归). The [0.9.0 local collaboration tests](PLAN-0.9.0.md) passed. Handoff between cloud agents from different vendors while your computer is offline still needs [1.0.0 verification](PLAN-1.0.0.md).
 
 ## Connect a cloud agent
 

@@ -4,6 +4,8 @@ import { parseMarkdown } from '../packages/markdown/src/parse.ts';
 
 function visibleText(node) {
   if (node.type === 'text') return node.value;
+  // A rendered line break is a word boundary even when it has no text node.
+  if (node.type === 'break' || (node.type === 'html' && /^<br\b/i.test(node.value))) return '\n';
   // Build labels use inline code. Commands and fenced examples do not count.
   if (node.type === 'inlineCode') return /^[a-f0-9]{7,40}$/.test(node.value) ? node.value : ' ';
   if (!('children' in node)) return '';

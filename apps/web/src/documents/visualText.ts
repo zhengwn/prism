@@ -69,22 +69,36 @@ export function textRange(tree: Tree | string, start: number, end: number) {
 
 type TextRange = NonNullable<ReturnType<typeof textRange>>;
 
+// The final backslashes and optional ! can escape [ or turn a link into an image.
+export function prefixEscapeStart(source: string, end = source.length) {
+  let start = source[end - 1] === '!' ? end - 1 : end;
+  while (source[start - 1] === '\\') start--;
+  return start;
+}
+
+function needsBangEscape(source: string, end: number) {
+  return source[end - 1] === '!' && (end - prefixEscapeStart(source, end)) % 2 === 1;
+}
+
+export function linkPosition(source: string, selection: LinkSelection) {
+  const { start, end, gap } = selection;
+  if (gap || !needsBangEscape(source, start)) return selection;
+  // Extending a partial selection over an existing image would make it
+  // look wholly selected to the Markdown link validator.
+  if (source[start] === '[' && end > start && selectionPath(source, start - 1, start)
+      .some(node => node.type === 'image' || node.type === 'imageReference')) return selection;
+  return { start: start - 1, end, gap: '\\!' };
+}
+
 export function replacementLink(source: string, range: TextRange): LinkSelection {
   const { from, to, start, end } = range;
   // Replacing the original text also preserves table edges and Setext underlines.
   // Adjacent prose can make **[label](...)** literal. Put the marks inside the label.
   const replacement = { source, open: source.slice(from, start), close: source.slice(end, to) };
-  if (source[from - 1] === '!') {
-    let slashes = 0;
-    while (source[from - 2 - slashes] === '\\') slashes++;
-    if (slashes % 2 === 0) {
-      // Avoid turning a literal exclamation mark into the start of an image.
-      // Keep the original outer marks when they still delimit the link.
-      if (replacement.open && (to === source.length || /\s/.test(source[to]!))) {
-        return { start, end, replacement: { source, open: '', close: '' } };
-      }
-      return { start: from - 1, end: to, gap: '\\!', replacement };
-    }
+  // Keep outer marks when a following boundary still lets them close.
+  if (replacement.open && needsBangEscape(source, from)
+      && (to === source.length || /[\s\p{P}\p{S}]/u.test(source[to]!))) {
+    return { start, end, replacement: { source, open: '', close: '' } };
   }
   return { start: from, end: to, replacement };
 }

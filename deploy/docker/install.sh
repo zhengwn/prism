@@ -13,6 +13,8 @@ fail() {
 # identify a previous kit for diagnostics only, never for deployment.
 previous_build() {
     case "$1" in
+        1607419b426a2689c28055ed3767c620c9f7055257d222dd17c08bd9dc3fe4b3|\
+        24313ba7c4c25ec80553e4146fdaa2093d76f717bf0a80ef09fd06a63c22bfbf) echo 52e34ad ;;
         ec4020e907dde89e4746bd1dc815477ea5f7494ca2c84a147673d825264e4106|\
         de8621af91c86fe2710fa971d723fb5a2bffc97e5520f8db49227f8a12d8bc45) echo 62fa070 ;;
         dbc3e4c368e3175d77dffaa435fb0dbd28236a819cfaf22b177548cfdca34641|\
@@ -67,7 +69,7 @@ previous_steps() {
             { [ ! -e .compose.pending ] || regular_file .compose.pending; }; then
             say '请先核对 .compose.pending（如有）和原部署记录，无法确认时请停止。'
             case "$1" in
-                494c004|cd8768b|4615e11|bec1a73|5301148|62fa070)
+                494c004|cd8768b|4615e11|bec1a73|5301148|62fa070|52e34ad)
                     if [ -f .compose.pending ]; then
                         say '待提交配置仍在，请按上次的完整部署参数重试。'
                     else

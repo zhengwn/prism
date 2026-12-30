@@ -30,23 +30,27 @@ const token = /\p{Script=Han}+|[a-z0-9_]+(?:[.:/-][a-z0-9_]+|[+#]+[a-z0-9_]*)*/g
 const durations = /(?:[零〇一二两三四五六七八九十百千万]+|\d+)(?:天|周|个月|小时|分钟)半?/gu;
 const retired = /已废弃|已作废|已废止|已停用|已撤销|已失效|不再适用|过期版本|历史草案|(?:^|[（(【\s])(?:旧版|历史版本(?=$|[）)】\s]))|\b(?:deprecated|obsolete)\b/iu;
 const negation = /(?:非|未|无|没有?|不(?:再)?(?:是|算是?|属于?)?)/u;
-// Both 非“现行的正式版” and 非现行的“正式版” negate the quoted label.
-const quoted = /\s*(?:现行的\s*)?(?:“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'|＂[^＂]*＂|＇[^＇]*＇)/u;
-const currentPhrase = /(?:正式版|(?:现行|已生效|当前有效)+(?:的?正式版)?)/u;
-// Consume a complete negated quote before looking for individual markers.
-// In 非“正式版”已生效 or 非正式版已生效, the later 已生效 is still affirmative.
-const currentMarker = new RegExp(
-  `(${negation.source})(?:${quoted.source}|[\\s"'“‘「『＂＇]*${currentPhrase.source})|${currentPhrase.source}`, 'gu');
+const effective = /(?:现行|已生效|当前有效)+/u;
+const quoted = /(?:“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'|＂[^＂]*＂|＇[^＇]*＇)/u;
+// Skip a whole denial such as 非当前有效的“正式版” before checking either
+// kind of marker. A separate 已生效 after 非“正式版” or 非正式版 still counts.
+const statusMarker = new RegExp(
+  `${negation.source}\\s*(?:${effective.source}的\\s*)?${quoted.source}` +
+  `|(?:(${negation.source})[\\s"'“‘「『＂＇]*)?(?:(${retired.source})|(正式版|${effective.source}(?:的?正式版)?))`, 'giu');
 
 export function materialStatus(title: string, metadata: string[] = []) {
-  const labels = [title, ...metadata];
   // Explicit status values and tags can be terse. A guide titled e.g.
   // “查看历史版本的方法” is not itself an old version.
-  if (labels.some(label => retired.test(label)) ||
-      metadata.some(label => /^(?:历史(?:方案|通知|记录|版本)|废弃|废止|停用|作废|失效|已过期)$/u.test(label))) return 'historical';
-  for (const label of labels) {
-    for (const [, negated] of label.matchAll(currentMarker)) if (!negated) return 'current';
+  if (metadata.some(label => /^(?:历史(?:方案|通知|记录|版本)|废弃|废止|停用|作废|失效|已过期)$/u.test(label))) return 'historical';
+  let current = false;
+  for (const label of [title, ...metadata]) {
+    for (const [, negated, historical, active] of label.matchAll(statusMarker)) {
+      if (negated) continue;
+      if (historical) return 'historical';
+      if (active) current = true;
+    }
   }
+  if (current) return 'current';
 }
 
 export function statusAdjustment(status: ReturnType<typeof materialStatus>, query: string) {

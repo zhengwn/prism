@@ -26,4 +26,13 @@ for (const [format, newline] of [['LF', '\n'], ['CRLF', '\r\n']] as const) {
       expect(result.has('bec1a73'), example).toBe(true);
     }
   });
+
+  test(format + ' visible line breaks separate complete IDs and never join fragments', () => {
+    for (const separator of ['  ' + newline + '  ', '\\' + newline + '  ', '<br>', '<br />', '<BR/>']) {
+      const listing = (left: string, right: string) =>
+        builds('### 已装过 v0.9.1', '', '- ' + left + separator + right);
+      expect(listing('530', '1148'), separator).toEqual(new Set());
+      expect(listing('`5301148`', '`bec1a73`'), separator).toEqual(new Set(['5301148', 'bec1a73']));
+    }
+  });
 }
