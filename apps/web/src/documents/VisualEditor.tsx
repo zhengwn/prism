@@ -93,16 +93,21 @@ function selectionOffsets(element: HTMLElement) {
   return { start, end: start + range.toString().length };
 }
 
-// A literal pipe or newline in an editable GFM cell must not change the grid.
-function cellSource(text: string) {
+// GFM treats literal spaces as padding at open edges and inside mark
+// delimiters. Encode whitespace-only replacements there, just like newlines.
+function cellSource(text: string, protectBlank = false) {
+  if (protectBlank && /^[ \t]+$/.test(text)) {
+    return text.replace(/[ \t]/g, char => char === ' ' ? '&#32;' : '&#9;');
+  }
   return text.replace(/[\\|\n]/g, char => char === '\n' ? '&#10;' : '\\' + char);
 }
 
 function leafOffset(element: HTMLElement, raw: string, offset: number) {
   if (element.hasAttribute('data-cell')) {
     const text = element.textContent ?? '';
-    if (cellSource(text) === raw || (text.endsWith('\n') && cellSource(text.slice(0, -1)) === raw)) {
-      return cellSource(text.slice(0, offset)).length;
+    const encodedSpaces = /^[ \t]+$/.test(text) && text !== raw;
+    if (cellSource(text, encodedSpaces) === raw || (text.endsWith('\n') && cellSource(text.slice(0, -1)) === raw)) {
+      return cellSource(text.slice(0, offset), encodedSpaces).length;
     }
   }
   return sourceOffset(raw, offset);
@@ -131,13 +136,14 @@ function VisualLeaf({ split, onBlur, children, nativeCell, ...props }: Component
 
 type LeafOptions = {
   append?: boolean; cell?: string; separators?: string; blank?: boolean;
-  plainCell?: { start: number; end: number; rememberSpaces: (raw: string) => { left: string; right: string } };
+  plainCell?: { start: number; end: number; openEdge: boolean; rememberSpaces: (raw: string) => { left: string; right: string } };
 };
 
 // GFM omits spaces around cell text from its source positions. Track just
 // the spaces the user typed, separately from the table's original padding.
-function PlainCell({ source, start, end, text, separators = '', leaf }: {
+function PlainCell({ source, start, end, text, separators = '', openEdge = false, leaf }: {
   source: string; start: number; end: number; text: string; separators?: string;
+  openEdge?: boolean;
   leaf: (start: number, end: number, options: LeafOptions) => ReactNode;
 }) {
   const [spaces, setSpaces] = useState({ left: '', right: '', blankOffset: -1 });
@@ -154,7 +160,7 @@ function PlainCell({ source, start, end, text, separators = '', leaf }: {
   return leaf(from - left.length, to + right.length, {
     cell: blank ? spaces.left : left + text + right, separators,
     plainCell: {
-      start, end,
+      start, end, openEdge,
       rememberSpaces(raw) {
         const left = raw.match(/^[ \t]*/)?.[0] ?? '';
         const onlySpaces = !!left && left === raw;
@@ -343,9 +349,19 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
           if (text.length === expected + 1 && text.endsWith('\n\n') && selectionOffsets(element)?.end === expected) {
             if (element.lastChild) fillers.current.add(element.lastChild);
           }
+        } else if (cell !== undefined && input instanceof InputEvent
+            && (input.inputType === 'historyUndo' || input.inputType === 'historyRedo')) {
+          // WebKit can recreate the line-break nodes instead of reusing them.
+          // Only the separate final LF with the caret just before it is a filler.
+          const last = element.lastChild;
+          const caret = window.getSelection();
+          if (last instanceof Text && last.data === '\n' && text.endsWith('\n\n')
+              && caret?.isCollapsed && caret.anchorNode === last && caret.anchorOffset === 0) {
+            fillers.current.add(last);
+          }
         }
         if (element.lastChild && fillers.current.has(element.lastChild) && text.endsWith('\n')) text = text.slice(0, -1);
-        const replacement = cell !== undefined ? text === cell ? raw : cellSource(text)
+        const replacement = cell !== undefined ? text === cell ? raw : cellSource(text, !plainCell || plainCell.openEdge)
           : append ? projectText(text).replaceAll('\n', ending) : editText(segment, text, selection.current);
         // The focused tree still describes the original source. Reuse its delimiters if
         // the user types again (or undoes a deletion) before leaving this span.
@@ -434,8 +450,10 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         const to = only.position?.end.offset;
         if (only.type === 'text' && from !== undefined && to !== undefined) {
           const content = original.slice(from, to);
-          if (only.value === content || cellSource(only.value) === content) {
-            return <PlainCell source={original} start={from} end={to} text={only.value} leaf={leaf} />;
+          if (only.value === content || cellSource(only.value, true) === content) {
+            const openEdge = (column === 0 && !raw.startsWith('|'))
+              || (column === row.children.length - 1 && !original.slice(to, end).includes('|'));
+            return <PlainCell source={original} start={from} end={to} text={only.value} openEdge={openEdge} leaf={leaf} />;
           }
         }
         return render(only, true);
@@ -454,7 +472,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
     // Leave a trailing backslash in the previous cell instead of escaping the new pipe.
     const space = original[at - 1] === '\\' ? ' ' : '';
     const separators = space + '| '.repeat(column - row.children.length + 1);
-    return <PlainCell source={original} start={at} end={at} text="" separators={separators} leaf={leaf} />;
+    return <PlainCell source={original} start={at} end={at} text="" separators={separators} openEdge={closing < 0} leaf={leaf} />;
   }
 
   function render(node: MarkdownNode, inCell = false, taskBody = false, keys: BlockKey[] = []): ReactNode {
@@ -481,7 +499,7 @@ export function VisualEditor({ value, update, busy, source, link }: Props) {
         return createElement('h' + node.depth, {}, leaf(at, at, { blank: true, separators: original[at - 1] === '#' ? ' ' : '' }));
       }
       case 'text':
-        if (inCell && (node.value === raw || cellSource(node.value) === raw)) return leaf(start, end, { cell: node.value });
+        if (inCell && (node.value === raw || cellSource(node.value, true) === raw)) return leaf(start, end, { cell: node.value });
         return node.value === raw ? leaf(start, end) : fallback(node.value);
       case 'strong':
       case 'emphasis':

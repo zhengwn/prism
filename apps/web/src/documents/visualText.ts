@@ -73,7 +73,20 @@ export function replacementLink(source: string, range: TextRange): LinkSelection
   const { from, to, start, end } = range;
   // Replacing the original text also preserves table edges and Setext underlines.
   // Adjacent prose can make **[label](...)** literal. Put the marks inside the label.
-  return { start: from, end: to, replacement: { source, open: source.slice(from, start), close: source.slice(end, to) } };
+  const replacement = { source, open: source.slice(from, start), close: source.slice(end, to) };
+  if (source[from - 1] === '!') {
+    let slashes = 0;
+    while (source[from - 2 - slashes] === '\\') slashes++;
+    if (slashes % 2 === 0) {
+      // Avoid turning a literal exclamation mark into the start of an image.
+      // Keep the original outer marks when they still delimit the link.
+      if (replacement.open && (to === source.length || /\s/.test(source[to]!))) {
+        return { start, end, replacement: { source, open: '', close: '' } };
+      }
+      return { start: from - 1, end: to, gap: '\\!', replacement };
+    }
+  }
+  return { start: from, end: to, replacement };
 }
 
 // A bare "[x] " is ordinary text in GFM. An encoded space keeps an empty

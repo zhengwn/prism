@@ -86,6 +86,7 @@ const shortRows = [
   ['full-width space', '\u3000ABC'],
   ['line break', 'ABC\nDEF'],
   ['trailing break', 'ABC\n'],
+  ['second trailing break', 'ABC\n\n'],
   ['single space', ' '],
   ['spaces only', '  '],
   ['multiple breaks and a pipe', 'A\nB|C\nD'],
