@@ -29,9 +29,9 @@ const filler = /上次|这次|最后|之前|之后|后来|哪里|哪儿|多久|�
 const token = /\p{Script=Han}+|[a-z0-9_]+(?:[.:/-][a-z0-9_]+|[+#]+[a-z0-9_]*)*/gu;
 const durations = /(?:[零〇一二两三四五六七八九十百千万]+|\d+)(?:天|周|个月|小时|分钟)半?/gu;
 const retired = /已废弃|已作废|已废止|已停用|已撤销|已失效|不再适用|过期版本|历史草案|(?:^|[（(【\s])(?:旧版|历史版本(?=$|[）)】\s]))|\b(?:deprecated|obsolete)\b/iu;
-// Consume the whole negated phrase, including quoted labels and compounds like
-// “非现行正式版”. A separate affirmative marker can still establish current status.
-const currentMarker = /(?:(非|未|无|没有?|不(?:再)?(?:是|算|属于?)?)[\s"'“‘「『＂＇]*)?(?:现行|已生效|当前有效|正式版)+/gu;
+// “现行的正式版” is one phrase under negation. End the match at “正式版”
+// so “非正式版已生效” still has an independent affirmative marker.
+const currentMarker = /(?:(非|未|无|没有?|不(?:再)?(?:是|算是?|属于?)?)[\s"'“‘「『＂＇]*)?(?:正式版|(?:现行|已生效|当前有效)+(?:的?正式版)?)/gu;
 
 export function materialStatus(title: string, metadata: string[] = []) {
   const labels = [title, ...metadata];

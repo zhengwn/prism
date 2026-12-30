@@ -7,6 +7,28 @@ export type LinkSelection = {
   replacement?: { source: string; open: string; close: string };
 };
 
+// Each container owns its child keys. When a paragraph disappears on blur,
+// the browser must still be able to focus the same sibling it just hit.
+export type BlockKey = { id: number; children?: BlockKey[] };
+
+export function blockKey(keys: BlockKey[], index: number): BlockKey {
+  return keys[index] ?? { id: (keys.at(-1)?.id ?? -1) + 1 + index - keys.length };
+}
+
+export function withoutParagraph(keys: BlockKey[], nodes: MarkdownNode[], path: MarkdownNode[]): BlockKey[] {
+  const [node, ...rest] = path;
+  if (!node) return keys;
+  const index = nodes.indexOf(node);
+  if (index === -1) return keys;
+  const result = nodes.map((_, i) => blockKey(keys, i));
+  if (node.type === 'paragraph') result.splice(index, 1);
+  else if ('children' in node) {
+    const key = result[index]!;
+    result[index] = { id: key.id, children: withoutParagraph(key.children ?? [], node.children, rest) };
+  }
+  return result;
+}
+
 export function selectionPath(source: string | Tree, left: number, right: number) {
   let nodes: MarkdownNode[];
   try { nodes = (typeof source === 'string' ? parseMarkdown(source) : source).children; }
@@ -28,7 +50,7 @@ function mark(node: MarkdownNode | undefined) {
 }
 
 // Only a chain of marks with a single child belongs wholly to the erased text.
-export function textRange(tree: Tree, start: number, end: number) {
+export function textRange(tree: Tree | string, start: number, end: number) {
   const path = selectionPath(tree, start, end);
   const leaf = path.at(-1);
   if (start === end || leaf?.type !== 'text' || leaf.position?.start.offset !== start
@@ -57,6 +79,26 @@ export function replacementLink(source: string, range: TextRange): LinkSelection
 // A bare "[x] " is ordinary text in GFM. An encoded space keeps an empty
 // task a real checkbox in both Prism and other GFM renderers.
 export const emptyTask = '&#32;';
+
+// Erasing a separator may join equal marks, but must never turn surviving
+// prose into a link or combine two code spans. Ignore only text-node splits.
+function inlineContent(source: string, nodes: MarkdownNode[], skip?: MarkdownNode) {
+  const parts: { kind: string; text: string }[] = [];
+  function add(node: MarkdownNode, marks: string) {
+    if (node === skip) return;
+    if (mark(node) && 'children' in node) {
+      for (const child of node.children) add(child, marks + node.type + '/');
+      return;
+    }
+    const kind = marks + node.type;
+    const last = parts.at(-1);
+    if (node.type === 'text' && last?.kind === kind) last.text += node.value;
+    else parts.push({ kind, text: node.type === 'text' ? node.value
+      : source.slice(node.position?.start.offset, node.position?.end.offset) });
+  }
+  for (const node of nodes) add(node, '');
+  return JSON.stringify(parts);
+}
 
 export function clearText(source: string, range: TextRange) {
   const { path, index, node, from, to, start, end } = range;
@@ -98,5 +140,39 @@ export function clearText(source: string, range: TextRange) {
     left = last;
     right = first;
   }
-  return replace(a, b);
+  const plain = replace(from, to);
+  if (i <= 0 || i === parent.children.length - 1 || begin === undefined || finish === undefined) return plain;
+  const expected = inlineContent(source, parent.children, node);
+  const preserves = (candidate: string) => {
+    const end = finish + candidate.length - source.length;
+    // A single mark can occupy the exact range of its containing paragraph.
+    const next = selectionPath(candidate, begin, end)[index - 1];
+    return next && next.type === parent.type && 'children' in next
+      && inlineContent(candidate, next.children) === expected;
+  };
+  // Nested marks can already separate the two runs without any rewriting.
+  if (preserves(plain)) return plain;
+  if (a !== from) {
+    const merged = replace(a, b);
+    if (preserves(merged)) return merged;
+  }
+  // Keep independent spans by alternating equivalent * and _ delimiters.
+  for (const sibling of [parent.children[i + 1], parent.children[i - 1]]) {
+    if (sibling?.type !== 'strong' && sibling?.type !== 'emphasis') continue;
+    const start = sibling.position?.start.offset;
+    const end = sibling.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    const other = (source[start] === '*' ? '_' : '*').repeat(sibling.type === 'strong' ? 2 : 1);
+    const changed = source.slice(0, start) + other + source.slice(start + other.length, end - other.length)
+      + other + source.slice(end);
+    const candidate = changed.slice(0, from) + changed.slice(to);
+    if (preserves(candidate)) return candidate;
+  }
+  if (/[([!]/.test(source[b] ?? '')) {
+    const escaped = replace(a, b, '\\');
+    if (preserves(escaped)) return escaped;
+  }
+  // Some adjacent spans (for example, two bare code runs) have no lossless
+  // delimiter here. Let the user choose the boundary in the original source.
+  return undefined;
 }
