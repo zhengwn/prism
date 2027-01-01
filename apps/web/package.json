@@ -10,7 +10,7 @@
   "dependencies": {
     "@prism/contracts": "workspace:*",
     "@prism/markdown": "workspace:*",
-    "i18next": "27.2.16",
+    "i18next": "27.2.17",
     "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
