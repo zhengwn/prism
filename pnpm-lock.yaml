@@ -249,8 +249,8 @@ importers:
         specifier: 5.12.10
         version: 5.12.10
       oidc-provider:
-        specifier: 9.16.3
-        version: 9.16.3(supports-color@11.0.0)
+        specifier: 9.16.4
+        version: 9.16.4(supports-color@11.0.0)
     devDependencies:
       '@types/oidc-provider':
         specifier: 9.16.1
@@ -1923,8 +1923,8 @@ packages:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
 
-  oidc-provider@9.16.3:
-    resolution: {integrity: sha512-5Qps3HsU4Nn42BED8JCA4aovHvN0pl5s/+F4dOUzuCmBnvCBq648pKAauHs2Fy4+vNqjrmH2b4Z7QtE54g//KA==}
+  oidc-provider@9.16.4:
+    resolution: {integrity: sha512-omQyOHpjwOWgoEa7oUM4+vnmPgeCrgJ9MAvspkEBAjmPOv/FKulcFNlsZAp0VrXJP6CuvwT61KRwHTqfH18lvQ==}
 
   on-exit-leak-free@2.1.2:
     resolution: {integrity: sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA==}
@@ -4259,7 +4259,7 @@ snapshots:
 
   obug@3.0.0: {}
 
-  oidc-provider@9.16.3(supports-color@11.0.0):
+  oidc-provider@9.16.4(supports-color@11.0.0):
     dependencies:
       debug: 4.4.3(supports-color@11.0.0)
       jose: 6.3.1
